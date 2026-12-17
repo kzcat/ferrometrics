@@ -11,6 +11,10 @@ pub enum Error {
     NonFinite,
     #[error("linear algebra failure: {0}")]
     LinAlg(String),
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+    #[error("did not converge after {iterations} iterations")]
+    ConvergenceFailure { iterations: usize },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
