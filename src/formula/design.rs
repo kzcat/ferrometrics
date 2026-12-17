@@ -5,14 +5,16 @@
 //! * terms are grouped into buckets by the set of numeric factors they contain
 //!   (the bucket without numeric factors comes first, the others in order of
 //!   first appearance) and sorted by interaction order inside a bucket;
-//! * categorical factors use Treatment coding, except where a lower-order term
-//!   is missing, in which case they are coded with all their levels so that the
-//!   columns are not redundant (`pick_contrasts_for_term`).
+//! * categorical factors use their contrast (Treatment unless `C(x, contrast)`
+//!   says otherwise) in its reduced-rank form, except where a lower-order term
+//!   is missing, in which case they get the full-rank form so that the columns
+//!   are not redundant (`pick_contrasts_for_term`).
 
 use std::collections::HashSet;
 
 use nalgebra::{DMatrix, DVector};
 
+use super::contrast::{Contrast, Levels};
 use super::data::DataSource;
 use super::parse::{ModelDesc, Term, parse_formula};
 use super::pyexpr::Value;
@@ -98,26 +100,23 @@ struct FactorColumns {
 fn categorical_columns(
     code: &str,
     codes: &[Option<usize>],
-    levels: &[String],
+    levels: &Levels,
+    contrast: &Contrast,
     rows: &[usize],
     full: bool,
-) -> FactorColumns {
-    let first = usize::from(!full);
-    let mut names = Vec::new();
-    let mut columns = Vec::new();
-    for (j, level) in levels.iter().enumerate().skip(first) {
-        names.push(if full {
-            format!("{code}[{level}]")
-        } else {
-            format!("{code}[T.{level}]")
-        });
-        columns.push(
+) -> Result<FactorColumns> {
+    let m = contrast.code(levels, full)?;
+    let names = m.suffixes.iter().map(|s| format!("{code}{s}")).collect();
+    let columns = m
+        .columns
+        .iter()
+        .map(|col| {
             rows.iter()
-                .map(|&r| f64::from(u8::from(codes[r] == Some(j))))
-                .collect(),
-        );
-    }
-    FactorColumns { names, columns }
+                .map(|&r| col[codes[r].expect("kept rows have no missing level")])
+                .collect()
+        })
+        .collect();
+    Ok(FactorColumns { names, columns })
 }
 
 /// Columns of one subterm: all combinations of the columns of its factors,
@@ -285,7 +284,13 @@ pub(crate) fn build<D: DataSource + ?Sized>(
                     rows.iter().map(|&r| data[r]).collect(),
                 )),
                 Value::Categorical { .. } => {
-                    return err("a categorical response is not supported");
+                    return err(format!(
+                        "the response {} is categorical. patsy expands it into one column per \
+                         level, which statsmodels' ols, logit and probit reject (\"endog has \
+                         evaluated to an array with multiple columns\"); convert it to a numeric \
+                         column such as 0/1 first",
+                        desc.factors[*f].code
+                    ));
                 }
             }
         }
@@ -328,9 +333,20 @@ pub(crate) fn build<D: DataSource + ?Sized>(
                             names: vec![code.to_string()],
                             columns: vec![rows.iter().map(|&r| data[r]).collect()],
                         }),
-                        Value::Categorical { codes, levels } => {
+                        Value::Categorical {
+                            codes,
+                            levels,
+                            level_nums,
+                            contrast,
+                        } => {
                             if let Some(&(_, full)) = coding.iter().find(|(g, _)| *g == f) {
-                                blocks.push(categorical_columns(code, codes, levels, &rows, full));
+                                let lv = Levels {
+                                    labels: levels,
+                                    nums: level_nums.as_deref(),
+                                };
+                                blocks.push(categorical_columns(
+                                    code, codes, &lv, contrast, &rows, full,
+                                )?);
                             }
                         }
                     }

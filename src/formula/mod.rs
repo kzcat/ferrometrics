@@ -14,6 +14,31 @@
 //! println!("{}", res.summary());
 //! ```
 //!
+//! Contrasts, level order and stateful transforms use the patsy spelling:
+//!
+//! ```
+//! use ferrometrics::formula::{Column, DataFrame, dmatrix};
+//!
+//! let df = DataFrame::from_columns([
+//!     ("x", Column::float([1.0, 2.0, 4.0, 7.0, 8.0, 10.0])),
+//!     ("g", Column::categorical(["a", "b", "c", "a", "b", "c"])),
+//! ])
+//! .unwrap();
+//! let d = dmatrix("center(x) + C(g, Sum) + C(g, Treatment('b')):x", &df).unwrap();
+//! assert_eq!(
+//!     d.names,
+//!     [
+//!         "Intercept",
+//!         "C(g, Sum)[S.a]",
+//!         "C(g, Sum)[S.b]",
+//!         "center(x)",
+//!         "C(g, Treatment('b'))[a]:x",
+//!         "C(g, Treatment('b'))[b]:x",
+//!         "C(g, Treatment('b'))[c]:x",
+//!     ]
+//! );
+//! ```
+//!
 //! Formulas follow [patsy](https://patsy.readthedocs.io/): column names and
 //! column order of the design matrix are the same as in `patsy.dmatrices`
 //! (for example categorical columns come before numeric ones), so results can
@@ -27,15 +52,34 @@
 //! * `C(g)` and string, boolean or categorical columns: categorical factors
 //!   use Treatment coding with the first level (in sorted order) as the
 //!   reference, switching to full dummy coding where patsy does;
+//! * contrasts and level order in `C(g, contrast, levels=[...])`: `Treatment`,
+//!   `Treatment(reference='b')` (a level, or a position for integers), `Sum`,
+//!   `Sum(omit=...)`, `Helmert`, `Poly`, `Poly(scores=[...])` and `Diff`. A
+//!   contrast switches to its full-rank form (`[mean]`, `[H.intercept]`,
+//!   `.Constant`, ...) wherever patsy does, for example without an intercept
+//!   or in an interaction whose lower-order term is missing;
+//! * the stateful transforms `center(x)`, `standardize(x, center=True,
+//!   rescale=True, ddof=0)` and its alias `scale(x)`. As in patsy, the mean
+//!   and standard deviation are taken over all rows of the data, including
+//!   rows that are dropped later for a missing value in another column, and a
+//!   missing value inside `x` itself turns the whole transformed column into
+//!   `NaN` (so every row is dropped);
+//! * `Q('weird name')` for column names that are not Python identifiers;
 //! * Python-style expressions over columns: `np.log(x)`, `np.exp(x)`,
 //!   `np.sqrt(x)`, `I(x ** 2)` and arithmetic (`+ - * / **`) inside them;
 //! * rows with missing values (`NaN`, `None`) are dropped, like
 //!   `missing='drop'`.
 //!
-//! Not supported: contrast arguments of `C()` (`Treatment(reference=...)`,
-//! `Sum`, `Poly`), stateful transforms (`center`, `standardize`, `bs`, `cr`),
-//! `Q()`, `%in%`, other functions, and categorical responses.
+//! Not supported: contrast matrices given as arrays, the splines `bs` and `cr`,
+//! `%in%`, other functions, and categorical responses. patsy expands a string,
+//! boolean or `C()` response into one column per level, and statsmodels'
+//! `logit`, `probit` and `ols` reject that ("endog has evaluated to an array with
+//! multiple columns"). This module returns an error naming the response in every
+//! formula function. (`statsmodels.formula.api.glm` with the Binomial family
+//! accepts a two-level response as `[successes, failures]` counts; that is not
+//! supported here, so convert the response to 0/1 first.)
 
+mod contrast;
 mod data;
 mod design;
 mod parse;
@@ -47,8 +91,8 @@ pub use data::{Column, DataFrame, DataSource};
 pub use design::{DesignMatrices, DesignMatrix, dmatrices, dmatrix};
 
 use crate::discrete::{Logit, Probit};
-use crate::error::Result;
-use crate::genmod::{Family, Glm};
+use crate::error::{Error, Result};
+use crate::genmod::{Family, Glm, Link};
 use crate::regression::{Ols, Wls};
 use nalgebra::DVector;
 
@@ -82,6 +126,84 @@ pub fn wls<D: DataSource + ?Sized>(formula: &str, data: &D, weights: &[f64]) -> 
 pub fn glm<D: DataSource + ?Sized>(formula: &str, data: &D, family: Family) -> Result<Glm> {
     let d = two_sided(formula, data)?;
     Glm::new(d.y, d.x, family)?.with_names(d.y_name, d.x_names)
+}
+
+/// Extra per-row inputs of a GLM formula, aligned with the rows of the data.
+///
+/// Rows with a missing (`NaN`) value in an extra array are dropped together with
+/// the rows that have a missing value in the formula, like `missing='drop'`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GlmExtras<'a> {
+    /// Added to the linear predictor (`offset=` in statsmodels).
+    pub offset: Option<&'a [f64]>,
+    /// `exposure=` in statsmodels: `ln(exposure)` is added to the linear
+    /// predictor. Like statsmodels, this needs the log link, and an error is
+    /// returned for a family whose default link is another one (pass
+    /// `offset = ln(exposure)` and call [`Glm::link`] instead). Non-positive
+    /// exposures give `NaN` (dropped) or `-inf` (rejected), as in numpy.
+    pub exposure: Option<&'a [f64]>,
+}
+
+/// Generalized linear model from a formula with an offset and/or exposure,
+/// like `statsmodels.formula.api.glm(formula, data, family=..., offset=...,
+/// exposure=...)`.
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, GlmExtras, glm_with};
+/// use ferrometrics::genmod::Family;
+///
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([1.0, 3.0, 2.0, 6.0, 9.0, 8.0])),
+///     ("x", Column::float([0.0, 1.0, 0.5, 1.5, 2.0, 1.2])),
+/// ])
+/// .unwrap();
+/// let t = [1.0, 2.0, 1.0, 3.0, 4.0, 2.0];
+/// let extras = GlmExtras { exposure: Some(&t), ..Default::default() };
+/// let res = glm_with("y ~ x", &df, Family::Poisson, &extras).unwrap().fit().unwrap();
+/// assert_eq!(res.exog_names, ["Intercept", "x"]);
+/// ```
+pub fn glm_with<D: DataSource + ?Sized>(
+    formula: &str,
+    data: &D,
+    family: Family,
+    extras: &GlmExtras,
+) -> Result<Glm> {
+    let n = data.height();
+    for (what, arr) in [("offset", extras.offset), ("exposure", extras.exposure)] {
+        if let Some(a) = arr
+            && a.len() != n
+        {
+            return Err(Error::InvalidInput(format!(
+                "{what} has {} values but the data has {n} rows",
+                a.len()
+            )));
+        }
+    }
+    if extras.exposure.is_some() && family.default_link() != Link::Log {
+        return Err(Error::InvalidInput(
+            "exposure can only be used with the log link function".into(),
+        ));
+    }
+    // statsmodels takes the log of the exposure first and adds it to the offset;
+    // a NaN in either drops the row.
+    let combined: Option<Vec<f64>> = match (extras.offset, extras.exposure) {
+        (None, None) => None,
+        (o, e) => Some(
+            (0..n)
+                .map(|i| o.map_or(0.0, |o| o[i]) + e.map_or(0.0, |e| e[i].ln()))
+                .collect(),
+        ),
+    };
+    let b = match &combined {
+        Some(c) => design::build(formula, data, true, &[c.as_slice()])?,
+        None => design::build(formula, data, true, &[])?,
+    };
+    let (y_name, y) = b.y.expect("two-sided formula");
+    let mut model = Glm::new(DVector::from_vec(y), b.x, family)?.with_names(y_name, b.names)?;
+    if let Some(off) = b.extra.into_iter().next() {
+        model = model.offset(DVector::from_vec(off))?;
+    }
+    Ok(model)
 }
 
 /// Logit model from a formula, like `statsmodels.formula.api.logit`.
