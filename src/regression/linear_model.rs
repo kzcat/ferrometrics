@@ -1,0 +1,353 @@
+//! Shared fitting and inference code behind [`super::Ols`], [`super::Wls`] and [`super::Gls`].
+//!
+//! All three reduce to OLS on whitened data `(wy, wx)`, like `RegressionModel` in statsmodels.
+
+use nalgebra::{DMatrix, DVector};
+use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
+
+use crate::error::{Error, Result};
+use crate::tools::k_constant;
+
+/// Covariance estimator for the parameters, like the `cov_type` argument of `fit`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CovType {
+    /// Classical covariance `scale * (X'X)^-1`, assuming homoskedastic errors.
+    NonRobust,
+    /// White's heteroskedasticity-robust covariance, no small-sample correction.
+    HC0,
+    /// HC0 scaled by `nobs / df_resid`.
+    HC1,
+    /// HC0 with squared residuals divided by `1 - h_ii` (leverage).
+    HC2,
+    /// HC0 with squared residuals divided by `(1 - h_ii)^2`.
+    HC3,
+    /// Newey-West heteroskedasticity and autocorrelation robust covariance
+    /// with Bartlett kernel weights.
+    Hac {
+        /// Highest lag included in the kernel window (`maxlags`).
+        maxlags: usize,
+        /// Multiply by `nobs / (nobs - k_params)`. statsmodels defaults this to `false`.
+        use_correction: bool,
+    },
+}
+
+impl CovType {
+    /// Name as used by statsmodels in `cov_type`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            CovType::NonRobust => "nonrobust",
+            CovType::HC0 => "HC0",
+            CovType::HC1 => "HC1",
+            CovType::HC2 => "HC2",
+            CovType::HC3 => "HC3",
+            CovType::Hac { .. } => "HAC",
+        }
+    }
+}
+
+/// Fitted linear model (OLS, WLS or GLS). Field names follow
+/// `RegressionResults` in statsmodels.
+///
+/// With a robust [`CovType`], `bse`, `tvalues`, `pvalues`, `cov_params`,
+/// `fvalue` and `f_pvalue` use the robust covariance, as in statsmodels.
+#[derive(Debug, Clone)]
+pub struct RegressionResults {
+    /// Estimated coefficients.
+    pub params: DVector<f64>,
+    /// Standard errors of `params`.
+    pub bse: DVector<f64>,
+    /// `params / bse`.
+    pub tvalues: DVector<f64>,
+    /// Two-sided p-values (Student t if `use_t`, otherwise normal).
+    pub pvalues: DVector<f64>,
+    /// Residuals `y - X params` on the original (unwhitened) scale.
+    pub resid: DVector<f64>,
+    /// Whitened residuals, whose sum of squares is `ssr`.
+    pub wresid: DVector<f64>,
+    /// Fitted values `X params`.
+    pub fittedvalues: DVector<f64>,
+    /// `(X'X)^-1` of the whitened design (covariance divided by `scale`).
+    pub normalized_cov_params: DMatrix<f64>,
+    /// Covariance matrix of `params` for the selected `cov_type`.
+    pub cov_params: DMatrix<f64>,
+    /// Covariance estimator behind `bse`.
+    pub cov_type: CovType,
+    /// Whether inference uses the t distribution (`true`) or the normal one.
+    pub use_t: bool,
+    /// Number of observations.
+    pub nobs: f64,
+    /// Model degrees of freedom (rank minus constant).
+    pub df_model: f64,
+    /// Residual degrees of freedom (`nobs - rank`).
+    pub df_resid: f64,
+    /// 1 if the design has a constant column, else 0.
+    pub k_constant: usize,
+    /// Sum of squared (whitened) residuals.
+    pub ssr: f64,
+    /// Error variance estimate `ssr / df_resid`.
+    pub scale: f64,
+    /// R-squared (centered if there is a constant).
+    pub rsquared: f64,
+    /// Adjusted R-squared.
+    pub rsquared_adj: f64,
+    /// F-statistic that all slopes are zero.
+    pub fvalue: f64,
+    /// p-value of `fvalue`.
+    pub f_pvalue: f64,
+    /// Gaussian log-likelihood.
+    pub llf: f64,
+    /// Akaike information criterion.
+    pub aic: f64,
+    /// Bayesian information criterion.
+    pub bic: f64,
+    pub(crate) model: &'static str,
+    pub(crate) wexog: DMatrix<f64>,
+    pub(crate) pinv_wexog: DMatrix<f64>,
+    pub(crate) const_idx: Option<usize>,
+    pub(crate) classic_f: (f64, f64),
+}
+
+/// Inputs to the common fitting routine.
+pub(crate) struct Spec<'a> {
+    /// Model label for the summary header.
+    pub model: &'static str,
+    pub y: &'a DVector<f64>,
+    pub x: &'a DMatrix<f64>,
+    /// Whitened response and design.
+    pub wy: DVector<f64>,
+    pub wx: DMatrix<f64>,
+    /// Weighted/whitened total sum of squares about the mean (used only with a constant).
+    pub centered_tss: f64,
+    /// Model-specific term added to the concentrated log-likelihood
+    /// (`0.5 * sum(log w)` for WLS, `-0.5 * log|sigma|` for GLS).
+    pub llf_adjust: f64,
+}
+
+fn la(e: impl ToString) -> Error {
+    Error::LinAlg(e.to_string())
+}
+
+pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
+    let Spec {
+        model,
+        y,
+        x,
+        wy,
+        wx,
+        centered_tss,
+        llf_adjust,
+    } = spec;
+    let n = wx.nrows();
+    let svd = wx.clone().svd(true, true);
+    let max_sv = svd.singular_values.max();
+    // numpy.linalg.pinv default: rcond = 1e-15, relative to the largest singular value.
+    let tol = 1e-15 * max_sv;
+    let rank = svd.rank(tol);
+    if n <= rank {
+        return Err(Error::InsufficientObservations { nobs: n, rank });
+    }
+    let pinv_wexog = svd.pseudo_inverse(tol).map_err(la)?;
+
+    let params = &pinv_wexog * &wy;
+    let normalized_cov_params = &pinv_wexog * pinv_wexog.transpose();
+    let fittedvalues = x * &params;
+    let resid = y - &fittedvalues;
+    let wresid = &wy - &wx * &params;
+
+    let nobs = n as f64;
+    let k_const = k_constant(x);
+    let df_model = (rank - k_const) as f64;
+    let df_resid = nobs - rank as f64;
+    let ssr = wresid.norm_squared();
+    let scale = ssr / df_resid;
+
+    let tss = if k_const > 0 {
+        centered_tss
+    } else {
+        wy.norm_squared()
+    };
+    let ess = tss - ssr;
+    let rsquared = 1.0 - ssr / tss;
+    let rsquared_adj = 1.0 - (nobs - k_const as f64) / df_resid * (1.0 - rsquared);
+
+    let classic_f = if df_model > 0.0 {
+        let f = (ess / df_model) / scale;
+        let dist = FisherSnedecor::new(df_model, df_resid).map_err(la)?;
+        (f, dist.sf(f))
+    } else {
+        (f64::NAN, f64::NAN)
+    };
+
+    let nobs2 = nobs / 2.0;
+    let llf = -nobs2 * ssr.ln() - nobs2 * (1.0 + (std::f64::consts::PI / nobs2).ln()) + llf_adjust;
+    let k_params = df_model + k_const as f64;
+    let aic = -2.0 * llf + 2.0 * k_params;
+    let bic = -2.0 * llf + nobs.ln() * k_params;
+
+    let const_idx = x
+        .column_iter()
+        .position(|c| c[0] != 0.0 && c.iter().all(|v| *v == c[0]));
+
+    let mut res = RegressionResults {
+        params,
+        bse: DVector::zeros(0),
+        tvalues: DVector::zeros(0),
+        pvalues: DVector::zeros(0),
+        resid,
+        wresid,
+        fittedvalues,
+        cov_params: &normalized_cov_params * scale,
+        normalized_cov_params,
+        cov_type: CovType::NonRobust,
+        use_t: true,
+        nobs,
+        df_model,
+        df_resid,
+        k_constant: k_const,
+        ssr,
+        scale,
+        rsquared,
+        rsquared_adj,
+        fvalue: classic_f.0,
+        f_pvalue: classic_f.1,
+        llf,
+        aic,
+        bic,
+        model,
+        wexog: wx,
+        pinv_wexog,
+        const_idx,
+        classic_f,
+    };
+    res.update_inference()?;
+    Ok(res)
+}
+
+impl RegressionResults {
+    /// Recompute `bse`, `tvalues` and `pvalues` from `cov_params` and `use_t`.
+    fn update_inference(&mut self) -> Result<()> {
+        self.bse = self.cov_params.diagonal().map(f64::sqrt);
+        self.tvalues = self.params.component_div(&self.bse);
+        self.pvalues = if self.use_t {
+            let t = StudentsT::new(0.0, 1.0, self.df_resid).map_err(la)?;
+            self.tvalues.map(|tv| 2.0 * t.sf(tv.abs()))
+        } else {
+            let z = Normal::new(0.0, 1.0).map_err(la)?;
+            self.tvalues.map(|tv| 2.0 * z.sf(tv.abs()))
+        };
+        Ok(())
+    }
+
+    /// Confidence intervals for the parameters, like `conf_int(alpha)`.
+    /// Returns `(lower, upper)`. Uses the t distribution if `use_t`, else the normal.
+    pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
+        let p = 1.0 - alpha / 2.0;
+        let q = if self.use_t {
+            StudentsT::new(0.0, 1.0, self.df_resid)
+                .map_err(la)?
+                .inverse_cdf(p)
+        } else {
+            Normal::new(0.0, 1.0).map_err(la)?.inverse_cdf(p)
+        };
+        let half = &self.bse * q;
+        Ok((&self.params - &half, &self.params + &half))
+    }
+
+    /// Re-estimate the covariance of the parameters, like `get_robustcov_results`
+    /// in statsmodels. Returns a new result with `bse`, `tvalues`, `pvalues`,
+    /// `cov_params`, `fvalue` and `f_pvalue` based on `cov_type`.
+    ///
+    /// `use_t = None` picks the statsmodels default: Student t for
+    /// [`CovType::NonRobust`], normal for every robust estimator.
+    pub fn get_robustcov_results(&self, cov_type: CovType, use_t: Option<bool>) -> Result<Self> {
+        let mut res = self.clone();
+        res.cov_type = cov_type;
+        res.use_t = use_t.unwrap_or(cov_type == CovType::NonRobust);
+        res.cov_params = match cov_type {
+            CovType::NonRobust => &self.normalized_cov_params * self.scale,
+            _ => self.sandwich(cov_type)?,
+        };
+        (res.fvalue, res.f_pvalue) = if cov_type == CovType::NonRobust {
+            self.classic_f
+        } else {
+            res.robust_f_test()?
+        };
+        res.update_inference()?;
+        Ok(res)
+    }
+
+    /// Sandwich covariance for HC0-HC3 and HAC.
+    fn sandwich(&self, cov_type: CovType) -> Result<DMatrix<f64>> {
+        let n = self.wexog.nrows();
+        // Leverage h_ii = x_i' (X'X)^-1 x_i = (X pinv(X))_ii, computed without
+        // forming the badly conditioned (X'X)^-1.
+        let hat_diag = || -> DVector<f64> {
+            DVector::from_iterator(
+                n,
+                (0..n).map(|i| {
+                    self.wexog
+                        .row(i)
+                        .dot(&self.pinv_wexog.column(i).transpose())
+                }),
+            )
+        };
+        let hc = |scale: DVector<f64>| -> DMatrix<f64> {
+            let mut scaled = self.pinv_wexog.clone();
+            for (mut col, s) in scaled.column_iter_mut().zip(scale.iter()) {
+                col *= *s;
+            }
+            scaled * self.pinv_wexog.transpose()
+        };
+        let sq = self.wresid.map(|e| e * e);
+        Ok(match cov_type {
+            CovType::NonRobust => unreachable!("handled by the caller"),
+            CovType::HC0 => hc(sq),
+            CovType::HC1 => hc(sq * (self.nobs / self.df_resid)),
+            CovType::HC2 => hc(sq.component_div(&hat_diag().map(|h| 1.0 - h))),
+            CovType::HC3 => hc(sq.component_div(&hat_diag().map(|h| (1.0 - h).powi(2)))),
+            CovType::Hac {
+                maxlags,
+                use_correction,
+            } => {
+                // A * S * A with S = sum_l w_l (xu_l' xu_0 + transpose) and
+                // xu = X * resid. Since A X' = pinv(X), A xu' = pinv(X) diag(resid) =: g,
+                // so the sandwich is built from g, which is far better conditioned than A.
+                let mut g = self.pinv_wexog.clone();
+                for (mut col, e) in g.column_iter_mut().zip(self.wresid.iter()) {
+                    col *= *e;
+                }
+                let mut cov = &g * g.transpose();
+                for lag in 1..=maxlags.min(n.saturating_sub(1)) {
+                    let w = 1.0 - lag as f64 / (maxlags as f64 + 1.0);
+                    let lagged = g.columns(lag, n - lag) * g.columns(0, n - lag).transpose();
+                    cov += (&lagged + lagged.transpose()) * w;
+                }
+                if use_correction {
+                    let k = self.wexog.ncols() as f64;
+                    cov *= self.nobs / (self.nobs - k);
+                }
+                cov
+            }
+        })
+    }
+
+    /// Wald F-test that all slopes are zero using the current `cov_params`,
+    /// the definition statsmodels uses for `fvalue` when the covariance is robust.
+    fn robust_f_test(&self) -> Result<(f64, f64)> {
+        let idx: Vec<usize> = (0..self.params.len())
+            .filter(|i| Some(*i) != self.const_idx.filter(|_| self.k_constant == 1))
+            .collect();
+        let q = idx.len();
+        if q == 0 {
+            return Ok((f64::NAN, f64::NAN));
+        }
+        let b = DVector::from_iterator(q, idx.iter().map(|&i| self.params[i]));
+        let v = DMatrix::from_fn(q, q, |i, j| self.cov_params[(idx[i], idx[j])]);
+        let Some(v_inv) = v.try_inverse() else {
+            return Ok((f64::NAN, f64::NAN));
+        };
+        let f = b.dot(&(v_inv * &b)) / q as f64;
+        let dist = FisherSnedecor::new(q as f64, self.df_resid).map_err(la)?;
+        Ok((f, dist.sf(f)))
+    }
+}

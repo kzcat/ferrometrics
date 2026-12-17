@@ -3,12 +3,10 @@ import numpy as np
 import statsmodels.api as sm
 
 
-def ols_case(name, y, X):
-    res = sm.OLS(y, X).fit()
+def result_fields(res):
+    """Fields shared by every linear-regression fixture (OLS, WLS, GLS, robust)."""
     lo, hi = np.asarray(res.conf_int(0.05)).T
-    return name, {
-        "y": np.asarray(y, float).tolist(),
-        "x": np.asarray(X, float).tolist(),
+    return {
         "params": np.asarray(res.params).tolist(),
         "bse": np.asarray(res.bse).tolist(),
         "tvalues": np.asarray(res.tvalues).tolist(),
@@ -27,6 +25,15 @@ def ols_case(name, y, X):
         "df_model": res.df_model,
         "df_resid": res.df_resid,
         "nobs": res.nobs,
+    }
+
+
+def ols_case(name, y, X):
+    res = sm.OLS(y, X).fit()
+    return name, {
+        "y": np.asarray(y, float).tolist(),
+        "x": np.asarray(X, float).tolist(),
+        **result_fields(res),
     }
 
 
