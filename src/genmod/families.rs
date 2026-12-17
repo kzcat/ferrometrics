@@ -11,9 +11,14 @@ use crate::error::{Error, Result};
 const FLOAT_EPS: f64 = f64::EPSILON;
 
 /// Link function `g` with `g(mu) = eta`, after `statsmodels.genmod.families.links`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Statsmodels implements `Identity`, `InversePower`, `Sqrt` and `InverseSquared`
+/// as subclasses of `Power`. Here they are separate variants so that the
+/// family/link compatibility check can tell them apart from a generic
+/// [`Link::Power`], exactly as `isinstance` does in statsmodels.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Link {
-    /// `g(mu) = mu`.
+    /// `g(mu) = mu` (statsmodels `Identity`, a `Power` link with power 1).
     Identity,
     /// `g(mu) = ln(mu)`.
     Log,
@@ -21,40 +26,88 @@ pub enum Link {
     Logit,
     /// `g(mu) = Phi^-1(mu)`, the standard normal quantile function.
     Probit,
-    /// `g(mu) = 1 / mu` (statsmodels `InversePower`).
+    /// `g(mu) = 1 / mu` (statsmodels `InversePower`, power -1).
     InversePower,
+    /// `g(mu) = sqrt(mu)` (statsmodels `Sqrt`, power 0.5).
+    Sqrt,
+    /// `g(mu) = 1 / mu^2` (statsmodels `InverseSquared`, power -2).
+    InverseSquared,
+    /// `g(mu) = mu^p` for a generic power (statsmodels `Power(p)`).
+    Power(f64),
+    /// `g(mu) = ln(1 - mu)` (statsmodels `LogC`).
+    LogC,
+    /// `g(mu)` is the Cauchy quantile function `tan(pi (mu - 1/2))`.
+    Cauchy,
+    /// `g(mu) = ln(-ln(1 - mu))` (statsmodels `CLogLog`).
+    CLogLog,
+    /// `g(mu) = -ln(-ln(mu))` (statsmodels `LogLog`).
+    LogLog,
+    /// `g(mu) = ln(mu / (mu + 1 / alpha))`, the canonical link of the negative
+    /// binomial family (statsmodels `NegativeBinomial(alpha)` link).
+    NegativeBinomial(f64),
 }
 
 impl Link {
+    /// Exponent of a `Power`-type link (including the named subclasses).
+    fn power(self) -> Option<f64> {
+        match self {
+            Link::Identity => Some(1.0),
+            Link::InversePower => Some(-1.0),
+            Link::Sqrt => Some(0.5),
+            Link::InverseSquared => Some(-2.0),
+            Link::Power(p) => Some(p),
+            _ => None,
+        }
+    }
+
     /// Apply the link: `eta = g(mu)`.
     pub fn link(self, mu: f64) -> f64 {
+        if let Some(p) = self.power() {
+            return if p == 1.0 { mu } else { mu.powf(p) };
+        }
         match self {
-            Link::Identity => mu,
             Link::Log => mu.max(FLOAT_EPS).ln(),
             Link::Logit => {
                 let p = clip_unit(mu);
                 (p / (1.0 - p)).ln()
             }
             Link::Probit => std_normal().inverse_cdf(clip_unit(mu)),
-            Link::InversePower => mu.powf(-1.0),
+            Link::LogC => (1.0 - clip_unit(mu)).ln(),
+            Link::Cauchy => cauchy_ppf(clip_unit(mu)),
+            Link::CLogLog => (-(1.0 - clip_unit(mu)).ln()).ln(),
+            Link::LogLog => -(-clip_unit(mu).ln()).ln(),
+            Link::NegativeBinomial(alpha) => {
+                let p = mu.max(FLOAT_EPS);
+                (p / (p + 1.0 / alpha)).ln()
+            }
+            _ => unreachable!("power links are handled above"),
         }
     }
 
     /// Inverse link: `mu = g^-1(eta)`.
     pub fn inverse(self, eta: f64) -> f64 {
+        if let Some(p) = self.power() {
+            return if p == 1.0 { eta } else { eta.powf(1.0 / p) };
+        }
         match self {
-            Link::Identity => eta,
             Link::Log => eta.exp(),
             Link::Logit => 1.0 / (1.0 + (-eta).exp()),
             Link::Probit => std_normal().cdf(eta),
-            Link::InversePower => eta.powf(-1.0),
+            Link::LogC => 1.0 - eta.exp(),
+            Link::Cauchy => 0.5 + eta.atan() / std::f64::consts::PI,
+            Link::CLogLog => 1.0 - (-eta.exp()).exp(),
+            Link::LogLog => (-(-eta).exp()).exp(),
+            Link::NegativeBinomial(alpha) => -1.0 / (alpha * (1.0 - (-eta).exp())),
+            _ => unreachable!("power links are handled above"),
         }
     }
 
     /// Derivative of the link with respect to `mu`: `g'(mu)`.
     pub fn deriv(self, mu: f64) -> f64 {
+        if let Some(p) = self.power() {
+            return if p == 1.0 { 1.0 } else { p * mu.powf(p - 1.0) };
+        }
         match self {
-            Link::Identity => 1.0,
             Link::Log => 1.0 / mu.max(FLOAT_EPS),
             Link::Logit => {
                 let p = clip_unit(mu);
@@ -64,13 +117,85 @@ impl Link {
                 let n = std_normal();
                 1.0 / n.pdf(n.inverse_cdf(clip_unit(mu)))
             }
-            Link::InversePower => -mu.powf(-2.0),
+            Link::LogC => -1.0 / (1.0 - clip_unit(mu)),
+            Link::Cauchy => {
+                let z = cauchy_ppf(clip_unit(mu));
+                // 1 / pdf(z) with pdf(z) = 1 / (pi (1 + z^2)).
+                std::f64::consts::PI * (1.0 + z * z)
+            }
+            Link::CLogLog => {
+                let p = clip_unit(mu);
+                1.0 / ((p - 1.0) * (1.0 - p).ln())
+            }
+            Link::LogLog => {
+                let p = clip_unit(mu);
+                -1.0 / (p * p.ln())
+            }
+            Link::NegativeBinomial(alpha) => 1.0 / (mu + alpha * mu * mu),
+            _ => unreachable!("power links are handled above"),
         }
     }
 
-    /// Whether this is the identity link (statsmodels `Power(power=1)`).
+    /// Second derivative of the link with respect to `mu`: `g''(mu)`.
+    pub fn deriv2(self, mu: f64) -> f64 {
+        if let Some(p) = self.power() {
+            return if p == 1.0 {
+                0.0
+            } else {
+                p * (p - 1.0) * mu.powf(p - 2.0)
+            };
+        }
+        match self {
+            Link::Log => {
+                let p = mu.max(FLOAT_EPS);
+                -1.0 / (p * p)
+            }
+            Link::Logit => {
+                let v = mu * (1.0 - mu);
+                (2.0 * mu - 1.0) / (v * v)
+            }
+            Link::Probit => {
+                let n = std_normal();
+                let z = n.inverse_cdf(clip_unit(mu));
+                z / n.pdf(z).powi(2)
+            }
+            Link::LogC => {
+                let p = clip_unit(mu);
+                -(1.0 / (1.0 - p)).powi(2)
+            }
+            Link::Cauchy => {
+                let a = std::f64::consts::PI * (clip_unit(mu) - 0.5);
+                2.0 * std::f64::consts::PI.powi(2) * a.sin() / a.cos().powi(3)
+            }
+            Link::CLogLog => {
+                let p = clip_unit(mu);
+                let fl = (1.0 - p).ln();
+                -1.0 / ((1.0 - p).powi(2) * fl) * (1.0 + 1.0 / fl)
+            }
+            Link::LogLog => {
+                let p = clip_unit(mu);
+                let l = p.ln();
+                (1.0 + l) / (p * l).powi(2)
+            }
+            Link::NegativeBinomial(alpha) => {
+                let numer = -(1.0 + 2.0 * alpha * mu);
+                let denom = (mu + alpha * mu * mu).powi(2);
+                numer / denom
+            }
+            _ => unreachable!("power links are handled above"),
+        }
+    }
+
+    /// Whether this is a power link with power 1 (the identity), which is what
+    /// statsmodels tests for the concentrated Gaussian log-likelihood.
     pub(crate) fn is_identity(self) -> bool {
-        self == Link::Identity
+        self.power() == Some(1.0)
+    }
+
+    /// Whether this link is an instance of statsmodels' `Power` class
+    /// (including `Identity`, `Sqrt`, `InversePower` and `InverseSquared`).
+    fn is_power_class(self) -> bool {
+        self.power().is_some()
     }
 }
 
@@ -82,8 +207,13 @@ fn std_normal() -> Normal {
     Normal::new(0.0, 1.0).expect("standard normal parameters are valid")
 }
 
+/// Quantile function of the standard Cauchy distribution (scipy: `tan(pi q - pi/2)`).
+fn cauchy_ppf(q: f64) -> f64 {
+    (std::f64::consts::PI * q - std::f64::consts::FRAC_PI_2).tan()
+}
+
 /// Exponential family of the response, after `statsmodels.genmod.families`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Family {
     /// Gaussian, default link [`Link::Identity`].
     Gaussian,
@@ -93,9 +223,77 @@ pub enum Family {
     Poisson,
     /// Gamma, default link [`Link::InversePower`].
     Gamma,
+    /// Inverse Gaussian, default link [`Link::InverseSquared`].
+    InverseGaussian,
+    /// Negative binomial with a fixed dispersion `alpha` (statsmodels
+    /// `NegativeBinomial(alpha=...)`, default 1.0), default link [`Link::Log`].
+    /// Variance function `mu + alpha mu^2`.
+    NegativeBinomial {
+        /// Fixed dispersion parameter of the variance function.
+        alpha: f64,
+    },
+    /// Tweedie with variance function `mu^var_power`, default link [`Link::Log`].
+    Tweedie {
+        /// Power of the variance function.
+        var_power: f64,
+        /// Use the extended quasi-likelihood for `llf` (statsmodels `eql=True`).
+        /// Without it, `llf` is the exact Tweedie likelihood for
+        /// `1 < var_power < 2`, the Poisson / Gamma one for `var_power` 1 / 2, and
+        /// NaN otherwise, as in statsmodels 0.14.
+        eql: bool,
+    },
 }
 
 impl Family {
+    /// Negative binomial family with the statsmodels default `alpha = 1.0`.
+    pub fn negative_binomial_default() -> Self {
+        Family::NegativeBinomial { alpha: 1.0 }
+    }
+
+    /// Negative binomial family with the given dispersion `alpha`.
+    pub fn negative_binomial(alpha: f64) -> Self {
+        Family::NegativeBinomial { alpha }
+    }
+
+    /// Tweedie family with the exact (non-EQL) likelihood, `eql=False` in statsmodels.
+    pub fn tweedie(var_power: f64) -> Self {
+        Family::Tweedie {
+            var_power,
+            eql: false,
+        }
+    }
+
+    /// Tweedie family using the extended quasi-likelihood, `eql=True` in statsmodels.
+    pub fn tweedie_eql(var_power: f64) -> Self {
+        Family::Tweedie {
+            var_power,
+            eql: true,
+        }
+    }
+
+    /// Check the family parameters (as the statsmodels constructors do).
+    pub(crate) fn validate(self) -> Result<()> {
+        match self {
+            Family::NegativeBinomial { alpha } if !(alpha.is_finite() && alpha > 0.0) => Err(
+                Error::InvalidInput("negative binomial alpha must be positive".into()),
+            ),
+            Family::Tweedie { var_power, eql } => {
+                if !var_power.is_finite() {
+                    return Err(Error::InvalidInput(
+                        "Tweedie var_power must be finite".into(),
+                    ));
+                }
+                if eql && !(1.0..=2.0).contains(&var_power) {
+                    return Err(Error::InvalidInput(
+                        "Tweedie: if eql is true then var_power must fall between 1 and 2".into(),
+                    ));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The canonical (default) link of the family in statsmodels.
     pub fn default_link(self) -> Link {
         match self {
@@ -103,21 +301,45 @@ impl Family {
             Family::Binomial => Link::Logit,
             Family::Poisson => Link::Log,
             Family::Gamma => Link::InversePower,
+            Family::InverseGaussian => Link::InverseSquared,
+            Family::NegativeBinomial { .. } | Family::Tweedie { .. } => Link::Log,
         }
     }
 
-    /// Links statsmodels accepts for this family (restricted to those implemented here).
-    fn valid_links(self) -> &'static [Link] {
+    /// Whether statsmodels accepts `link` for this family (the `links` class
+    /// attribute, tested with `isinstance`).
+    fn allows(self, link: Link) -> bool {
         match self {
-            Family::Gaussian | Family::Gamma => &[Link::Log, Link::Identity, Link::InversePower],
-            Family::Binomial => &[Link::Logit, Link::Probit, Link::Log, Link::Identity],
-            Family::Poisson => &[Link::Log, Link::Identity],
+            Family::Gaussian | Family::Gamma => {
+                matches!(link, Link::Log | Link::Identity | Link::InversePower)
+            }
+            Family::Binomial => matches!(
+                link,
+                Link::Logit
+                    | Link::Probit
+                    | Link::Cauchy
+                    | Link::Log
+                    | Link::LogC
+                    | Link::CLogLog
+                    | Link::LogLog
+                    | Link::Identity
+            ),
+            Family::Poisson => matches!(link, Link::Log | Link::Identity | Link::Sqrt),
+            Family::InverseGaussian => matches!(
+                link,
+                Link::InverseSquared | Link::InversePower | Link::Identity | Link::Log
+            ),
+            Family::NegativeBinomial { .. } => {
+                matches!(link, Link::Log | Link::CLogLog | Link::NegativeBinomial(_))
+                    || link.is_power_class()
+            }
+            Family::Tweedie { .. } => matches!(link, Link::Log) || link.is_power_class(),
         }
     }
 
     /// Check that `link` is allowed for this family.
     pub(crate) fn check_link(self, link: Link) -> Result<()> {
-        if self.valid_links().contains(&link) {
+        if self.allows(link) {
             Ok(())
         } else {
             Err(Error::InvalidInput(format!(
@@ -131,8 +353,17 @@ impl Family {
         match self {
             Family::Gaussian => true,
             Family::Binomial => (0.0..=1.0).contains(&y),
-            Family::Poisson => y >= 0.0,
-            Family::Gamma => y > 0.0,
+            Family::Poisson | Family::NegativeBinomial { .. } => y >= 0.0,
+            Family::Gamma | Family::InverseGaussian => y > 0.0,
+            Family::Tweedie { var_power, .. } => {
+                if var_power >= 2.0 {
+                    y > 0.0
+                } else if var_power >= 1.0 {
+                    y >= 0.0
+                } else {
+                    true
+                }
+            }
         }
     }
 
@@ -150,10 +381,33 @@ impl Family {
             Family::Gaussian => 1.0,
             Family::Poisson => mu.abs(),
             Family::Gamma => mu.abs().powi(2),
+            Family::InverseGaussian => mu.abs().powi(3),
             Family::Binomial => {
                 let p = clip_unit(mu);
                 p * (1.0 - p)
             }
+            Family::NegativeBinomial { alpha } => {
+                let p = mu.max(FLOAT_EPS);
+                p + alpha * p * p
+            }
+            Family::Tweedie { var_power, .. } => mu.abs().powf(var_power),
+        }
+    }
+
+    /// Derivative of the variance function, `V'(mu)`.
+    pub(crate) fn variance_deriv(self, mu: f64) -> f64 {
+        let power_deriv = |power: f64| {
+            let d = power * mu.abs().powf(power - 1.0);
+            if mu < 0.0 { -d } else { d }
+        };
+        match self {
+            Family::Gaussian => 0.0,
+            Family::Poisson => power_deriv(1.0),
+            Family::Gamma => power_deriv(2.0),
+            Family::InverseGaussian => power_deriv(3.0),
+            Family::Binomial => 1.0 - 2.0 * mu,
+            Family::NegativeBinomial { alpha } => 1.0 + 2.0 * alpha * mu.max(FLOAT_EPS),
+            Family::Tweedie { var_power, .. } => power_deriv(var_power),
         }
     }
 
@@ -180,33 +434,173 @@ impl Family {
                 let b = ((1.0 - y) / (1.0 - mu + 1e-20)).max(FLOAT_EPS);
                 2.0 * n * (y * a.ln() + (1.0 - y) * b.ln())
             }
+            Family::InverseGaussian => 1.0 / (y * mu * mu) * (y - mu).powi(2),
+            Family::NegativeBinomial { alpha } => {
+                let endog_mu = (y / mu).max(FLOAT_EPS);
+                let endog_alpha = y + 1.0 / alpha;
+                let mu_alpha = mu + 1.0 / alpha;
+                2.0 * (y * endog_mu.ln() - endog_alpha * (endog_alpha / mu_alpha).ln())
+            }
+            Family::Tweedie { var_power: p, .. } => {
+                let dev = if p == 1.0 {
+                    if y == 0.0 {
+                        mu
+                    } else {
+                        y * (y / mu).ln() + (mu - y)
+                    }
+                } else if p == 2.0 {
+                    ((y - mu) / mu) - (y.max(FLOAT_EPS) / mu).ln()
+                } else {
+                    y.powf(2.0 - p) / ((1.0 - p) * (2.0 - p)) - y * mu.powf(1.0 - p) / (1.0 - p)
+                        + mu.powf(2.0 - p) / (2.0 - p)
+                };
+                2.0 * dev
+            }
         }
     }
 
-    /// Log-likelihood contribution of one observation (statsmodels `loglike_obs`
-    /// with unit variance weights). `n` is the number of binomial trials.
-    pub(crate) fn loglike_obs(self, y: f64, mu: f64, scale: f64, n: f64) -> f64 {
+    /// Log-likelihood contribution of one observation (statsmodels `loglike_obs`).
+    /// `n` is the number of binomial trials and `w` the variance weight.
+    pub(crate) fn loglike_obs(self, y: f64, mu: f64, scale: f64, n: f64, w: f64) -> f64 {
+        use std::f64::consts::PI;
         match self {
             Family::Gaussian => {
-                (-(y - mu).powi(2) / scale - scale.ln() - (2.0 * std::f64::consts::PI).ln()) / 2.0
+                (-w * (y - mu).powi(2) / scale - (scale / w).ln() - (2.0 * PI).ln()) / 2.0
             }
-            Family::Poisson => (y * mu.ln() - mu - ln_gamma(y + 1.0)) / scale,
-            Family::Gamma => {
-                let ratio = (y / mu).max(FLOAT_EPS);
-                let ws = 1.0 / scale;
-                ws * (ws * ratio).ln() - ws * ratio - ln_gamma(ws) - y.ln()
-            }
+            Family::Poisson => w / scale * (y * mu.ln() - mu - ln_gamma(y + 1.0)),
+            Family::Gamma => gamma_loglike_obs(y, mu, scale, w),
             Family::Binomial => {
                 let succ = y * n;
-                ln_gamma(n + 1.0) - ln_gamma(succ + 1.0) - ln_gamma(n - succ + 1.0)
+                (ln_gamma(n + 1.0) - ln_gamma(succ + 1.0) - ln_gamma(n - succ + 1.0)
                     + succ * (mu / (1.0 - mu + 1e-20)).ln()
-                    + n * (1.0 - mu + 1e-20).ln()
+                    + n * (1.0 - mu + 1e-20).ln())
+                    * w
+            }
+            Family::InverseGaussian => {
+                let ll = -w * (y - mu).powi(2) / (scale * y * mu * mu)
+                    - (scale * y.powi(3) / w).ln()
+                    - (2.0 * PI).ln();
+                ll / 2.0
+            }
+            Family::NegativeBinomial { alpha } => {
+                let mut ll = y * (alpha * mu).ln();
+                ll -= (y + 1.0 / alpha) * (1.0 + alpha * mu).ln();
+                ll += ln_gamma(y + 1.0 / alpha);
+                ll -= ln_gamma(1.0 / alpha);
+                ll -= ln_gamma(y + 1.0);
+                w / scale * ll
+            }
+            Family::Tweedie { var_power: p, eql } => {
+                if p == 1.0 {
+                    return Family::Poisson.loglike_obs(y, mu, scale, n, w);
+                }
+                if p == 2.0 {
+                    return gamma_loglike_obs(y, mu, scale, w);
+                }
+                if eql {
+                    let llf = -((2.0 * PI * scale).ln() + p * y.ln() - w.ln()) / 2.0;
+                    let u = (y.powf(2.0 - p) - (2.0 - p) * y * mu.powf(1.0 - p)
+                        + (1.0 - p) * mu.powf(2.0 - p))
+                        * (w / (scale * (1.0 - p) * (2.0 - p)));
+                    return llf - u;
+                }
+                if !(1.0..=2.0).contains(&p) {
+                    // statsmodels has not implemented the exact likelihood here.
+                    return f64::NAN;
+                }
+                // Dunn and Smyth (2004): series evaluation of the Tweedie density.
+                let scale = scale / w;
+                let theta = mu.powf(1.0 - p) / (1.0 - p);
+                let kappa = mu.powf(2.0 - p) / (2.0 - p);
+                let alpha = (2.0 - p) / (1.0 - p);
+                let mut ll = (y * theta - kappa) / scale;
+                if y > 0.0 {
+                    let x = ((p - 1.0) * scale / y).powf(alpha) / ((2.0 - p) * scale);
+                    ll += ln_wright_bessel(-alpha, x) - y.ln();
+                }
+                ll
             }
         }
     }
 
-    /// Whether the scale parameter is fixed at 1 (Binomial and Poisson).
+    /// Whether the scale parameter defaults to 1 (Binomial, Poisson and
+    /// Negative Binomial) instead of the Pearson estimate.
     pub(crate) fn fixed_scale(self) -> bool {
-        matches!(self, Family::Binomial | Family::Poisson)
+        matches!(
+            self,
+            Family::Binomial | Family::Poisson | Family::NegativeBinomial { .. }
+        )
     }
+
+    /// Name as printed by statsmodels' `summary()`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Family::Gaussian => "Gaussian",
+            Family::Binomial => "Binomial",
+            Family::Poisson => "Poisson",
+            Family::Gamma => "Gamma",
+            Family::InverseGaussian => "InverseGaussian",
+            Family::NegativeBinomial { .. } => "NegativeBinomial",
+            Family::Tweedie { .. } => "Tweedie",
+        }
+    }
+}
+
+impl Link {
+    /// Name as printed by statsmodels' `summary()` (the link class name).
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Link::Identity => "Identity",
+            Link::Log => "Log",
+            Link::Logit => "Logit",
+            Link::Probit => "Probit",
+            Link::InversePower => "InversePower",
+            Link::Sqrt => "Sqrt",
+            Link::InverseSquared => "InverseSquared",
+            Link::Power(_) => "Power",
+            Link::LogC => "LogC",
+            Link::Cauchy => "Cauchy",
+            Link::CLogLog => "CLogLog",
+            Link::LogLog => "LogLog",
+            Link::NegativeBinomial(_) => "NegativeBinomial",
+        }
+    }
+}
+
+fn gamma_loglike_obs(y: f64, mu: f64, scale: f64, w: f64) -> f64 {
+    let ratio = (y / mu).max(FLOAT_EPS);
+    let ws = w / scale;
+    ws * (ws * ratio).ln() - ws * ratio - ln_gamma(ws) - y.ln()
+}
+
+/// `ln(Phi(rho, 0; x))` for the Wright generalized Bessel function
+/// `Phi(a, b; x) = sum_k x^k / (k! Gamma(a k + b))` with `b = 0`, `a = rho > 0`
+/// and `x > 0` (scipy's `wright_bessel(a, 0, x)`).
+///
+/// The `k = 0` term vanishes because `1 / Gamma(0) = 0`. The terms are summed in
+/// log space, starting at `k = 1` and stopping once they are past their maximum
+/// and below `exp(-60)` of it.
+fn ln_wright_bessel(rho: f64, x: f64) -> f64 {
+    const MAX_TERMS: usize = 2_000_000;
+    let lx = x.ln();
+    let mut terms: Vec<f64> = Vec::new();
+    let mut max_term = f64::NEG_INFINITY;
+    let mut prev = f64::NEG_INFINITY;
+    for k in 1..=MAX_TERMS {
+        let kf = k as f64;
+        let t = kf * lx - ln_gamma(kf + 1.0) - ln_gamma(rho * kf);
+        if !t.is_finite() {
+            return f64::NAN;
+        }
+        terms.push(t);
+        if t > max_term {
+            max_term = t;
+        }
+        if t < prev && t < max_term - 60.0 {
+            break;
+        }
+        prev = t;
+    }
+    let sum: f64 = terms.iter().map(|t| (t - max_term).exp()).sum();
+    max_term + sum.ln()
 }
