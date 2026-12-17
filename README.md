@@ -6,7 +6,7 @@ Goal: the estimation and inference results you get from statsmodels (standard
 errors, p-values, confidence intervals, information criteria, diagnostic tests),
 in pure Rust, with numbers that match statsmodels.
 
-Status: early (0.1, unreleased). Phases 0-6 below are implemented and
+Status: early (0.1, unreleased). Phases 0-7 below are implemented and
 parity-tested; APIs may still change.
 
 ## Example
@@ -45,7 +45,7 @@ cargo test
 | 4 (done) | `tsa` | acf, pacf, adfuller, kpss, AutoReg (predict/forecast) |
 | 5 (done) | `formula.api` | patsy-compatible formulas (`ols`, `wls`, `glm`, `logit`, `probit`), optional Polars input (`--features polars`) |
 | 6 (done) | `tsa` | ARIMA / SARIMAX (state-space MLE, OPG bse, forecasts), Ljung-Box |
-| 7 | gaps | ANOVA type III, more GLM families, weights, robust cov for GLM, formula contrasts, SARIMAX exog |
+| 7 (done) | gaps | ANOVA type III / robust / model comparison, implicit constant detection, GLM families (InverseGaussian, NegativeBinomial, Tweedie), links, weights, exposure, robust cov, formula contrasts and stateful transforms, SARIMAX exog and missing values |
 
 ## Prior art
 
