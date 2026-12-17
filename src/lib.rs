@@ -14,8 +14,12 @@
 //! assert!(res.rsquared > 0.99);
 //! ```
 
+pub mod discrete;
 pub mod error;
+pub mod genmod;
 pub mod regression;
+pub mod stats;
 pub mod tools;
+pub mod tsa;
 
 pub use error::{Error, Result};
