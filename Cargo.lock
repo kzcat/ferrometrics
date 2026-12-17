@@ -59,6 +59,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrometrics"
+version = "0.1.0"
+dependencies = [
+ "approx 0.7.0",
+ "nalgebra",
+ "serde",
+ "serde_json",
+ "statrs",
+ "thiserror",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -326,18 +338,6 @@ dependencies = [
  "nalgebra",
  "num-traits",
  "rand",
- "thiserror",
-]
-
-[[package]]
-name = "statsmodels-rs"
-version = "0.1.0"
-dependencies = [
- "approx 0.7.0",
- "nalgebra",
- "serde",
- "serde_json",
- "statrs",
  "thiserror",
 ]
 
