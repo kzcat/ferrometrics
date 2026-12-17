@@ -1,0 +1,140 @@
+//! Parity tests for `ferrometrics::discrete::{Logit, Probit}` against statsmodels.
+//! Regenerate fixtures with `uv run tools/gen_fixtures.py discrete_binary`.
+
+use ferrometrics::discrete::{Logit, Probit};
+use nalgebra::{DMatrix, DVector};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Fixture {
+    model: String,
+    y: Vec<f64>,
+    x: Vec<Vec<f64>>,
+    params: Vec<f64>,
+    bse: Vec<f64>,
+    tvalues: Vec<f64>,
+    pvalues: Vec<f64>,
+    conf_int_lower: Vec<f64>,
+    conf_int_upper: Vec<f64>,
+    cov_params: Vec<Vec<f64>>,
+    llf: f64,
+    llnull: f64,
+    prsquared: f64,
+    llr: f64,
+    llr_pvalue: f64,
+    aic: f64,
+    bic: f64,
+    df_model: f64,
+    df_resid: f64,
+    nobs: f64,
+    converged: bool,
+    iterations: usize,
+}
+
+/// Relative tolerance for Newton-Raphson MLE results.
+///
+/// statsmodels stops once every parameter moves by less than 1e-8, and Newton
+/// converges quadratically, so both implementations sit essentially on the exact
+/// MLE. The remaining differences (about 1e-10 measured) come from the linear
+/// algebra backends and the 1e-10 Hessian ridge. 1e-8 is tighter than the 1e-7
+/// default.
+const TOL: f64 = 1e-8;
+
+/// Absolute floor for values that are exactly zero or vanishingly small.
+const ABS: f64 = 1e-12;
+
+fn close(g: f64, w: f64) -> bool {
+    approx::relative_eq!(g, w, max_relative = TOL, epsilon = ABS)
+}
+
+fn check_vec(name: &str, got: &DVector<f64>, want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "{name}: length");
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        assert!(close(*g, *w), "{name}[{i}]: got {g}, want {w}");
+    }
+}
+
+fn run(name: &str) {
+    let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let f: Fixture = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let rows = f.x.len();
+    let cols = f.x[0].len();
+    let x = DMatrix::from_row_iterator(rows, cols, f.x.iter().flatten().copied());
+    let y = DVector::from_vec(f.y.clone());
+    let res = match f.model.as_str() {
+        "logit" => Logit::new(y, x).unwrap().fit().unwrap(),
+        "probit" => Probit::new(y, x).unwrap().fit().unwrap(),
+        other => panic!("unknown model {other}"),
+    };
+
+    assert_eq!(res.converged, f.converged, "converged");
+    assert_eq!(res.iterations, f.iterations, "iterations");
+
+    check_vec("params", &res.params, &f.params);
+    check_vec("bse", &res.bse, &f.bse);
+    check_vec("tvalues", &res.tvalues, &f.tvalues);
+    check_vec("pvalues", &res.pvalues, &f.pvalues);
+    let (lo, hi) = res.conf_int(0.05).unwrap();
+    check_vec("conf_int_lower", &lo, &f.conf_int_lower);
+    check_vec("conf_int_upper", &hi, &f.conf_int_upper);
+    for (i, row) in f.cov_params.iter().enumerate() {
+        for (j, w) in row.iter().enumerate() {
+            let g = res.cov_params[(i, j)];
+            let scale = (res.cov_params[(i, i)] * res.cov_params[(j, j)]).sqrt();
+            assert!(
+                (g - w).abs() <= TOL * scale.max(w.abs()) + ABS,
+                "cov_params[{i}][{j}]: got {g}, want {w}"
+            );
+        }
+    }
+    for (n, g, w) in [
+        ("llf", res.llf, f.llf),
+        ("llnull", res.llnull, f.llnull),
+        ("prsquared", res.prsquared, f.prsquared),
+        ("llr", res.llr, f.llr),
+        ("llr_pvalue", res.llr_pvalue, f.llr_pvalue),
+        ("aic", res.aic, f.aic),
+        ("bic", res.bic, f.bic),
+        ("df_model", res.df_model, f.df_model),
+        ("df_resid", res.df_resid, f.df_resid),
+        ("nobs", res.nobs, f.nobs),
+    ] {
+        assert!(close(g, w), "{n}: got {g}, want {w}");
+    }
+}
+
+#[test]
+fn logit_spector() {
+    run("logit_spector");
+}
+
+#[test]
+fn probit_spector() {
+    run("probit_spector");
+}
+
+#[test]
+fn logit_synthetic() {
+    run("logit_synthetic");
+}
+
+#[test]
+fn probit_synthetic() {
+    run("probit_synthetic");
+}
+
+#[test]
+fn logit_without_constant() {
+    run("logit_noconst_synthetic");
+}
+
+#[test]
+fn probit_without_constant() {
+    run("probit_noconst_synthetic");
+}
+
+#[test]
+fn rejects_response_outside_unit_interval() {
+    let x = DMatrix::from_element(3, 1, 1.0);
+    assert!(Logit::new(DVector::from_vec(vec![0.0, 1.0, 2.0]), x).is_err());
+}
