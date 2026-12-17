@@ -1,0 +1,19 @@
+[package]
+name = "statsmodels-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Statistical models with statsmodels-compatible results (OLS, ...)"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["statistics", "regression", "econometrics", "statsmodels", "ols"]
+categories = ["science", "mathematics"]
+
+[dependencies]
+nalgebra = "0.35.0"
+statrs = "0.19.1"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+approx = "0.7.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
