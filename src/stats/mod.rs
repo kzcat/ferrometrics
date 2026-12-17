@@ -6,7 +6,7 @@
 //! | [`stattools`] | `statsmodels.stats.stattools` (`durbin_watson`, `jarque_bera`, `omni_normtest`) |
 //! | [`outliers_influence`] | `statsmodels.stats.outliers_influence` (`variance_inflation_factor`) |
 //! | [`weightstats`] | `statsmodels.stats.weightstats` (`ttest_ind`, `ztest`) |
-//! | [`anova`] | `statsmodels.stats.anova` (`anova_lm`, types I and II) |
+//! | [`anova`] | `statsmodels.stats.anova` (`anova_lm` types I, II and III with optional robust covariance, model comparison) |
 
 pub mod anova;
 pub mod diagnostic;

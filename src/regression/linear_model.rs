@@ -6,7 +6,7 @@ use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 
 use crate::error::{Error, Result};
-use crate::tools::{ModelNames, k_constant};
+use crate::tools::{ModelNames, detect_constant};
 
 /// Covariance estimator for the parameters, like the `cov_type` argument of `fit`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,7 +80,9 @@ pub struct RegressionResults {
     pub df_model: f64,
     /// Residual degrees of freedom (`nobs - rank`).
     pub df_resid: f64,
-    /// 1 if the design has a constant column, else 0.
+    /// 1 if the design has a constant, else 0. Like statsmodels, a constant that is
+    /// only implicit (a linear combination of columns, e.g. a full set of dummies)
+    /// counts, and R-squared and the F test are then centered.
     pub k_constant: usize,
     /// Sum of squared (whitened) residuals.
     pub ssr: f64,
@@ -160,7 +162,8 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
     let wresid = &wy - &wx * &params;
 
     let nobs = n as f64;
-    let k_const = k_constant(x);
+    let constant = detect_constant(x);
+    let k_const = constant.k_constant;
     let df_model = (rank - k_const) as f64;
     let df_resid = nobs - rank as f64;
     let ssr = wresid.norm_squared();
@@ -189,9 +192,7 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
     let aic = -2.0 * llf + 2.0 * k_params;
     let bic = -2.0 * llf + nobs.ln() * k_params;
 
-    let const_idx = x
-        .column_iter()
-        .position(|c| c[0] != 0.0 && c.iter().all(|v| *v == c[0]));
+    let const_idx = constant.const_idx;
 
     let names = ModelNames::default_for(x);
     let mut res = RegressionResults {
@@ -238,10 +239,23 @@ impl RegressionResults {
         self.tvalues = self.params.component_div(&self.bse);
         self.pvalues = if self.use_t {
             let t = StudentsT::new(0.0, 1.0, self.df_resid).map_err(la)?;
-            self.tvalues.map(|tv| 2.0 * t.sf(tv.abs()))
+            // statrs panics on NaN (a zero column gives 0/0); scipy returns NaN.
+            self.tvalues.map(|tv| {
+                if tv.is_nan() {
+                    f64::NAN
+                } else {
+                    2.0 * t.sf(tv.abs())
+                }
+            })
         } else {
             let z = Normal::new(0.0, 1.0).map_err(la)?;
-            self.tvalues.map(|tv| 2.0 * z.sf(tv.abs()))
+            self.tvalues.map(|tv| {
+                if tv.is_nan() {
+                    f64::NAN
+                } else {
+                    2.0 * z.sf(tv.abs())
+                }
+            })
         };
         Ok(())
     }
@@ -342,8 +356,12 @@ impl RegressionResults {
     /// Wald F-test that all slopes are zero using the current `cov_params`,
     /// the definition statsmodels uses for `fvalue` when the covariance is robust.
     fn robust_f_test(&self) -> Result<(f64, f64)> {
+        // statsmodels returns NaN when the constant is implicit (no `const_idx`).
+        if self.k_constant == 1 && self.const_idx.is_none() {
+            return Ok((f64::NAN, f64::NAN));
+        }
         let idx: Vec<usize> = (0..self.params.len())
-            .filter(|i| Some(*i) != self.const_idx.filter(|_| self.k_constant == 1))
+            .filter(|i| Some(*i) != self.const_idx)
             .collect();
         let q = idx.len();
         if q == 0 {

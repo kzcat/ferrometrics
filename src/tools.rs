@@ -7,16 +7,78 @@ pub fn add_constant(x: &DMatrix<f64>) -> DMatrix<f64> {
     x.clone().insert_column(0, 1.0)
 }
 
-/// Number of columns that are constant and non-zero (statsmodels' `k_constant`).
+/// Matrix rank by singular values, like `numpy.linalg.matrix_rank`: singular
+/// values at or below `S.max() * max(nrows, ncols) * f64::EPSILON` count as zero.
+pub fn matrix_rank(x: &DMatrix<f64>) -> usize {
+    if x.nrows() == 0 || x.ncols() == 0 {
+        return 0;
+    }
+    let sv = x.clone().svd(false, false).singular_values;
+    let tol = sv.max() * x.nrows().max(x.ncols()) as f64 * f64::EPSILON;
+    sv.iter().filter(|s| **s > tol).count()
+}
+
+/// Constant detected in a design matrix (statsmodels' `k_constant` and `const_idx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConstantInfo {
+    /// 1 if the model has a constant (explicit or implicit), else 0.
+    pub k_constant: usize,
+    /// Column index of an explicit constant; `None` if there is none or it is implicit.
+    pub const_idx: Option<usize>,
+}
+
+/// Port of `ModelData._handle_constant` in `statsmodels.base.data` with
+/// `hasconst=None`.
 ///
-/// statsmodels treats a model as "having a constant" when at least one column
-/// is constant; R-squared is then computed around the mean.
+/// 1. Columns with `max == min` are constant. One nonzero constant column, or
+///    among several the first column of ones (else the first nonzero one), is the
+///    explicit constant.
+/// 2. If there is none (no constant column, or only all-zero ones), look for an
+///    implicit constant: a linear combination of columns equal to a column of
+///    ones, e.g. a full set of dummies. That holds when adding a column of ones
+///    does not raise the rank.
+pub(crate) fn detect_constant(x: &DMatrix<f64>) -> ConstantInfo {
+    let none = ConstantInfo {
+        k_constant: 0,
+        const_idx: None,
+    };
+    if x.nrows() == 0 {
+        return none;
+    }
+    let const_cols: Vec<usize> = (0..x.ncols())
+        .filter(|&j| {
+            let c = x.column(j);
+            c.iter().all(|v| *v == c[0])
+        })
+        .collect();
+    let mean_of = |j: usize| x.column(j).mean();
+    let explicit = if let [j] = const_cols[..] {
+        (mean_of(j) != 0.0).then_some(j)
+    } else {
+        const_cols
+            .iter()
+            .copied()
+            .find(|&j| mean_of(j) == 1.0)
+            .or_else(|| const_cols.iter().copied().find(|&j| mean_of(j) != 0.0))
+    };
+    if let Some(j) = explicit {
+        return ConstantInfo {
+            k_constant: 1,
+            const_idx: Some(j),
+        };
+    }
+    let augmented = x.clone().insert_column(0, 1.0);
+    ConstantInfo {
+        k_constant: usize::from(matrix_rank(x) == matrix_rank(&augmented)),
+        const_idx: None,
+    }
+}
+
+/// statsmodels' `k_constant`: 1 when the design has an explicit constant column
+/// or an implicit one (see [`detect_constant`]), else 0. R-squared and the F
+/// statistic are computed around the mean when it is 1.
 pub(crate) fn k_constant(x: &DMatrix<f64>) -> usize {
-    let found = x.column_iter().any(|c| {
-        let first = c[0];
-        first != 0.0 && c.iter().all(|v| *v == first)
-    });
-    usize::from(found)
+    detect_constant(x).k_constant
 }
 
 /// Variable names of a fitted model, as used by statsmodels for `endog_names`
