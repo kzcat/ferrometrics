@@ -2,9 +2,9 @@
 //! Regenerate fixtures with `uv run tools/gen_fixtures.py`.
 
 use approx::assert_relative_eq;
+use ferrometrics::regression::Ols;
 use nalgebra::{DMatrix, DVector};
 use serde::Deserialize;
-use statsmodels_rs::regression::Ols;
 
 #[derive(Deserialize)]
 struct Fixture {

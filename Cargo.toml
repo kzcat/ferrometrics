@@ -1,5 +1,5 @@
 [package]
-name = "statsmodels-rs"
+name = "ferrometrics"
 version = "0.1.0"
 edition = "2024"
 description = "Statistical models with statsmodels-compatible results (OLS, ...)"

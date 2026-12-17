@@ -1,4 +1,4 @@
-# statsmodels-rs
+# ferrometrics
 
 Statistical models for Rust, modeled on Python's [statsmodels](https://www.statsmodels.org/).
 
@@ -12,7 +12,7 @@ Status: early. Only OLS is implemented.
 
 ```rust
 use nalgebra::{DMatrix, DVector};
-use statsmodels_rs::{regression::Ols, tools::add_constant};
+use ferrometrics::{regression::Ols, tools::add_constant};
 
 let x = DMatrix::from_column_slice(5, 1, &[1.0, 2.0, 3.0, 4.0, 5.0]);
 let y = DVector::from_vec(vec![2.1, 3.9, 6.2, 7.8, 10.1]);
