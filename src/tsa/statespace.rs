@@ -111,6 +111,8 @@ pub(crate) struct Ssm<T> {
     pub selection: Vec<T>,
     /// Variance of the state disturbance.
     pub sigma2: T,
+    /// Variance of the measurement error (zero when the model has none).
+    pub obs_cov: T,
     /// Initial state mean.
     pub a0: Vec<T>,
     /// Initial state covariance, row-major `m x m`.
@@ -122,8 +124,13 @@ pub(crate) struct Ssm<T> {
 pub(crate) struct FilterOutput<T> {
     /// Log-likelihood contribution of each observation (no burn-in applied).
     pub llf_obs: Vec<T>,
-    /// One-step-ahead forecast errors `v_t`.
+    /// One-step-ahead forecast errors `v_t` (NaN for missing observations).
     pub forecast_error: Vec<T>,
+    /// One-step-ahead predictions of the observation, `d_t + Z a_t`
+    /// (available for missing observations too).
+    pub forecast: Vec<T>,
+    /// Forecast error variances `F_t` as used by the filter.
+    pub forecast_error_cov: Vec<T>,
     /// Predicted state mean for the period after the sample.
     pub a: Vec<T>,
     /// Predicted state covariance for the period after the sample.
@@ -195,7 +202,7 @@ impl<T: Scalar> Ssm<T> {
                 *pzk += p[k * m + i];
             }
         }
-        let mut f = T::from_f64(0.0);
+        let mut f = self.obs_cov;
         for &i in &self.design {
             f += pz[i];
         }
@@ -208,12 +215,18 @@ const CONVERGENCE_TOLERANCE: f64 = 1e-19;
 
 /// Run the Kalman filter over `y`.
 ///
+/// Missing observations (`NaN`) skip the update step, as in statsmodels: the
+/// period contributes no likelihood, its forecast error is `NaN`, and the
+/// predicted state and covariance are propagated without correction.
+///
 /// As statsmodels does for time-invariant models (no intercepts here), the
 /// filter stops updating the covariance recursions once the predicted state
 /// covariance has converged: when the sum of squared changes
 /// `|sum (P_t - P_t+1)^2|` drops below `1e-19` at period `t_c >= 1`, every
 /// later period reuses `F_tc` and predicts `P_tc` (the first period after
 /// convergence still forms its gain from the already computed `P_tc+1`).
+/// A missing observation resets the shortcut (the covariance is recomputed
+/// and convergence is checked again afterwards).
 /// `steady_state = false` disables this shortcut, which keeps the
 /// likelihood a smooth function of the parameters (used while optimizing).
 pub(crate) fn kalman_filter<T: Scalar>(
@@ -232,16 +245,29 @@ pub(crate) fn kalman_filter<T: Scalar>(
     let mut p = ssm.p0.clone();
     let mut llf_obs = Vec::with_capacity(n);
     let mut forecast_error = Vec::with_capacity(n);
+    let mut forecast = Vec::with_capacity(n);
+    let mut forecast_error_cov = Vec::with_capacity(n);
     for (t, &yt) in y.iter().enumerate() {
+        let missing = yt.is_nan();
+        if missing {
+            converged = None;
+        }
         let (mean, pz, f_t) = ssm.observe(&a, &p, t);
         let f = converged.as_ref().map_or(f_t, |c| c.0);
-        let v = T::from_f64(yt) - mean;
-        llf_obs.push(-half * (ln2pi + f.ln() + v * v / f));
-        forecast_error.push(v);
-        // Filtered state.
-        let gain = v / f;
-        for k in 0..m {
-            a[k] += pz[k] * gain;
+        forecast.push(mean);
+        forecast_error_cov.push(f);
+        if missing {
+            llf_obs.push(T::from_f64(0.0));
+            forecast_error.push(T::from_f64(f64::NAN));
+        } else {
+            let v = T::from_f64(yt) - mean;
+            llf_obs.push(-half * (ln2pi + f.ln() + v * v / f));
+            forecast_error.push(v);
+            // Filtered state.
+            let gain = v / f;
+            for k in 0..m {
+                a[k] += pz[k] * gain;
+            }
         }
         // Predicted state for t + 1.
         a = ssm.transition_vec(&a);
@@ -250,10 +276,12 @@ pub(crate) fn kalman_filter<T: Scalar>(
             Some((_, pc)) => pc.clone(),
             None => {
                 let mut pf = p.clone();
-                for i in 0..m {
-                    let pzi = pz[i] / f;
-                    for k in 0..m {
-                        pf[i * m + k] -= pzi * pz[k];
+                if !missing {
+                    for i in 0..m {
+                        let pzi = pz[i] / f;
+                        for k in 0..m {
+                            pf[i * m + k] -= pzi * pz[k];
+                        }
                     }
                 }
                 ssm.transition_cov(&pf)
@@ -274,6 +302,8 @@ pub(crate) fn kalman_filter<T: Scalar>(
     FilterOutput {
         llf_obs,
         forecast_error,
+        forecast,
+        forecast_error_cov,
         a,
         p,
     }
