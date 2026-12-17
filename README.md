@@ -6,7 +6,8 @@ Goal: the estimation and inference results you get from statsmodels (standard
 errors, p-values, confidence intervals, information criteria, diagnostic tests),
 in pure Rust, with numbers that match statsmodels.
 
-Status: early. Only OLS is implemented.
+Status: early (0.1, unreleased). Phases 0-4 below are implemented and
+parity-tested; APIs may still change.
 
 ## Example
 
@@ -38,11 +39,13 @@ cargo test
 | Phase | statsmodels module | Scope |
 |---|---|---|
 | 0 (done) | `regression.linear_model.OLS` | params, bse, t/p values, conf_int, R2, F, llf, AIC/BIC |
-| 1 | `regression` | WLS, GLS, robust covariance (HC0-HC3, HAC), `summary()` text |
-| 2 | `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, VIF, t-tests, ANOVA |
-| 3 | `genmod`, `discrete` | GLM (IRLS; Gaussian/Binomial/Poisson/Gamma), Logit, Probit |
-| 4 | `tsa` | ACF/PACF, ADF/KPSS, AR, ARIMA |
+| 1 (done) | `regression` | WLS, GLS, robust covariance (HC0-HC3, HAC), `summary()` text |
+| 2 (done) | `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF, ttest_ind, ztest, ANOVA type I/II |
+| 3 (done) | `genmod`, `discrete` | GLM (IRLS; Gaussian/Binomial/Poisson/Gamma, offset), Logit, Probit |
+| 4 (done) | `tsa` | acf, pacf, adfuller, kpss, AutoReg (predict/forecast) |
 | 5 | formula, bindings | R-style formulas, Polars DataFrame input |
+| 6 | `tsa` | ARIMA / SARIMAX (state-space MLE), Ljung-Box |
+| 7 | gaps | ANOVA type III, more GLM families, weights, robust cov for GLM |
 
 ## Prior art
 
