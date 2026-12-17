@@ -2,10 +2,12 @@
 //!
 //! patsy hands every operand of a formula to Python's `eval`. Here a small
 //! subset is evaluated directly: column names, numbers, `+ - * / **`,
-//! parentheses, `np.log`, `np.exp`, `np.sqrt`, `I(...)` and `C(...)`.
+//! parentheses, `np.log`, `np.exp`, `np.sqrt`, `I(...)`, `C(...)` with contrasts and
+//! levels, the stateful transforms `center`, `standardize` and `scale`, and `Q(...)`.
 
 use std::collections::HashMap;
 
+use super::contrast::{Contrast, Levels, Lit};
 use super::data::{Column, DataSource};
 use crate::error::{Error, Result};
 
@@ -175,12 +177,40 @@ pub(crate) enum BinOp {
 /// Parsed Python expression.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Expr {
-    Number { value: f64, is_int: bool },
+    Number {
+        value: f64,
+        is_int: bool,
+    },
     Name(String),
+    /// A string literal (quotes removed, escapes decoded).
+    Str(String),
+    /// A list display `[a, b]`.
+    List(Vec<Expr>),
     Neg(Box<Expr>),
     Pos(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
-    Call(String, Vec<Expr>),
+    /// `f(positional..., keyword=value...)`.
+    Call(String, Vec<Expr>, Vec<(String, Expr)>),
+}
+
+/// Decode the text of a Python string token (`'a b'`, `"x"`).
+fn decode_str(tok: &str) -> String {
+    let inner = &tok[1..tok.len() - 1];
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(o) => out.push(o),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 struct P<'a> {
@@ -266,6 +296,25 @@ impl P<'_> {
                     is_int: s.chars().all(|c| c.is_ascii_digit()),
                 })
             }
+            Tok::Str(s) => Ok(Expr::Str(decode_str(&s))),
+            Tok::Op(o) if o == "[" => {
+                let mut items = Vec::new();
+                if !self.eat_op("]") {
+                    loop {
+                        items.push(self.expr()?);
+                        if self.eat_op("]") {
+                            break;
+                        }
+                        if !self.eat_op(",") {
+                            return err("expected ',' or ']' in a list");
+                        }
+                        if self.eat_op("]") {
+                            break;
+                        }
+                    }
+                }
+                Ok(Expr::List(items))
+            }
             Tok::Name(first) => {
                 let mut name = first;
                 while self.peek().is_some_and(|t| t.is_op(".")) {
@@ -279,18 +328,42 @@ impl P<'_> {
                 }
                 if self.eat_op("(") {
                     let mut args = Vec::new();
+                    let mut kwargs: Vec<(String, Expr)> = Vec::new();
                     if !self.eat_op(")") {
                         loop {
-                            args.push(self.expr()?);
+                            let keyword =
+                                match (self.toks.get(self.pos), self.toks.get(self.pos + 1)) {
+                                    (Some(Tok::Name(k)), Some(t)) if t.is_op("=") => {
+                                        Some(k.clone())
+                                    }
+                                    _ => None,
+                                };
+                            if let Some(k) = keyword {
+                                self.pos += 2;
+                                if kwargs.iter().any(|(n, _)| *n == k) {
+                                    return err(format!(
+                                        "keyword argument repeated: {k} in call to {name}"
+                                    ));
+                                }
+                                kwargs.push((k, self.expr()?));
+                            } else {
+                                if !kwargs.is_empty() {
+                                    return err("positional argument follows keyword argument");
+                                }
+                                args.push(self.expr()?);
+                            }
                             if self.eat_op(")") {
                                 break;
                             }
                             if !self.eat_op(",") {
                                 return err(format!("expected ',' or ')' in call to {name}"));
                             }
+                            if self.eat_op(")") {
+                                break;
+                            }
                         }
                     }
-                    Ok(Expr::Call(name, args))
+                    Ok(Expr::Call(name, args, kwargs))
                 } else {
                     Ok(Expr::Name(name))
                 }
@@ -336,6 +409,11 @@ pub(crate) enum Value {
         /// Index into `levels`, `None` for a missing value.
         codes: Vec<Option<usize>>,
         levels: Vec<String>,
+        /// Numeric value of each level when the factor was made from numbers,
+        /// so that a contrast can name a level by value (`Treatment(2)`).
+        level_nums: Option<Vec<f64>>,
+        /// How the factor is coded: Treatment unless `C(x, contrast)` says otherwise.
+        contrast: Contrast,
     },
 }
 
@@ -378,15 +456,26 @@ impl Value {
                         }),
                     })
                     .collect::<Result<_>>()?;
-                Value::Categorical { codes, levels }
+                Value::Categorical {
+                    codes,
+                    levels,
+                    level_nums: None,
+                    contrast: Contrast::default(),
+                }
             }
         })
     }
 
-    /// `C(x)`: make a factor categorical. Numeric values become levels in
-    /// numeric order, named like Python prints them.
-    fn into_categorical(self) -> Self {
-        match self {
+    /// `C(x, contrast, levels)`: make a factor categorical. Numeric values
+    /// become levels in numeric order, named like Python prints them. Explicit
+    /// `levels` fix the level order (and may add unused levels); an observation
+    /// that is not one of them is an error, as in patsy.
+    fn into_categorical(
+        self,
+        contrast: Option<Contrast>,
+        levels: Option<Vec<Lit>>,
+    ) -> Result<Self> {
+        let (codes, old_labels, old_nums, old_contrast) = match self {
             Value::Numeric { data, int } => {
                 let mut distinct: Vec<f64> = data.iter().copied().filter(|v| !v.is_nan()).collect();
                 distinct.sort_by(f64::total_cmp);
@@ -398,8 +487,8 @@ impl Value {
                         format!("{v:?}")
                     }
                 };
-                let levels: Vec<String> = distinct.iter().map(|&v| name(v)).collect();
-                let codes = data
+                let labels: Vec<String> = distinct.iter().map(|&v| name(v)).collect();
+                let codes: Vec<Option<usize>> = data
                     .iter()
                     .map(|v| {
                         if v.is_nan() {
@@ -409,10 +498,61 @@ impl Value {
                         }
                     })
                     .collect();
-                Value::Categorical { codes, levels }
+                (codes, labels, Some(distinct), Contrast::default())
             }
-            cat => cat,
+            Value::Categorical {
+                codes,
+                levels,
+                level_nums,
+                contrast,
+            } => (codes, levels, level_nums, contrast),
+        };
+        let contrast = contrast.unwrap_or(old_contrast);
+        let Some(lits) = levels else {
+            return Ok(Value::Categorical {
+                codes,
+                levels: old_labels,
+                level_nums: old_nums,
+                contrast,
+            });
+        };
+        if lits.iter().any(|l| matches!(l, Lit::None)) {
+            return err("None is not a valid level");
         }
+        let new_nums = if lits.iter().all(|l| l.number().is_some()) {
+            Some(lits.iter().filter_map(Lit::number).collect::<Vec<f64>>())
+        } else if lits.iter().all(|l| l.number().is_none()) {
+            None
+        } else {
+            return err("the levels must be all numbers or all strings");
+        };
+        let old = Levels {
+            labels: &old_labels,
+            nums: old_nums.as_deref(),
+        };
+        let remap: Vec<Option<usize>> = (0..old_labels.len())
+            .map(|o| lits.iter().position(|l| old.matches(o, l)))
+            .collect();
+        let new_codes = codes
+            .iter()
+            .map(|c| match c {
+                None => Ok(None),
+                Some(o) => match remap[*o] {
+                    Some(n) => Ok(Some(n)),
+                    None => err(format!(
+                        "Error converting data to categorical: observation with value {:?} \
+                         does not match any of the expected levels",
+                        old_labels[*o]
+                    )),
+                },
+            })
+            .collect::<Result<_>>()?;
+        Ok(Value::Categorical {
+            codes: new_codes,
+            levels: lits.iter().map(Lit::label).collect(),
+            level_nums: new_nums,
+            contrast,
+        })
     }
 
     fn into_numeric(self, what: &str) -> Result<(Vec<f64>, bool)> {
@@ -438,6 +578,164 @@ fn zip_with(a: Vec<f64>, b: Vec<f64>, f: impl Fn(f64, f64) -> f64) -> Result<Vec
     Ok(a.iter().zip(&b).map(|(&x, &y)| f(x, y)).collect())
 }
 
+/// Python literal in a call argument: numbers, strings, `True`, `False`, `None`.
+fn literal(e: &Expr) -> Result<Lit> {
+    match e {
+        Expr::Number { value, is_int } => Ok(if *is_int {
+            Lit::Int(*value as i64)
+        } else {
+            Lit::Float(*value)
+        }),
+        Expr::Str(s) => Ok(Lit::Str(s.clone())),
+        Expr::Pos(e) => literal(e),
+        Expr::Neg(e) => match literal(e)? {
+            Lit::Int(i) => Ok(Lit::Int(-i)),
+            Lit::Float(v) => Ok(Lit::Float(-v)),
+            _ => err("unary '-' needs a number"),
+        },
+        Expr::Name(n) if n == "True" => Ok(Lit::Bool(true)),
+        Expr::Name(n) if n == "False" => Ok(Lit::Bool(false)),
+        Expr::Name(n) if n == "None" => Ok(Lit::None),
+        _ => err("expected a literal (number, string, True, False or None)"),
+    }
+}
+
+fn literal_list(e: &Expr) -> Result<Vec<Lit>> {
+    match e {
+        Expr::List(items) => items.iter().map(literal).collect(),
+        _ => err("expected a list of literals such as ['a', 'b']"),
+    }
+}
+
+/// Bind call arguments to parameter names, like Python: positional first, then
+/// keywords. Returns one slot per parameter.
+fn bind<'e>(
+    func: &str,
+    args: &'e [Expr],
+    kwargs: &'e [(String, Expr)],
+    params: &[&str],
+) -> Result<Vec<Option<&'e Expr>>> {
+    if args.len() > params.len() {
+        return err(format!(
+            "{func}() takes at most {} arguments ({} given)",
+            params.len(),
+            args.len()
+        ));
+    }
+    let mut slots: Vec<Option<&Expr>> = vec![None; params.len()];
+    for (slot, a) in slots.iter_mut().zip(args) {
+        *slot = Some(a);
+    }
+    for (k, v) in kwargs {
+        let Some(i) = params.iter().position(|p| p == k) else {
+            return err(format!("{func}() got an unexpected keyword argument {k:?}"));
+        };
+        if slots[i].is_some() {
+            return err(format!("{func}() got multiple values for argument {k:?}"));
+        }
+        slots[i] = Some(v);
+    }
+    Ok(slots)
+}
+
+/// The contrast named by a `C()` argument: `Sum`, `Treatment('b')`, ...
+fn contrast_from(e: &Expr) -> Result<Option<Contrast>> {
+    let (name, args, kwargs): (&str, &[Expr], &[(String, Expr)]) = match e {
+        Expr::Name(n) if n == "None" => return Ok(None),
+        Expr::Name(n) => (n, &[], &[]),
+        Expr::Call(n, a, k) => (n, a, k),
+        _ => return err("unsupported contrast: use Treatment, Sum, Helmert, Poly or Diff"),
+    };
+    let short = name
+        .strip_prefix("patsy.contrasts.")
+        .or_else(|| name.strip_prefix("patsy."))
+        .unwrap_or(name);
+    let opt_lit = |slot: Option<&Expr>| -> Result<Option<Lit>> {
+        slot.map(literal).transpose().map(|l| match l {
+            Some(Lit::None) => None,
+            other => other,
+        })
+    };
+    Ok(Some(match short {
+        "Treatment" => Contrast::Treatment(opt_lit(bind(short, args, kwargs, &["reference"])?[0])?),
+        "Sum" => Contrast::Sum(opt_lit(bind(short, args, kwargs, &["omit"])?[0])?),
+        "Helmert" | "Diff" => {
+            bind(short, args, kwargs, &[])?;
+            if short == "Helmert" {
+                Contrast::Helmert
+            } else {
+                Contrast::Diff
+            }
+        }
+        "Poly" => {
+            let scores = match bind(short, args, kwargs, &["scores"])?[0] {
+                None => None,
+                Some(Expr::Name(n)) if n == "None" => None,
+                Some(e) => Some(
+                    literal_list(e)?
+                        .iter()
+                        .map(|l| {
+                            l.number()
+                                .ok_or_else(|| Error::Formula("Poly scores must be numbers".into()))
+                        })
+                        .collect::<Result<Vec<f64>>>()?,
+                ),
+            };
+            Contrast::Poly(scores)
+        }
+        other => {
+            return err(format!(
+                "contrast {other:?} is not supported (supported: Treatment, Sum, Helmert, \
+                 Poly, Diff)"
+            ));
+        }
+    }))
+}
+
+/// `patsy.builtins.center`: subtract the mean of the whole column.
+///
+/// Like patsy, the mean is taken over every row of the data, including rows that
+/// are dropped later for a missing value elsewhere; a `NaN` in the column makes
+/// every row `NaN`.
+fn center(x: &[f64]) -> Vec<f64> {
+    let mean = x.iter().sum::<f64>() / x.len() as f64;
+    x.iter().map(|v| v - mean).collect()
+}
+
+/// `patsy.builtins.standardize(x, center=True, rescale=True, ddof=0)`, with
+/// patsy's online (Welford) update for the mean and sum of squares.
+fn standardize(x: &[f64], center: bool, rescale: bool, ddof: f64) -> Vec<f64> {
+    let (mut n, mut mean, mut m2) = (0.0f64, 0.0f64, 0.0f64);
+    for &v in x {
+        n += 1.0;
+        let delta = v - mean;
+        mean += delta / n;
+        m2 += delta * (v - mean);
+    }
+    let sd = (m2 / (n - ddof)).sqrt();
+    x.iter()
+        .map(|&v| {
+            let mut v = v;
+            if center {
+                v -= mean;
+            }
+            if rescale {
+                v /= sd;
+            }
+            v
+        })
+        .collect()
+}
+
+fn flag(e: Option<&Expr>, default: bool, name: &str) -> Result<bool> {
+    match e.map(literal).transpose()? {
+        None => Ok(default),
+        Some(Lit::Bool(b)) => Ok(b),
+        Some(Lit::Int(i)) => Ok(i != 0),
+        Some(_) => err(format!("{name} must be True or False")),
+    }
+}
+
 impl Expr {
     /// Evaluate against `data`. Scalars (from numeric literals) have length 1
     /// until they meet a column.
@@ -451,6 +749,9 @@ impl Expr {
                 Some(col) => Value::from_column(&col),
                 None => err(format!("name {name:?} is not defined in the data")),
             },
+            Expr::Str(_) | Expr::List(_) => {
+                err("a string or list cannot be used as a factor on its own")
+            }
             Expr::Pos(e) => e.eval(data),
             Expr::Neg(e) => {
                 let (v, int) = e.eval(data)?.into_numeric("unary '-'")?;
@@ -471,31 +772,94 @@ impl Expr {
                 };
                 Ok(Value::numeric(zip_with(x, y, f)?))
             }
-            Expr::Call(func, args) => {
-                let [arg] = args.as_slice() else {
-                    return err(format!(
-                        "{func}() takes exactly one argument here (got {})",
-                        args.len()
-                    ));
-                };
-                let v = arg.eval(data)?;
-                let math = |name: &str, f: fn(f64) -> f64, v: Value| -> Result<Value> {
-                    let (d, _) = v.into_numeric(name)?;
-                    Ok(Value::numeric(d.into_iter().map(f).collect()))
-                };
-                match func.as_str() {
-                    "np.log" => math("np.log", f64::ln, v),
-                    "np.exp" => math("np.exp", f64::exp, v),
-                    "np.sqrt" => math("np.sqrt", f64::sqrt, v),
-                    "I" => Ok(v),
-                    "C" => Ok(v.into_categorical()),
-                    other => err(format!(
-                        "function {other:?} is not supported (supported: np.log, np.exp, \
-                         np.sqrt, I, C)"
-                    )),
-                }
+            Expr::Call(func, args, kwargs) => eval_call(func, args, kwargs, data),
+        }
+    }
+}
+
+fn eval_call<D: DataSource + ?Sized>(
+    func: &str,
+    args: &[Expr],
+    kwargs: &[(String, Expr)],
+    data: &D,
+) -> Result<Value> {
+    match func {
+        "C" => {
+            let slots = bind(func, args, kwargs, &["data", "contrast", "levels"])?;
+            let Some(inner) = slots[0] else {
+                return err("C() needs the data to make categorical");
+            };
+            let contrast = slots[1].map(contrast_from).transpose()?.flatten();
+            let levels = match slots[2] {
+                None => None,
+                Some(Expr::Name(n)) if n == "None" => None,
+                Some(e) => Some(literal_list(e)?),
+            };
+            inner.eval(data)?.into_categorical(contrast, levels)
+        }
+        "Q" => {
+            let slots = bind(func, args, kwargs, &["name"])?;
+            let Some(Expr::Str(name)) = slots[0] else {
+                return err("Q() takes the name of a variable as a string");
+            };
+            match data.column(name)? {
+                Some(col) => Value::from_column(&col),
+                None => err(format!("no data named {name:?} found")),
             }
         }
+        "center" => {
+            let slots = bind(func, args, kwargs, &["x"])?;
+            let Some(x) = slots[0] else {
+                return err("center() needs data");
+            };
+            let (x, _) = x.eval(data)?.into_numeric("center()")?;
+            Ok(Value::numeric(center(&x)))
+        }
+        "standardize" | "scale" => {
+            let slots = bind(func, args, kwargs, &["x", "center", "rescale", "ddof"])?;
+            let Some(x) = slots[0] else {
+                return err(format!("{func}() needs data"));
+            };
+            let (x, _) = x.eval(data)?.into_numeric(func)?;
+            let ddof = match slots[3].map(literal).transpose()? {
+                None => 0.0,
+                Some(l) => l
+                    .number()
+                    .ok_or_else(|| Error::Formula("ddof must be a number".into()))?,
+            };
+            Ok(Value::numeric(standardize(
+                &x,
+                flag(slots[1], true, "center")?,
+                flag(slots[2], true, "rescale")?,
+                ddof,
+            )))
+        }
+        "np.log" | "np.exp" | "np.sqrt" | "I" => {
+            if !kwargs.is_empty() {
+                return err(format!("{func}() takes no keyword arguments here"));
+            }
+            let [arg] = args else {
+                return err(format!(
+                    "{func}() takes exactly one argument here (got {})",
+                    args.len()
+                ));
+            };
+            let v = arg.eval(data)?;
+            let math = |name: &str, f: fn(f64) -> f64, v: Value| -> Result<Value> {
+                let (d, _) = v.into_numeric(name)?;
+                Ok(Value::numeric(d.into_iter().map(f).collect()))
+            };
+            match func {
+                "np.log" => math("np.log", f64::ln, v),
+                "np.exp" => math("np.exp", f64::exp, v),
+                "np.sqrt" => math("np.sqrt", f64::sqrt, v),
+                _ => Ok(v),
+            }
+        }
+        other => err(format!(
+            "function {other:?} is not supported (supported: np.log, np.exp, np.sqrt, I, C, Q, \
+             center, standardize, scale)"
+        )),
     }
 }
 
