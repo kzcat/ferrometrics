@@ -81,10 +81,14 @@ pub fn acorr_ljungbox(
             let mut best = (f64::NEG_INFINITY, 0usize);
             let threshold = (2.4 * n.ln()).sqrt();
             let metric = sacf.iter().fold(0.0_f64, |m, v| m.max(v.abs())) * n.sqrt();
-            for k in 1..=maxlag {
-                let r2 = sacf[k] * sacf[k];
+            for (k, r) in sacf.iter().enumerate().skip(1) {
+                let r2 = r * r;
                 cum += if boxpierce { r2 } else { r2 / (n - k as f64) };
-                let q = if boxpierce { n * cum } else { n * (n + 2.0) * cum };
+                let q = if boxpierce {
+                    n * cum
+                } else {
+                    n * (n + 2.0) * cum
+                };
                 let pen = if metric <= threshold {
                     k as f64 * n.ln()
                 } else {

@@ -71,10 +71,12 @@ fn ljungbox_matches_statsmodels() {
             } else {
                 match &c.lags_arg {
                     serde_json::Value::Null => LjungBoxLags::Default,
-                    serde_json::Value::Number(n) => LjungBoxLags::UpTo(n.as_u64().unwrap() as usize),
-                    serde_json::Value::Array(a) => LjungBoxLags::List(
-                        a.iter().map(|v| v.as_u64().unwrap() as usize).collect(),
-                    ),
+                    serde_json::Value::Number(n) => {
+                        LjungBoxLags::UpTo(n.as_u64().unwrap() as usize)
+                    }
+                    serde_json::Value::Array(a) => {
+                        LjungBoxLags::List(a.iter().map(|v| v.as_u64().unwrap() as usize).collect())
+                    }
                     other => panic!("unknown lags {other}"),
                 }
             };
