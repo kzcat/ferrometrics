@@ -1,0 +1,290 @@
+//! Logit and Probit models, after `statsmodels.discrete.discrete_model`.
+
+use nalgebra::{DMatrix, DVector};
+use statrs::distribution::{ChiSquared, Continuous, ContinuousCDF, Normal};
+
+use crate::error::{Error, Result};
+
+/// Maximum number of Newton iterations (`maxiter=35` in statsmodels).
+const MAXITER: usize = 35;
+/// Convergence tolerance on the largest absolute parameter change (`tol=1e-8`).
+const TOL: f64 = 1e-8;
+/// Ridge added to the diagonal of the (per-observation averaged) Hessian, as in
+/// statsmodels' Newton solver (`ridge_factor=1e-10`).
+const RIDGE: f64 = 1e-10;
+/// Smallest value passed to `ln` in the Probit log-likelihood (`np.finfo(float).eps`).
+const FLOAT_EPS: f64 = f64::EPSILON;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Logit,
+    Probit,
+}
+
+#[derive(Debug, Clone)]
+struct BinaryModel {
+    y: DVector<f64>,
+    x: DMatrix<f64>,
+    kind: Kind,
+}
+
+/// Logit model, mirroring `statsmodels.api.Logit(y, X)`.
+///
+/// `x` must already contain an intercept column if one is wanted
+/// (see [`crate::tools::add_constant`]).
+#[derive(Debug, Clone)]
+pub struct Logit(BinaryModel);
+
+/// Probit model, mirroring `statsmodels.api.Probit(y, X)`.
+///
+/// `x` must already contain an intercept column if one is wanted
+/// (see [`crate::tools::add_constant`]).
+#[derive(Debug, Clone)]
+pub struct Probit(BinaryModel);
+
+/// Fitted Logit or Probit model. Field names follow `BinaryResults` in statsmodels.
+#[derive(Debug, Clone)]
+pub struct BinaryResults {
+    /// Maximum likelihood estimates.
+    pub params: DVector<f64>,
+    /// Standard errors of `params`.
+    pub bse: DVector<f64>,
+    /// `params / bse` (z statistics).
+    pub tvalues: DVector<f64>,
+    /// Two-sided p-values from the standard normal distribution.
+    pub pvalues: DVector<f64>,
+    /// Covariance matrix of `params`: the inverse of the negative Hessian.
+    pub cov_params: DMatrix<f64>,
+    /// Number of observations.
+    pub nobs: f64,
+    /// Model degrees of freedom: `rank(X) - 1`.
+    pub df_model: f64,
+    /// Residual degrees of freedom: `nobs - rank(X)`.
+    pub df_resid: f64,
+    /// Log-likelihood at the estimates.
+    pub llf: f64,
+    /// Log-likelihood of the intercept-only model.
+    pub llnull: f64,
+    /// McFadden pseudo R-squared: `1 - llf / llnull`.
+    pub prsquared: f64,
+    /// Likelihood ratio statistic: `2 (llf - llnull)`.
+    pub llr: f64,
+    /// p-value of `llr` from a chi-squared distribution with `df_model` degrees of freedom.
+    pub llr_pvalue: f64,
+    /// Akaike information criterion: `-2 (llf - (df_model + 1))`.
+    pub aic: f64,
+    /// Bayesian information criterion: `-2 llf + ln(nobs) (df_model + 1)`.
+    pub bic: f64,
+    /// Whether the Newton iteration met the tolerance within the iteration limit.
+    pub converged: bool,
+    /// Number of Newton iterations performed.
+    pub iterations: usize,
+}
+
+macro_rules! binary_model {
+    ($name:ident, $kind:expr) => {
+        impl $name {
+            /// Create a model. `y` must lie in the unit interval (normally 0/1), as in statsmodels.
+            pub fn new(y: DVector<f64>, x: DMatrix<f64>) -> Result<Self> {
+                BinaryModel::new(y, x, $kind).map(Self)
+            }
+
+            /// Fit by Newton-Raphson starting from zeros (`maxiter=35`, `tol=1e-8`).
+            pub fn fit(&self) -> Result<BinaryResults> {
+                self.0.fit()
+            }
+        }
+    };
+}
+
+binary_model!(Logit, Kind::Logit);
+binary_model!(Probit, Kind::Probit);
+
+fn std_normal() -> Normal {
+    Normal::new(0.0, 1.0).expect("standard normal parameters are valid")
+}
+
+/// `ln(1 / (1 + exp(-z)))` without overflow.
+fn log_logistic(z: f64) -> f64 {
+    if z >= 0.0 {
+        -(-z).exp().ln_1p()
+    } else {
+        z - z.exp().ln_1p()
+    }
+}
+
+impl BinaryModel {
+    fn new(y: DVector<f64>, x: DMatrix<f64>, kind: Kind) -> Result<Self> {
+        if y.len() != x.nrows() {
+            return Err(Error::DimensionMismatch {
+                y: y.len(),
+                x: x.nrows(),
+            });
+        }
+        if y.iter().chain(x.iter()).any(|v| !v.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        if y.iter().any(|v| !(0.0..=1.0).contains(v)) {
+            return Err(Error::InvalidInput(
+                "endog must be in the unit interval".into(),
+            ));
+        }
+        Ok(Self { y, x, kind })
+    }
+
+    fn loglike(&self, params: &DVector<f64>) -> f64 {
+        let xb = &self.x * params;
+        match self.kind {
+            Kind::Logit => self
+                .y
+                .iter()
+                .zip(xb.iter())
+                .map(|(y, xb)| log_logistic((2.0 * y - 1.0) * xb))
+                .sum(),
+            Kind::Probit => {
+                let n = std_normal();
+                self.y
+                    .iter()
+                    .zip(xb.iter())
+                    .map(|(y, xb)| n.cdf((2.0 * y - 1.0) * xb).clamp(FLOAT_EPS, 1.0).ln())
+                    .sum()
+            }
+        }
+    }
+
+    fn score(&self, params: &DVector<f64>) -> DVector<f64> {
+        let xb = &self.x * params;
+        let resid = match self.kind {
+            Kind::Logit => DVector::from_fn(self.y.len(), |i, _| {
+                self.y[i] - 1.0 / (1.0 + (-xb[i]).exp())
+            }),
+            Kind::Probit => {
+                let n = std_normal();
+                DVector::from_fn(self.y.len(), |i, _| {
+                    let q = 2.0 * self.y[i] - 1.0;
+                    q * n.pdf(q * xb[i]) / n.cdf(q * xb[i])
+                })
+            }
+        };
+        self.x.transpose() * resid
+    }
+
+    /// Hessian of the log-likelihood (negative definite).
+    fn hessian(&self, params: &DVector<f64>) -> DMatrix<f64> {
+        let xb = &self.x * params;
+        let w = match self.kind {
+            Kind::Logit => DVector::from_fn(self.y.len(), |i, _| {
+                let p = 1.0 / (1.0 + (-xb[i]).exp());
+                p * (1.0 - p)
+            }),
+            Kind::Probit => {
+                let n = std_normal();
+                DVector::from_fn(self.y.len(), |i, _| {
+                    let q = 2.0 * self.y[i] - 1.0;
+                    let l = q * n.pdf(q * xb[i]) / n.cdf(q * xb[i]);
+                    l * (l + xb[i])
+                })
+            }
+        };
+        let mut xw = self.x.clone();
+        for (i, mut row) in xw.row_iter_mut().enumerate() {
+            row *= w[i];
+        }
+        -(self.x.transpose() * xw)
+    }
+
+    fn fit(&self) -> Result<BinaryResults> {
+        let (n, k) = self.x.shape();
+        let nobs = n as f64;
+        let svd = self.x.clone().svd(false, false);
+        // numpy.linalg.matrix_rank tolerance.
+        let rank_tol = svd.singular_values.max() * n.max(k) as f64 * f64::EPSILON;
+        let rank = svd.rank(rank_tol);
+        if n <= rank {
+            return Err(Error::InsufficientObservations { nobs: n, rank });
+        }
+
+        // statsmodels' Newton solver works on the per-observation average objective
+        // and adds a small ridge to the Hessian; the fixed point is unaffected.
+        let mut params = DVector::zeros(k);
+        let mut old = DVector::from_element(k, f64::INFINITY);
+        let mut iterations = 0;
+        while iterations < MAXITER && (&params - &old).iter().any(|d| d.abs() > TOL) {
+            let mut h = -self.hessian(&params) / nobs;
+            for i in 0..k {
+                h[(i, i)] += RIDGE;
+            }
+            let g = self.score(&params) / nobs;
+            let step = h
+                .lu()
+                .solve(&g)
+                .ok_or_else(|| Error::LinAlg("singular Hessian in Newton step".into()))?;
+            old = params.clone();
+            params += step;
+            if params.iter().any(|v| !v.is_finite()) {
+                return Err(Error::LinAlg(
+                    "non-finite parameters in Newton iteration (perfect separation?)".into(),
+                ));
+            }
+            iterations += 1;
+        }
+        let converged = iterations < MAXITER;
+
+        let cov_params = (-self.hessian(&params))
+            .try_inverse()
+            .ok_or_else(|| Error::LinAlg("singular Hessian at the solution".into()))?;
+        let bse = cov_params.diagonal().map(f64::sqrt);
+        let tvalues = params.component_div(&bse);
+        let normal = std_normal();
+        let pvalues = tvalues.map(|z| 2.0 * normal.cdf(-z.abs()));
+
+        let llf = self.loglike(&params);
+        // The intercept-only MLE is the sample mean, so llnull has a closed form.
+        let ysum = self.y.sum();
+        let p = ysum / nobs;
+        let xlogy = |a: f64, b: f64| if a == 0.0 { 0.0 } else { a * b.ln() };
+        let llnull = xlogy(ysum, p) + xlogy(nobs - ysum, 1.0 - p);
+
+        let df_model = rank as f64 - 1.0;
+        let df_resid = nobs - rank as f64;
+        let llr = 2.0 * (llf - llnull);
+        let llr_pvalue = if df_model > 0.0 {
+            ChiSquared::new(df_model)
+                .map_err(|e| Error::LinAlg(e.to_string()))?
+                .sf(llr)
+        } else {
+            f64::NAN
+        };
+        let k_params = df_model + 1.0;
+
+        Ok(BinaryResults {
+            params,
+            bse,
+            tvalues,
+            pvalues,
+            cov_params,
+            nobs,
+            df_model,
+            df_resid,
+            llf,
+            llnull,
+            prsquared: 1.0 - llf / llnull,
+            llr,
+            llr_pvalue,
+            aic: -2.0 * (llf - k_params),
+            bic: -2.0 * llf + nobs.ln() * k_params,
+            converged,
+            iterations,
+        })
+    }
+}
+
+impl BinaryResults {
+    /// Confidence intervals for the parameters, like `conf_int(alpha)`
+    /// (normal quantiles). Returns `(lower, upper)`.
+    pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
+        let q = std_normal().inverse_cdf(1.0 - alpha / 2.0);
+        let half = &self.bse * q;
+        Ok((&self.params - &half, &self.params + &half))
+    }
+}
