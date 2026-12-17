@@ -8,7 +8,10 @@
 //! * [`acorr_ljungbox`]: Ljung-Box and Box-Pierce tests
 //!   (`statsmodels.stats.diagnostic.acorr_ljungbox`).
 //! * [`Arima`], [`Sarimax`]: seasonal ARIMA models estimated by exact
-//!   maximum likelihood with the Kalman filter, with forecasts.
+//!   maximum likelihood with the Kalman filter, with forecasts. Both take
+//!   exogenous regressors (`with_exog`) and `NaN` for missing observations;
+//!   [`Sarimax`] also has `measurement_error` and `concentrate_scale`
+//!   ([`Arima`] has `concentrate_scale`).
 
 mod adfvalues;
 mod ar_model;

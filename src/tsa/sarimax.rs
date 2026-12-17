@@ -16,6 +16,20 @@ use crate::error::{Error, Result};
 /// Variance of the approximate diffuse initialization (`initial_variance`).
 const DIFFUSE_VARIANCE: f64 = 1e6;
 
+/// Parameter blocks of a (constrained or unconstrained) parameter vector.
+struct Blocks<'a, T> {
+    trend: &'a [T],
+    exog: &'a [T],
+    ar: &'a [T],
+    ma: &'a [T],
+    sar: &'a [T],
+    sma: &'a [T],
+    /// Measurement error variance (or signal-to-noise ratio).
+    measurement: Option<&'a T>,
+    /// Innovation variance (absent when the scale is concentrated out).
+    variance: Option<&'a T>,
+}
+
 /// Regressors of a deterministic trend at zero-based time `t` (`trend_offset=1`).
 fn trend_row(trend: Trend, t: usize) -> Vec<f64> {
     let mut row = Vec::with_capacity(2);
@@ -140,7 +154,7 @@ fn conditional_sum_squares(
     y: &[f64],
     ar_lags: &[usize],
     ma_lags: &[usize],
-    trend: &dyn Fn(usize) -> Vec<f64>,
+    trend_rows: &[Vec<f64>],
     k_trend: usize,
 ) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Option<f64>)> {
     let k_ar = ar_lags.last().copied().unwrap_or(0);
@@ -170,7 +184,7 @@ fn conditional_sum_squares(
     let x = DMatrix::from_fn(rows, ncols, |i, j| {
         let t = r + i;
         if j < k_trend {
-            trend(i)[j]
+            trend_rows[i][j]
         } else if j < k_trend + ar_lags.len() {
             y[t - ar_lags[j - k_trend]]
         } else {
@@ -205,16 +219,30 @@ fn conditional_sum_squares(
 /// burned from the likelihood), `enforce_stationarity=True`,
 /// `enforce_invertibility=True` and `concentrate_scale=False`.
 ///
-/// Parameters are ordered as in statsmodels: trend, regression trend (only
-/// for [`Arima`](super::Arima)), AR, MA, seasonal AR, seasonal MA, `sigma2`.
+/// Parameters are ordered as in statsmodels: trend, regression coefficients
+/// (the trend of [`Arima`](super::Arima) and user `exog`), AR, MA, seasonal
+/// AR, seasonal MA, measurement error variance, `sigma2`.
+///
+/// Optional extensions, each a builder method:
+/// * [`Sarimax::with_exog`]: regression with SARIMA errors,
+///   `y_t = x_t b + u_t`, as `SARIMAX(..., exog=X)` with its default
+///   `mle_regression=True` (the regression sits in the observation
+///   intercept, so differencing applies to the errors `u_t`, not to `x_t`).
+///   Forecasts then need future regressors
+///   ([`SarimaxResults::forecast_exog`]).
+/// * Missing values: `NaN` in `endog` is allowed. The filter skips the
+///   update at those periods; they add nothing to the likelihood, their
+///   residual is `NaN`, and `nobs_effective` still only subtracts the burn.
+/// * [`Sarimax::measurement_error`]: adds an observation noise variance.
+/// * [`Sarimax::concentrate_scale`]: concentrates `sigma2` out of the
+///   likelihood.
 ///
 /// The likelihood follows statsmodels' filter exactly, including its
-/// steady-state shortcut for models without trend terms (the covariance
+/// steady-state shortcut for models without intercept terms (the covariance
 /// recursion is frozen once it changes by less than `1e-19`). Estimation
 /// maximizes the likelihood without that shortcut, so the objective stays
-/// smooth. Not supported: user exogenous regressors, measurement error,
-/// `concentrate_scale`, `simple_differencing`, lag lists with gaps, and
-/// missing values.
+/// smooth. Not supported: time-varying regression, `simple_differencing`,
+/// and lag lists with gaps.
 ///
 /// ```
 /// use ferrometrics::tsa::{Sarimax, Trend};
@@ -239,6 +267,11 @@ pub struct Sarimax {
     /// Trend entering as exogenous regressors (`mle_regression`), as
     /// `statsmodels.tsa.arima.model.ARIMA` does.
     reg_trend: Trend,
+    /// User regressors, one row per observation.
+    exog: Vec<Vec<f64>>,
+    k_user_exog: usize,
+    measurement_error: bool,
+    concentrate_scale: bool,
     enforce_stationarity: bool,
     enforce_invertibility: bool,
 }
@@ -271,17 +304,23 @@ pub struct SarimaxResults {
     pub bic: f64,
     /// `-2 llf + 2 k ln(ln(nobs_effective))`.
     pub hqic: f64,
-    /// Innovation variance (last parameter).
+    /// Innovation variance: the last parameter, or the concentrated-out
+    /// scale (`scale`) when `concentrate_scale` is on.
     pub sigma2: f64,
-    /// One-step-ahead forecast errors for every observation.
+    /// Scale of the filter: one unless the scale is concentrated out.
+    pub scale: f64,
+    /// One-step-ahead forecast errors for every observation (`NaN` at
+    /// missing observations).
     pub resid: Vec<f64>,
-    /// One-step-ahead predictions, `endog - resid`.
+    /// One-step-ahead predictions (`endog - resid` at observed periods; the
+    /// prediction itself at missing ones).
     pub fittedvalues: Vec<f64>,
-    /// Number of observations.
+    /// Number of observations, including missing ones.
     pub nobs: usize,
-    /// `nobs` minus the burned diffuse periods.
+    /// `nobs` minus the burned diffuse periods (missing values are not
+    /// subtracted, as in statsmodels).
     pub nobs_effective: usize,
-    /// Number of estimated parameters.
+    /// Number of estimated parameters (plus one for a concentrated scale).
     pub df_model: usize,
     /// Whether the optimizer converged (`mle_retvals["converged"]`); `true`
     /// for results evaluated at given parameters.
@@ -336,8 +375,12 @@ impl Sarimax {
         trend: Trend,
         reg_trend: Trend,
     ) -> Result<Self> {
-        if endog.iter().any(|v| !v.is_finite()) {
+        // NaN marks a missing observation; infinities are rejected.
+        if endog.iter().any(|v| v.is_infinite()) {
             return Err(Error::NonFinite);
+        }
+        if endog.iter().all(|v| v.is_nan()) {
+            return Err(Error::InvalidInput("endog has no observed values".into()));
         }
         let (sp, sd, sq, s) = seasonal_order;
         if s == 1 || (s == 0 && sp + sd + sq > 0) {
@@ -351,6 +394,10 @@ impl Sarimax {
             seasonal_order,
             trend,
             reg_trend,
+            exog: vec![Vec::new(); endog.len()],
+            k_user_exog: 0,
+            measurement_error: false,
+            concentrate_scale: false,
             enforce_stationarity: true,
             enforce_invertibility: true,
         };
@@ -361,6 +408,65 @@ impl Sarimax {
             });
         }
         Ok(model)
+    }
+
+    /// Add exogenous regressors (`exog`), one column per regressor and one
+    /// row per observation: regression with SARIMA errors,
+    /// `y_t = x_t b + u_t`. The coefficients are named `x1`, `x2`, ...
+    /// (after the trend regressors of [`Arima`](super::Arima), which take
+    /// the first names) and sit between the trend and the AR parameters.
+    ///
+    /// ```
+    /// use ferrometrics::tsa::{Sarimax, Trend};
+    /// use nalgebra::DMatrix;
+    ///
+    /// let n = 80;
+    /// let x = DMatrix::from_fn(n + 3, 1, |i, _| (i as f64 * 0.7).cos());
+    /// let y: Vec<f64> = (0..n)
+    ///     .map(|t| 1.0 + 2.0 * x[(t, 0)] + 0.1 * ((t * t) % 5) as f64)
+    ///     .collect();
+    /// let res = Sarimax::new(&y, (1, 0, 0), (0, 0, 0, 0), Trend::N)
+    ///     .unwrap()
+    ///     .with_exog(&x.rows(0, n).into_owned())
+    ///     .unwrap()
+    ///     .fit()
+    ///     .unwrap();
+    /// assert_eq!(res.param_names, ["x1", "ar.L1", "sigma2"]);
+    /// // Forecasts need the future regressors.
+    /// let fc = res.forecast_exog(3, &x.rows(n, 3).into_owned()).unwrap();
+    /// assert_eq!(fc.len(), 3);
+    /// ```
+    pub fn with_exog(mut self, exog: &DMatrix<f64>) -> Result<Self> {
+        if exog.nrows() != self.endog.len() {
+            return Err(Error::DimensionMismatch {
+                y: self.endog.len(),
+                x: exog.nrows(),
+            });
+        }
+        if exog.iter().any(|v| !v.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        self.k_user_exog = exog.ncols();
+        self.exog = (0..exog.nrows())
+            .map(|i| exog.row(i).iter().copied().collect())
+            .collect();
+        Ok(self)
+    }
+
+    /// Add a measurement error variance (`measurement_error=True`), the
+    /// parameter `var.measurement_error` (`snr.measurement_error` with
+    /// concentrated scale).
+    pub fn measurement_error(mut self, value: bool) -> Self {
+        self.measurement_error = value;
+        self
+    }
+
+    /// Concentrate the scale `sigma2` out of the likelihood
+    /// (`concentrate_scale=True`): `sigma2` is no longer a parameter, it is
+    /// estimated in closed form (`SarimaxResults::scale`).
+    pub fn concentrate_scale(mut self, value: bool) -> Self {
+        self.concentrate_scale = value;
+        self
     }
 
     /// Set `enforce_stationarity` (default `true`). When `false`, every state
@@ -382,8 +488,12 @@ impl Sarimax {
     fn k_trend(&self) -> usize {
         trend_count(self.trend)
     }
+    /// Number of regression coefficients (regression trend and user exog).
     fn k_exog(&self) -> usize {
-        trend_count(self.reg_trend)
+        trend_count(self.reg_trend) + self.k_user_exog
+    }
+    fn k_variance(&self) -> usize {
+        usize::from(!self.concentrate_scale)
     }
     fn k_states_diff(&self) -> usize {
         self.order.1 + self.s() * self.seasonal_order.1
@@ -418,7 +528,8 @@ impl Sarimax {
             + self.order.2
             + self.seasonal_order.0
             + self.seasonal_order.2
-            + 1
+            + usize::from(self.measurement_error)
+            + self.k_variance()
     }
 
     /// Number of observations.
@@ -438,31 +549,60 @@ impl Sarimax {
         if matches!(self.reg_trend, Trend::C | Trend::Ct) {
             names.push("const".to_string());
         }
-        if matches!(self.reg_trend, Trend::T | Trend::Ct) {
-            names.push("x1".to_string());
-        }
+        let k_reg = self.k_exog() - usize::from(matches!(self.reg_trend, Trend::C | Trend::Ct));
+        names.extend((1..=k_reg).map(|i| format!("x{i}")));
         let s = self.s();
         names.extend((1..=self.order.0).map(|i| format!("ar.L{i}")));
         names.extend((1..=self.order.2).map(|i| format!("ma.L{i}")));
         names.extend((1..=self.seasonal_order.0).map(|i| format!("ar.S.L{}", i * s)));
         names.extend((1..=self.seasonal_order.2).map(|i| format!("ma.S.L{}", i * s)));
-        names.push("sigma2".to_string());
+        if self.measurement_error {
+            names.push(
+                if self.concentrate_scale {
+                    "snr.measurement_error"
+                } else {
+                    "var.measurement_error"
+                }
+                .to_string(),
+            );
+        }
+        if !self.concentrate_scale {
+            names.push("sigma2".to_string());
+        }
         names
     }
 
+    /// Regressors at zero-based time `t`: the regression trend, then the
+    /// user exog.
+    fn reg_row(&self, t: usize) -> Vec<f64> {
+        let mut row = trend_row(self.reg_trend, t);
+        row.extend_from_slice(&self.exog[t]);
+        row
+    }
+
     /// Split a parameter vector into its blocks.
-    #[allow(clippy::type_complexity)]
-    fn split<'a, T>(
-        &self,
-        p: &'a [T],
-    ) -> (&'a [T], &'a [T], &'a [T], &'a [T], &'a [T], &'a [T], &'a T) {
+    fn split<'a, T>(&self, p: &'a [T]) -> Blocks<'a, T> {
         let (trend, rest) = p.split_at(self.k_trend());
         let (exog, rest) = rest.split_at(self.k_exog());
         let (ar, rest) = rest.split_at(self.order.0);
         let (ma, rest) = rest.split_at(self.order.2);
         let (sar, rest) = rest.split_at(self.seasonal_order.0);
         let (sma, rest) = rest.split_at(self.seasonal_order.2);
-        (trend, exog, ar, ma, sar, sma, &rest[0])
+        let (measurement, rest) = if self.measurement_error {
+            (Some(&rest[0]), &rest[1..])
+        } else {
+            (None, rest)
+        };
+        Blocks {
+            trend,
+            exog,
+            ar,
+            ma,
+            sar,
+            sma,
+            measurement,
+            variance: rest.first(),
+        }
     }
 
     fn check_len(&self, len: usize) -> Result<()> {
@@ -483,7 +623,7 @@ impl Sarimax {
     }
 
     fn transform_generic<T: Scalar>(&self, u: &[T]) -> Vec<T> {
-        let (trend, exog, ar, ma, sar, sma, var) = self.split(u);
+        let b = self.split(u);
         let neg = |v: Vec<T>| v.into_iter().map(|x| -x).collect::<Vec<T>>();
         let stat = |v: &[T]| {
             if self.enforce_stationarity {
@@ -500,20 +640,21 @@ impl Sarimax {
             }
         };
         let mut out = Vec::with_capacity(u.len());
-        out.extend_from_slice(trend);
-        out.extend_from_slice(exog);
-        out.extend(stat(ar));
-        out.extend(inv(ma));
-        out.extend(stat(sar));
-        out.extend(inv(sma));
-        out.push(*var * *var);
+        out.extend_from_slice(b.trend);
+        out.extend_from_slice(b.exog);
+        out.extend(stat(b.ar));
+        out.extend(inv(b.ma));
+        out.extend(stat(b.sar));
+        out.extend(inv(b.sma));
+        out.extend(b.measurement.map(|&v| v * v));
+        out.extend(b.variance.map(|&v| v * v));
         out
     }
 
     /// Inverse of [`Sarimax::transform_params`] (`untransform_params`).
     pub fn untransform_params(&self, constrained: &[f64]) -> Result<Vec<f64>> {
         self.check_len(constrained.len())?;
-        let (trend, exog, ar, ma, sar, sma, var) = self.split(constrained);
+        let b = self.split(constrained);
         let neg = |v: &[f64]| v.iter().map(|x| -x).collect::<Vec<f64>>();
         let stat = |v: &[f64]| {
             if self.enforce_stationarity {
@@ -530,13 +671,14 @@ impl Sarimax {
             }
         };
         let mut out = Vec::with_capacity(constrained.len());
-        out.extend_from_slice(trend);
-        out.extend_from_slice(exog);
-        out.extend(stat(ar));
-        out.extend(inv(ma));
-        out.extend(stat(sar));
-        out.extend(inv(sma));
-        out.push(var.sqrt());
+        out.extend_from_slice(b.trend);
+        out.extend_from_slice(b.exog);
+        out.extend(stat(b.ar));
+        out.extend(inv(b.ma));
+        out.extend(stat(b.sar));
+        out.extend(inv(b.sma));
+        out.extend(b.measurement.map(|v| v.sqrt()));
+        out.extend(b.variance.map(|v| v.sqrt()));
         Ok(out)
     }
 
@@ -545,23 +687,50 @@ impl Sarimax {
     /// trend and ARMA terms, and separately for the seasonal ARMA terms.
     /// Non-stationary / non-invertible estimates are replaced by zeros.
     pub fn start_params(&self) -> Result<Vec<f64>> {
-        let (p, d, q) = self.order;
-        let (sp, sd, sq, s) = self.seasonal_order;
+        let d = self.order.1;
+        let (_, sd, _, s) = self.seasonal_order;
+        let n = self.nobs();
         let mut y = difference(&self.endog, d, sd, s);
         let ny = y.len();
 
+        // Regressors (regression trend and user exog) and the state trend,
+        // differenced / trimmed to the length of `y`.
+        let reg_cols: Vec<Vec<f64>> = (0..self.k_exog())
+            .map(|j| {
+                let col: Vec<f64> = (0..n).map(|t| self.reg_row(t)[j]).collect();
+                difference(&col, d, sd, s)
+            })
+            .collect();
+        let mut trend_rows: Vec<Vec<f64>> = (0..ny).map(|t| trend_row(self.trend, t)).collect();
+
+        // Conditional sum of squares cannot handle missing values: drop them.
+        if y.iter().any(|v| v.is_nan()) {
+            let keep: Vec<usize> = (0..ny).filter(|&i| !y[i].is_nan()).collect();
+            y = keep.iter().map(|&i| y[i]).collect();
+            trend_rows = keep.iter().map(|&i| trend_rows[i].clone()).collect();
+            let reg_cols_kept: Vec<Vec<f64>> = reg_cols
+                .iter()
+                .map(|c| keep.iter().map(|&i| c[i]).collect())
+                .collect();
+            return self.start_params_from(y, trend_rows, reg_cols_kept);
+        }
+        self.start_params_from(y, trend_rows, reg_cols)
+    }
+
+    fn start_params_from(
+        &self,
+        mut y: Vec<f64>,
+        trend_rows: Vec<Vec<f64>>,
+        reg_cols: Vec<Vec<f64>>,
+    ) -> Result<Vec<f64>> {
+        let (p, _, q) = self.order;
+        let (sp, _, sq, s) = self.seasonal_order;
+        let ny = y.len();
+
+        // Regression effects via OLS.
         let mut params_exog = Vec::new();
         if self.k_exog() > 0 {
-            let ke = self.k_exog();
-            let cols: Vec<Vec<f64>> = (0..ke)
-                .map(|j| {
-                    let col: Vec<f64> = (0..self.nobs())
-                        .map(|t| trend_row(self.reg_trend, t)[j])
-                        .collect();
-                    difference(&col, d, sd, s)
-                })
-                .collect();
-            let x = DMatrix::from_fn(ny, ke, |i, j| cols[j][i]);
+            let x = DMatrix::from_fn(ny, self.k_exog(), |i, j| reg_cols[j][i]);
             let b = lstsq(&x, &DVector::from_column_slice(&y))?;
             let fitted = &x * &b;
             for (v, f) in y.iter_mut().zip(fitted.iter()) {
@@ -570,16 +739,10 @@ impl Sarimax {
             params_exog = b.iter().copied().collect();
         }
 
-        let trend = self.trend;
         let ar_lags: Vec<usize> = (1..=p).collect();
         let ma_lags: Vec<usize> = (1..=q).collect();
-        let (params_trend, mut params_ar, mut params_ma, var) = conditional_sum_squares(
-            &y,
-            &ar_lags,
-            &ma_lags,
-            &|i| trend_row(trend, i),
-            self.k_trend(),
-        )?;
+        let (params_trend, mut params_ar, mut params_ma, var) =
+            conditional_sum_squares(&y, &ar_lags, &ma_lags, &trend_rows, self.k_trend())?;
         let ar_poly: Vec<f64> = std::iter::once(1.0)
             .chain(params_ar.iter().map(|v| -v))
             .collect();
@@ -596,7 +759,7 @@ impl Sarimax {
         let sar_lags: Vec<usize> = (1..=sp).map(|i| i * s).collect();
         let sma_lags: Vec<usize> = (1..=sq).map(|i| i * s).collect();
         let (_, mut params_sar, mut params_sma, svar) =
-            conditional_sum_squares(&y, &sar_lags, &sma_lags, &|_| Vec::new(), 0)?;
+            conditional_sum_squares(&y, &sar_lags, &sma_lags, &[], 0)?;
         let seasonal_poly = |lags: &[usize], v: &[f64], sign: f64| {
             let mut poly = vec![0.0; lags.last().copied().unwrap_or(0) + 1];
             poly[0] = 1.0;
@@ -631,16 +794,34 @@ impl Sarimax {
         out.extend(params_ma);
         out.extend(params_sar);
         out.extend(params_sma);
-        out.push(variance.max(1e-10));
+        if self.measurement_error {
+            out.push(1.0);
+        }
+        if !self.concentrate_scale {
+            out.push(variance.max(1e-10));
+        }
         Ok(out)
     }
 
-    /// State-space matrices at the (constrained) parameters; the intercept
-    /// vectors cover `len` periods.
-    pub(crate) fn ssm<T: Scalar>(&self, params: &[T], len: usize) -> Result<Ssm<T>> {
+    /// State-space matrices at the (constrained) parameters. The intercept
+    /// vectors cover the sample and `future_exog.len()` further periods
+    /// (rows of future user regressors).
+    pub(crate) fn ssm<T: Scalar>(&self, params: &[T], future_exog: &[Vec<f64>]) -> Result<Ssm<T>> {
+        let len = self.nobs() + future_exog.len();
         let zero = T::from_f64(0.0);
         let one = T::from_f64(1.0);
-        let (trend, exog, ar, ma, sar, sma, &sigma2) = self.split(params);
+        let blocks = self.split(params);
+        let (trend, exog, ar, ma, sar, sma) = (
+            blocks.trend,
+            blocks.exog,
+            blocks.ar,
+            blocks.ma,
+            blocks.sar,
+            blocks.sma,
+        );
+        // With a concentrated scale the filter runs with unit variance.
+        let sigma2 = blocks.variance.copied().unwrap_or(one);
+        let obs_cov = blocks.measurement.copied().unwrap_or(zero);
         let (_, d, _) = self.order;
         let (_, sd, _, s) = self.seasonal_order;
         let kd = self.k_states_diff();
@@ -716,8 +897,14 @@ impl Sarimax {
         let obs_intercept: Vec<T> = if self.k_exog() > 0 {
             (0..len)
                 .map(|t| {
-                    trend_row(self.reg_trend, t)
-                        .iter()
+                    let row = if t < self.nobs() {
+                        self.reg_row(t)
+                    } else {
+                        let mut r = trend_row(self.reg_trend, t);
+                        r.extend_from_slice(&future_exog[t - self.nobs()]);
+                        r
+                    };
+                    row.iter()
                         .zip(exog)
                         .fold(zero, |acc, (&x, &b)| acc + T::from_f64(x) * b)
                 })
@@ -786,23 +973,71 @@ impl Sarimax {
             transition,
             selection,
             sigma2,
+            obs_cov,
             a0,
             p0,
         })
     }
 
     fn filter_generic<T: Scalar>(&self, params: &[T]) -> Result<FilterOutput<T>> {
-        let ssm = self.ssm(params, self.nobs())?;
+        let ssm = self.ssm(params, &[])?;
         Ok(kalman_filter(&ssm, &self.endog, true))
     }
 
+    /// Per-observation log-likelihood and the scale, from filter output with
+    /// unit scale. Without concentration this is the filter's own
+    /// `llf_obs` and a scale of one. With concentration the scale is
+    /// `sum(v_t^2 / F_t) / nobs_observed` over the periods after the burn,
+    /// and `llf_obs` is rebuilt as statsmodels'
+    /// `-0.5 (log 2 pi + log F_t + log scale + v_t^2 / (F_t scale))`.
+    /// Burned periods are set to zero.
+    fn finish_llf<T: Scalar>(&self, out: &FilterOutput<T>) -> (Vec<T>, T) {
+        let burn = self.loglikelihood_burn();
+        let zero = T::from_f64(0.0);
+        let mut llf = out.llf_obs.clone();
+        let mut scale = T::from_f64(1.0);
+        if self.concentrate_scale {
+            let n = llf.len();
+            let obs: Vec<bool> = out
+                .forecast_error
+                .iter()
+                .map(|v| !v.re().is_nan())
+                .collect();
+            let scale_obs: Vec<T> = (0..n)
+                .map(|t| {
+                    if obs[t] {
+                        out.forecast_error[t] * out.forecast_error[t] / out.forecast_error_cov[t]
+                    } else {
+                        zero
+                    }
+                })
+                .collect();
+            let count = (burn..n).filter(|&t| obs[t]).count() as f64;
+            let total = scale_obs[burn..].iter().fold(zero, |a, &b| a + b);
+            scale = total / T::from_f64(count);
+            let half = T::from_f64(0.5);
+            let ln2pi = T::from_f64((2.0 * std::f64::consts::PI).ln());
+            for t in 0..n {
+                llf[t] = if obs[t] {
+                    -half
+                        * (ln2pi
+                            + out.forecast_error_cov[t].ln()
+                            + scale.ln()
+                            + scale_obs[t] / scale)
+                } else {
+                    zero
+                };
+            }
+        }
+        llf[..burn].fill(zero);
+        (llf, scale)
+    }
+
     /// Per-observation log-likelihood at the given parameters, zero for the
-    /// burned periods (`model.loglikeobs(params)`).
+    /// burned periods and for missing observations (`model.loglikeobs(params)`).
     pub fn loglikeobs(&self, params: &[f64]) -> Result<Vec<f64>> {
         self.check_len(params.len())?;
-        let mut obs = self.filter_generic(params)?.llf_obs;
-        obs[..self.loglikelihood_burn()].fill(0.0);
-        Ok(obs)
+        Ok(self.finish_llf(&self.filter_generic(params)?).0)
     }
 
     /// Log-likelihood at the given (constrained) parameters (`model.loglike(params)`).
@@ -813,9 +1048,11 @@ impl Sarimax {
     /// Log-likelihood without the steady-state shortcut, used as the
     /// optimization objective (smooth in the parameters).
     fn loglike_complex(&self, params: &[Complex64]) -> Result<Complex64> {
-        let ssm = self.ssm(params, self.nobs())?;
-        let obs = kalman_filter(&ssm, &self.endog, false).llf_obs;
-        Ok(obs[self.loglikelihood_burn()..]
+        let ssm = self.ssm(params, &[])?;
+        let out = kalman_filter(&ssm, &self.endog, false);
+        Ok(self
+            .finish_llf(&out)
+            .0
             .iter()
             .fold(Complex64::new(0.0, 0.0), |a, &b| a + b))
     }
@@ -877,7 +1114,7 @@ impl Sarimax {
                 .enumerate()
                 .map(|(j, &v)| Complex64::new(v, if i == j { h } else { 0.0 }))
                 .collect();
-            let obs = self.filter_generic(&pc)?.llf_obs;
+            let obs = self.finish_llf(&self.filter_generic(&pc)?).0;
             for t in burn..n {
                 scores[(t, i)] = obs[t].im / h;
             }
@@ -894,8 +1131,7 @@ impl Sarimax {
         let burn = self.loglikelihood_burn();
         let n = self.nobs();
         let k = params.len();
-        let mut llf_obs: Vec<f64> = out.llf_obs.clone();
-        llf_obs[..burn].fill(0.0);
+        let (llf_obs, scale) = self.finish_llf(&out);
         let llf: f64 = llf_obs.iter().sum();
 
         let scores = self.score_obs(params)?;
@@ -913,9 +1149,13 @@ impl Sarimax {
 
         let nobs_effective = n - burn;
         let ne = nobs_effective as f64;
-        let kf = k as f64;
+        // A concentrated scale counts as one more parameter (`df_model`).
+        let df_model = k + usize::from(self.concentrate_scale);
+        let kf = df_model as f64;
         let resid: Vec<f64> = out.forecast_error.clone();
-        let fittedvalues = self.endog.iter().zip(&resid).map(|(y, v)| y - v).collect();
+        let fittedvalues = out.forecast.clone();
+        // The filter ran with unit scale; covariances scale linearly.
+        let final_cov: Vec<f64> = out.p.iter().map(|v| v * scale).collect();
         Ok(SarimaxResults {
             params: pvec,
             param_names: self.param_names(),
@@ -928,17 +1168,22 @@ impl Sarimax {
             aic: -2.0 * llf + 2.0 * kf,
             bic: -2.0 * llf + kf * ne.ln(),
             hqic: -2.0 * llf + 2.0 * kf * ne.ln().ln(),
-            sigma2: params[k - 1],
+            sigma2: if self.concentrate_scale {
+                scale
+            } else {
+                params[k - 1]
+            },
+            scale,
             resid,
             fittedvalues,
             nobs: n,
             nobs_effective,
-            df_model: k,
+            df_model,
             converged: true,
             iterations: 0,
             model: self.clone(),
             final_state: out.a,
-            final_cov: out.p,
+            final_cov,
         })
     }
 }
@@ -955,11 +1200,54 @@ impl SarimaxResults {
     }
 
     /// Forecast means and variances for `steps` periods after the sample
-    /// (`get_forecast(steps)`).
+    /// (`get_forecast(steps)`). Models with user exog need
+    /// [`SarimaxResults::get_forecast_exog`] instead.
     pub fn get_forecast(&self, steps: usize) -> Result<Forecast> {
+        self.forecast_with(steps, &[])
+    }
+
+    /// Like [`SarimaxResults::get_forecast`] for a model with exogenous
+    /// regressors: `exog_future` has one row per forecast period and one
+    /// column per regressor (`get_forecast(steps, exog=exog_future)`). The
+    /// trend regressors of [`Arima`](super::Arima) are generated internally
+    /// and are not part of `exog_future`.
+    pub fn get_forecast_exog(&self, steps: usize, exog_future: &DMatrix<f64>) -> Result<Forecast> {
+        if exog_future.nrows() != steps || exog_future.ncols() != self.model.k_user_exog {
+            return Err(Error::InvalidInput(format!(
+                "exog_future must be {steps} x {}, got {} x {}",
+                self.model.k_user_exog,
+                exog_future.nrows(),
+                exog_future.ncols()
+            )));
+        }
+        if exog_future.iter().any(|v| !v.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        let rows: Vec<Vec<f64>> = (0..steps)
+            .map(|i| exog_future.row(i).iter().copied().collect())
+            .collect();
+        self.forecast_with(steps, &rows)
+    }
+
+    fn forecast_with(&self, steps: usize, future: &[Vec<f64>]) -> Result<Forecast> {
+        if future.is_empty() && self.model.k_user_exog > 0 && steps > 0 {
+            return Err(Error::InvalidInput(
+                "the model has exogenous regressors: pass exog_future (get_forecast_exog)".into(),
+            ));
+        }
         let n = self.nobs;
         let params: Vec<f64> = self.params.iter().copied().collect();
-        let ssm = self.model.ssm(&params, n + steps)?;
+        // Periods beyond the sample need regressor rows even without user
+        // exog (the regression trend), so pad with empty rows.
+        let rows: Vec<Vec<f64>> = if future.is_empty() {
+            vec![Vec::new(); steps]
+        } else {
+            future.to_vec()
+        };
+        let mut ssm = self.model.ssm(&params, &rows)?;
+        // The filter ran with unit scale; forecasts use the estimated one.
+        ssm.sigma2 *= self.scale;
+        ssm.obs_cov *= self.scale;
         let (predicted_mean, var_pred_mean) =
             forecast(&ssm, &self.final_state, &self.final_cov, n, steps);
         Ok(Forecast {
@@ -971,5 +1259,10 @@ impl SarimaxResults {
     /// Point forecasts for `steps` periods after the sample (`forecast(steps)`).
     pub fn forecast(&self, steps: usize) -> Result<Vec<f64>> {
         Ok(self.get_forecast(steps)?.predicted_mean)
+    }
+
+    /// Point forecasts with future regressors (`forecast(steps, exog=exog_future)`).
+    pub fn forecast_exog(&self, steps: usize, exog_future: &DMatrix<f64>) -> Result<Vec<f64>> {
+        Ok(self.get_forecast_exog(steps, exog_future)?.predicted_mean)
     }
 }

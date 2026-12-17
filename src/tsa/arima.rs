@@ -14,6 +14,12 @@ use crate::error::{Error, Result};
 /// a constant for models without integration and no trend otherwise. Trend
 /// terms of lower order than the total integration order `d + D` are
 /// rejected (e.g. only `Trend::T` is allowed when `d = 1`).
+///
+/// Exogenous regressors ([`Arima::with_exog`]) are handled the same way as
+/// the trend: regressors on the level of the series with ARIMA errors, for
+/// every `d`. Missing values (`NaN` in `endog`) are allowed. Forecasts need
+/// the future regressors ([`SarimaxResults::forecast_exog`]); the trend
+/// regressors are generated internally.
 #[derive(Debug, Clone)]
 pub struct Arima {
     model: Sarimax,
@@ -45,6 +51,27 @@ impl Arima {
         Ok(Self {
             model: Sarimax::build(endog, order, seasonal_order, Trend::N, trend)?,
         })
+    }
+
+    /// Add exogenous regressors (`ARIMA(..., exog=X)`): regression with
+    /// ARIMA errors on the level of the series. Unlike [`Sarimax`] with a
+    /// trend, the trend terms here are regressors too, so the order of the
+    /// parameters is trend (`const`, then the time trend `x1`), the user
+    /// regressors (`x2`, ... after a time trend, else `x1`, ...), AR, MA,
+    /// `sigma2`. The default treatment of `exog` is the same as for
+    /// [`Sarimax`]: it sits in the observation intercept, so with `d > 0`
+    /// the regression applies to the level and only the errors are
+    /// differenced.
+    pub fn with_exog(mut self, exog: &nalgebra::DMatrix<f64>) -> Result<Self> {
+        self.model = self.model.with_exog(exog)?;
+        Ok(self)
+    }
+
+    /// Concentrate the scale `sigma2` out of the likelihood
+    /// (`ARIMA(..., concentrate_scale=True)`); see [`Sarimax::concentrate_scale`].
+    pub fn concentrate_scale(mut self, value: bool) -> Self {
+        self.model = self.model.concentrate_scale(value);
+        self
     }
 
     /// The underlying state-space model (for `loglike`, `start_params`, ...).
