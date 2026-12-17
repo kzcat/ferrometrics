@@ -16,6 +16,7 @@
 
 pub mod discrete;
 pub mod error;
+pub mod formula;
 pub mod genmod;
 pub mod regression;
 pub mod stats;
