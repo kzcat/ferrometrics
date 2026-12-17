@@ -5,15 +5,25 @@
 //!   MacKinnon p-value and critical-value surfaces in [`mackinnonp`] and
 //!   [`mackinnoncrit`].
 //! * [`AutoReg`]: autoregressive model fitted by conditional least squares.
-//!
-//! ARIMA (state-space maximum likelihood) is not implemented yet.
+//! * [`acorr_ljungbox`]: Ljung-Box and Box-Pierce tests
+//!   (`statsmodels.stats.diagnostic.acorr_ljungbox`).
+//! * [`Arima`], [`Sarimax`]: seasonal ARIMA models estimated by exact
+//!   maximum likelihood with the Kalman filter, with forecasts.
 
 mod adfvalues;
 mod ar_model;
+mod arima;
+mod ljungbox;
+mod optimize;
+mod sarimax;
+mod statespace;
 mod stattools;
 
 pub use adfvalues::{AdfRegression, mackinnoncrit, mackinnonp};
 pub use ar_model::{AutoReg, AutoRegResults, Trend};
+pub use arima::Arima;
+pub use ljungbox::{LjungBoxLags, LjungBoxResult, acorr_ljungbox};
+pub use sarimax::{Forecast, Sarimax, SarimaxResults};
 pub use stattools::{
     AcfOptions, AcfResult, AdfResult, AutoLag, KpssLags, KpssRegression, KpssResult, PacfMethod,
     PacfResult, acf, adfuller, kpss, pacf,
