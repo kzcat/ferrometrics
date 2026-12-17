@@ -13,6 +13,12 @@ nalgebra = "0.35.0"
 num-complex = "0.4.6"
 statrs = "0.19.1"
 thiserror = "2.0.21"
+# Optional: lets formulas read a `polars::prelude::DataFrame`. Off by default.
+polars = { version = "0.55.2", default-features = false, features = ["dtype-categorical"], optional = true }
+
+[features]
+default = []
+polars = ["dep:polars"]
 
 [dev-dependencies]
 approx = "0.7.0"

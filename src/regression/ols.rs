@@ -1,7 +1,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use crate::error::{Error, Result};
-use crate::tools::k_constant;
+use crate::tools::{ModelNames, k_constant};
 
 use super::linear_model::{CovType, RegressionResults, Spec, fit_whitened};
 
@@ -13,6 +13,7 @@ use super::linear_model::{CovType, RegressionResults, Spec, fit_whitened};
 pub struct Ols {
     y: DVector<f64>,
     x: DMatrix<f64>,
+    names: ModelNames,
 }
 
 /// Fitted OLS model. Field names follow `RegressionResults` in statsmodels.
@@ -35,7 +36,25 @@ impl Ols {
     /// Create an OLS model from the response `y` and the design matrix `x`.
     pub fn new(y: DVector<f64>, x: DMatrix<f64>) -> Result<Self> {
         check_inputs(&y, &x)?;
-        Ok(Self { y, x })
+        let names = ModelNames::default_for(&x);
+        Ok(Self { y, x, names })
+    }
+
+    /// Name the response and the columns of the design matrix, like the
+    /// `endog_names` / `exog_names` statsmodels derives from a formula.
+    /// The names are carried by the fitted results and used by `summary()`.
+    pub fn with_names(
+        mut self,
+        endog_name: impl Into<String>,
+        exog_names: Vec<String>,
+    ) -> Result<Self> {
+        self.names = ModelNames::checked(endog_name, exog_names, &self.x)?;
+        Ok(self)
+    }
+
+    /// Names of the response and of the design matrix columns.
+    pub fn names(&self) -> &ModelNames {
+        &self.names
     }
 
     /// Fit with the Moore-Penrose pseudo-inverse, as statsmodels does by default
@@ -48,7 +67,7 @@ impl Ols {
         } else {
             0.0
         };
-        fit_whitened(Spec {
+        let mut res = fit_whitened(Spec {
             model: "OLS",
             y: &self.y,
             x: &self.x,
@@ -56,7 +75,10 @@ impl Ols {
             wx: self.x.clone(),
             centered_tss,
             llf_adjust: 0.0,
-        })
+        })?;
+        res.endog_name.clone_from(&self.names.endog);
+        res.exog_names.clone_from(&self.names.exog);
+        Ok(res)
     }
 
     /// Fit with a robust covariance, like `fit(cov_type=...)` in statsmodels.

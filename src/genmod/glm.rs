@@ -6,6 +6,7 @@ use statrs::distribution::{ContinuousCDF, Normal};
 
 use super::families::{Family, Link};
 use crate::error::{Error, Result};
+use crate::tools::ModelNames;
 
 /// Maximum number of IRLS iterations (`maxiter=100` in statsmodels).
 const MAXITER: usize = 100;
@@ -28,6 +29,7 @@ pub struct Glm {
     link: Link,
     offset: DVector<f64>,
     n_trials: DVector<f64>,
+    names: ModelNames,
 }
 
 /// Fitted GLM. Field names follow `GLMResults` in statsmodels.
@@ -79,6 +81,11 @@ pub struct GlmResults {
     pub converged: bool,
     /// Number of IRLS iterations performed.
     pub iterations: usize,
+    /// Name of the response (`y` unless the model was built from a formula).
+    pub endog_name: String,
+    /// Names of the parameters, in the order of `params`: `const`, `x1`, ... by
+    /// default, or the design matrix column names of a formula.
+    pub exog_names: Vec<String>,
 }
 
 impl Glm {
@@ -97,10 +104,12 @@ impl Glm {
                 "response value {bad} is outside the support of the {family:?} family"
             )));
         }
+        let names = ModelNames::default_for(&x);
         Ok(Self {
             y,
             x,
             family,
+            names,
             link: family.default_link(),
             offset: DVector::zeros(n),
             n_trials: DVector::from_element(n, 1.0),
@@ -132,6 +141,23 @@ impl Glm {
         let mut model = Self::new(y, x, Family::Binomial)?;
         model.n_trials = n_trials;
         Ok(model)
+    }
+
+    /// Name the response and the columns of the design matrix, like the
+    /// `endog_names` / `exog_names` statsmodels derives from a formula.
+    /// The names are carried by the fitted results.
+    pub fn with_names(
+        mut self,
+        endog_name: impl Into<String>,
+        exog_names: Vec<String>,
+    ) -> Result<Self> {
+        self.names = ModelNames::checked(endog_name, exog_names, &self.x)?;
+        Ok(self)
+    }
+
+    /// Names of the response and of the design matrix columns.
+    pub fn names(&self) -> &ModelNames {
+        &self.names
     }
 
     /// Use a non-default link, validated against the family like statsmodels does.
@@ -225,6 +251,8 @@ impl Glm {
             bic_llf,
             converged: fit.converged,
             iterations: fit.iterations,
+            endog_name: self.names.endog.clone(),
+            exog_names: self.names.exog.clone(),
         })
     }
 

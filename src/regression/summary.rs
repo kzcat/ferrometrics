@@ -38,17 +38,26 @@ impl RegressionResults {
     /// (Durbin-Watson, skew, kurtosis, Jarque-Bera, condition number).
     ///
     /// The date/time rows and the omnibus test of statsmodels are not included.
-    /// Variables are named `const` for a constant column and `x1`, `x2`, ... otherwise,
-    /// and the response is named `y`.
+    /// Variables are named by `endog_name` and `exog_names`: `y`, `const` and
+    /// `x1`, `x2`, ... by default, or the names from a formula.
     pub fn summary(&self) -> String {
-        let rule = "=".repeat(78);
-        let dash = "-".repeat(78);
+        // Long parameter names (formulas) widen the coefficient table.
+        let name_w = self
+            .exog_names
+            .iter()
+            .map(|n| n.chars().count() + 1)
+            .max()
+            .unwrap_or(0)
+            .max(6);
+        let width = 78.max(name_w + 72);
+        let rule = "=".repeat(width);
+        let dash = "-".repeat(width);
         let title = format!("{} Regression Results", self.model);
-        let mut s = format!("{title:^78}\n{rule}\n");
+        let mut s = format!("{title:^width$}\n{rule}\n");
         let cov_name = self.cov_type.name().to_string();
 
         s += &pair_line(
-            ("Dep. Variable:", "y".into()),
+            ("Dep. Variable:", self.endog_name.clone()),
             ("R-squared:", fmt_g(self.rsquared)),
         );
         s += &pair_line(
@@ -81,22 +90,16 @@ impl RegressionResults {
             ("z", "P>|z|")
         };
         s += &format!(
-            "{:<6}{:>12}{:>12}{:>12}{:>12}{:>12}{:>12}\n{dash}\n",
+            "{:<name_w$}{:>12}{:>12}{:>12}{:>12}{:>12}{:>12}\n{dash}\n",
             "", "coef", "std err", tname, pname, "[0.025", "0.975]"
         );
         let (lo, hi) = self
             .conf_int(0.05)
             .unwrap_or_else(|_| (self.params.clone(), self.params.clone()));
-        let mut k = 0;
         for i in 0..self.params.len() {
-            let name = if Some(i) == self.const_idx && self.k_constant == 1 {
-                "const".to_string()
-            } else {
-                k += 1;
-                format!("x{k}")
-            };
+            let name = &self.exog_names[i];
             s += &format!(
-                "{name:<6}{:>12}{:>12}{:>12.3}{:>12.3}{:>12}{:>12}\n",
+                "{name:<name_w$}{:>12}{:>12}{:>12.3}{:>12.3}{:>12}{:>12}\n",
                 fmt_g(self.params[i]),
                 fmt_g(self.bse[i]),
                 self.tvalues[i],
