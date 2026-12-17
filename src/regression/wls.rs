@@ -1,7 +1,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use crate::error::{Error, Result};
-use crate::tools::k_constant;
+use crate::tools::{ModelNames, k_constant};
 
 use super::linear_model::{CovType, RegressionResults, Spec, fit_whitened};
 use super::ols::check_inputs;
@@ -14,6 +14,7 @@ pub struct Wls {
     y: DVector<f64>,
     x: DMatrix<f64>,
     weights: DVector<f64>,
+    names: ModelNames,
 }
 
 /// Fitted WLS model. It has the same fields as [`super::OlsResults`].
@@ -35,7 +36,30 @@ impl Wls {
                 "weights must be finite and non-negative".into(),
             ));
         }
-        Ok(Self { y, x, weights })
+        let names = ModelNames::default_for(&x);
+        Ok(Self {
+            y,
+            x,
+            weights,
+            names,
+        })
+    }
+
+    /// Name the response and the columns of the design matrix, like the
+    /// `endog_names` / `exog_names` statsmodels derives from a formula.
+    /// The names are carried by the fitted results and used by `summary()`.
+    pub fn with_names(
+        mut self,
+        endog_name: impl Into<String>,
+        exog_names: Vec<String>,
+    ) -> Result<Self> {
+        self.names = ModelNames::checked(endog_name, exog_names, &self.x)?;
+        Ok(self)
+    }
+
+    /// Names of the response and of the design matrix columns.
+    pub fn names(&self) -> &ModelNames {
+        &self.names
     }
 
     /// Fit by least squares on the data scaled by `sqrt(weights)`.
@@ -61,7 +85,7 @@ impl Wls {
             0.0
         };
         let llf_adjust = 0.5 * self.weights.iter().map(|w| w.ln()).sum::<f64>();
-        fit_whitened(Spec {
+        let mut res = fit_whitened(Spec {
             model: "WLS",
             y: &self.y,
             x: &self.x,
@@ -69,7 +93,10 @@ impl Wls {
             wx,
             centered_tss,
             llf_adjust,
-        })
+        })?;
+        res.endog_name.clone_from(&self.names.endog);
+        res.exog_names.clone_from(&self.names.exog);
+        Ok(res)
     }
 
     /// Fit with a robust covariance, like `fit(cov_type=...)` in statsmodels.

@@ -1,0 +1,396 @@
+//! Design matrix construction, a port of `patsy.build` and `patsy.redundancy`.
+//!
+//! The parts that decide column order and coding are:
+//!
+//! * terms are grouped into buckets by the set of numeric factors they contain
+//!   (the bucket without numeric factors comes first, the others in order of
+//!   first appearance) and sorted by interaction order inside a bucket;
+//! * categorical factors use Treatment coding, except where a lower-order term
+//!   is missing, in which case they are coded with all their levels so that the
+//!   columns are not redundant (`pick_contrasts_for_term`).
+
+use std::collections::HashSet;
+
+use nalgebra::{DMatrix, DVector};
+
+use super::data::DataSource;
+use super::parse::{ModelDesc, Term, parse_formula};
+use super::pyexpr::Value;
+use crate::error::{Error, Result};
+
+fn err<T>(msg: impl Into<String>) -> Result<T> {
+    Err(Error::Formula(msg.into()))
+}
+
+/// A factor annotated with whether it is coded with all levels (`true`,
+/// patsy's `includes_intercept`) or with Treatment contrasts (`false`).
+type EFactor = (usize, bool);
+
+/// A set of expanded factors, kept sorted so that equality is set equality.
+type Subterm = Vec<EFactor>;
+
+fn can_absorb(long: &Subterm, short: &Subterm) -> bool {
+    long.len() == short.len() + 1 && short.iter().all(|e| long.contains(e))
+}
+
+fn absorb(long: &Subterm, short: &Subterm) -> Subterm {
+    let extra = long
+        .iter()
+        .find(|e| !short.contains(e))
+        .expect("can_absorb guarantees one extra factor");
+    let mut out = short.clone();
+    out.push((extra.0, true));
+    out.sort_unstable();
+    out
+}
+
+fn simplify_one(subterms: &mut Vec<Subterm>) -> bool {
+    for short_i in 0..subterms.len() {
+        for long_i in short_i + 1..subterms.len() {
+            if can_absorb(&subterms[long_i], &subterms[short_i]) {
+                subterms[long_i] = absorb(&subterms[long_i], &subterms[short_i]);
+                subterms.remove(short_i);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Subsets of `0..k` ordered by size, then lexicographically (patsy's
+/// `_subsets_sorted`).
+fn subsets_sorted(k: usize) -> Vec<Vec<usize>> {
+    let mut subsets: Vec<Vec<usize>> = (0..1usize << k)
+        .map(|mask| (0..k).filter(|i| mask >> i & 1 == 1).collect())
+        .collect();
+    subsets.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+    subsets
+}
+
+/// For each way a term is split into subterms, which categorical factors are
+/// coded with all their levels (`true`) or with contrasts (`false`).
+fn pick_contrasts_for_term(
+    term: &Term,
+    is_numeric: &dyn Fn(usize) -> bool,
+    used: &mut HashSet<Subterm>,
+) -> Vec<Vec<EFactor>> {
+    let cats: Vec<usize> = term.0.iter().copied().filter(|&f| !is_numeric(f)).collect();
+    let mut subterms: Vec<Subterm> = Vec::new();
+    for subset in subsets_sorted(cats.len()) {
+        let mut st: Subterm = subset.iter().map(|&i| (cats[i], false)).collect();
+        st.sort_unstable();
+        if !used.contains(&st) {
+            subterms.push(st);
+        }
+    }
+    used.extend(subterms.iter().cloned());
+    while simplify_one(&mut subterms) {}
+    subterms
+}
+
+/// One block of output columns: a numeric column, or the dummy columns of a
+/// categorical factor.
+struct FactorColumns {
+    names: Vec<String>,
+    columns: Vec<Vec<f64>>,
+}
+
+fn categorical_columns(
+    code: &str,
+    codes: &[Option<usize>],
+    levels: &[String],
+    rows: &[usize],
+    full: bool,
+) -> FactorColumns {
+    let first = usize::from(!full);
+    let mut names = Vec::new();
+    let mut columns = Vec::new();
+    for (j, level) in levels.iter().enumerate().skip(first) {
+        names.push(if full {
+            format!("{code}[{level}]")
+        } else {
+            format!("{code}[T.{level}]")
+        });
+        columns.push(
+            rows.iter()
+                .map(|&r| f64::from(u8::from(codes[r] == Some(j))))
+                .collect(),
+        );
+    }
+    FactorColumns { names, columns }
+}
+
+/// Columns of one subterm: all combinations of the columns of its factors,
+/// with the first factor varying fastest.
+fn expand_subterm(blocks: &[FactorColumns], n: usize) -> (Vec<String>, Vec<Vec<f64>>) {
+    if blocks.is_empty() {
+        return (vec!["Intercept".into()], vec![vec![1.0; n]]);
+    }
+    let counts: Vec<usize> = blocks.iter().map(|b| b.columns.len()).collect();
+    let total: usize = counts.iter().product();
+    let mut names = Vec::with_capacity(total);
+    let mut cols = Vec::with_capacity(total);
+    for i in 0..total {
+        let mut rest = i;
+        let mut name_parts = Vec::new();
+        let mut col = vec![1.0; n];
+        for (b, &c) in blocks.iter().zip(&counts) {
+            let k = rest % c;
+            rest /= c;
+            name_parts.push(b.names[k].as_str());
+            for (o, v) in col.iter_mut().zip(&b.columns[k]) {
+                *o *= v;
+            }
+        }
+        names.push(name_parts.join(":"));
+        cols.push(col);
+    }
+    (names, cols)
+}
+
+/// Design matrix of a formula's right-hand side.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignMatrix {
+    /// The matrix, one row per kept observation.
+    pub x: DMatrix<f64>,
+    /// Column names, identical to patsy's `design_info.column_names`.
+    pub names: Vec<String>,
+    /// Indices of the input rows that were kept. Rows with missing values are
+    /// dropped, like `missing='drop'` in statsmodels.
+    pub rows: Vec<usize>,
+}
+
+/// Response vector and design matrix of a two-sided formula
+/// (`patsy.dmatrices`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignMatrices {
+    /// The response, one entry per kept observation.
+    pub y: DVector<f64>,
+    /// Name of the response (the left-hand side expression).
+    pub y_name: String,
+    /// The design matrix.
+    pub x: DMatrix<f64>,
+    /// Column names of `x`.
+    pub x_names: Vec<String>,
+    /// Indices of the input rows that were kept.
+    pub rows: Vec<usize>,
+}
+
+pub(crate) struct Built {
+    pub y: Option<(String, Vec<f64>)>,
+    pub x: DMatrix<f64>,
+    pub names: Vec<String>,
+    pub rows: Vec<usize>,
+    /// The extra per-row arrays passed to `build`, restricted to `rows`.
+    pub extra: Vec<Vec<f64>>,
+}
+
+fn evaluate<D: DataSource + ?Sized>(
+    desc: &ModelDesc,
+    data: &D,
+    n: usize,
+) -> Result<Vec<Option<Value>>> {
+    let mut used = vec![false; desc.factors.len()];
+    for t in desc.lhs.iter().flatten().chain(&desc.rhs) {
+        for &f in &t.0 {
+            used[f] = true;
+        }
+    }
+    desc.factors
+        .iter()
+        .zip(&used)
+        .map(|(factor, &used)| {
+            if !used {
+                return Ok(None);
+            }
+            let v = factor.expr.eval(data).map_err(|e| match e {
+                Error::Formula(m) => Error::Formula(format!("evaluating {}: {m}", factor.code)),
+                other => other,
+            })?;
+            let len = match &v {
+                Value::Numeric { data, .. } => data.len(),
+                Value::Categorical { codes, .. } => codes.len(),
+            };
+            if len != n {
+                return err(format!(
+                    "factor {} has {len} values but the data has {n} rows",
+                    factor.code
+                ));
+            }
+            Ok(Some(v))
+        })
+        .collect()
+}
+
+pub(crate) fn build<D: DataSource + ?Sized>(
+    formula: &str,
+    data: &D,
+    want_lhs: bool,
+    extra: &[&[f64]],
+) -> Result<Built> {
+    let desc = parse_formula(formula)?;
+    let n = data.height();
+    for e in extra {
+        if e.len() != n {
+            return err(format!(
+                "an extra array has {} values but the data has {n} rows",
+                e.len()
+            ));
+        }
+    }
+    match (&desc.lhs, want_lhs) {
+        (None, true) => return err("the formula has no left-hand side ('y ~ ...')"),
+        (Some(_), false) => return err("expected a one-sided formula ('~ x')"),
+        _ => {}
+    }
+    let values = evaluate(&desc, data, n)?;
+    let value = |f: usize| values[f].as_ref().expect("used factors are evaluated");
+
+    // Rows with a missing value in any factor (or extra array) are dropped.
+    let mut keep = vec![true; n];
+    for v in values.iter().flatten() {
+        match v {
+            Value::Numeric { data, .. } => {
+                for (k, x) in keep.iter_mut().zip(data) {
+                    *k &= !x.is_nan();
+                }
+            }
+            Value::Categorical { codes, .. } => {
+                for (k, c) in keep.iter_mut().zip(codes) {
+                    *k &= c.is_some();
+                }
+            }
+        }
+    }
+    for e in extra {
+        for (k, x) in keep.iter_mut().zip(*e) {
+            *k &= !x.is_nan();
+        }
+    }
+    let rows: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
+    let nk = rows.len();
+
+    let y = match &desc.lhs {
+        None => None,
+        Some(terms) => {
+            let [Term(factors)] = terms.as_slice() else {
+                return err("the left-hand side must be a single expression");
+            };
+            let [f] = factors.as_slice() else {
+                return err("the left-hand side must be a single expression");
+            };
+            match value(*f) {
+                Value::Numeric { data, .. } => Some((
+                    desc.factors[*f].code.clone(),
+                    rows.iter().map(|&r| data[r]).collect(),
+                )),
+                Value::Categorical { .. } => {
+                    return err("a categorical response is not supported");
+                }
+            }
+        }
+    };
+
+    let is_numeric = |f: usize| matches!(value(f), Value::Numeric { .. });
+    let mut termlist: Vec<Term> = Vec::new();
+    if desc.intercept {
+        termlist.push(Term(vec![]));
+    }
+    termlist.extend(desc.rhs.iter().cloned());
+
+    // Bucket terms by the set of numeric factors they contain.
+    let mut buckets: Vec<(Vec<usize>, Vec<&Term>)> = Vec::new();
+    for term in &termlist {
+        let mut key: Vec<usize> = term.0.iter().copied().filter(|&f| is_numeric(f)).collect();
+        key.sort_unstable();
+        match buckets.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, terms)) => terms.push(term),
+            None => buckets.push((key, vec![term])),
+        }
+    }
+    if let Some(p) = buckets.iter().position(|(k, _)| k.is_empty()) {
+        let b = buckets.remove(p);
+        buckets.insert(0, b);
+    }
+
+    let mut names = Vec::new();
+    let mut columns: Vec<Vec<f64>> = Vec::new();
+    for (_, mut terms) in buckets {
+        terms.sort_by_key(|t| t.0.len());
+        let mut used = HashSet::new();
+        for term in terms {
+            for coding in pick_contrasts_for_term(term, &is_numeric, &mut used) {
+                let mut blocks = Vec::new();
+                for &f in &term.0 {
+                    let code = desc.factors[f].code.as_str();
+                    match value(f) {
+                        Value::Numeric { data, .. } => blocks.push(FactorColumns {
+                            names: vec![code.to_string()],
+                            columns: vec![rows.iter().map(|&r| data[r]).collect()],
+                        }),
+                        Value::Categorical { codes, levels } => {
+                            if let Some(&(_, full)) = coding.iter().find(|(g, _)| *g == f) {
+                                blocks.push(categorical_columns(code, codes, levels, &rows, full));
+                            }
+                        }
+                    }
+                }
+                let (n_, c_) = expand_subterm(&blocks, nk);
+                names.extend(n_);
+                columns.extend(c_);
+            }
+        }
+    }
+    if columns.is_empty() {
+        return err("the design matrix has no columns");
+    }
+    let x = DMatrix::from_fn(nk, columns.len(), |i, j| columns[j][i]);
+    let extra = extra
+        .iter()
+        .map(|e| rows.iter().map(|&r| e[r]).collect())
+        .collect();
+    Ok(Built {
+        y,
+        x,
+        names,
+        rows,
+        extra,
+    })
+}
+
+/// Build the design matrix of a one-sided formula (`patsy.dmatrix`), for
+/// example `"~ x1 + C(g)"` or `"x1 + C(g)"`.
+pub fn dmatrix<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<DesignMatrix> {
+    let b = build(formula, data, false, &[])?;
+    Ok(DesignMatrix {
+        x: b.x,
+        names: b.names,
+        rows: b.rows,
+    })
+}
+
+/// Build the response and design matrix of a two-sided formula
+/// (`patsy.dmatrices`), dropping rows with missing values.
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, dmatrices};
+///
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([1.0, 2.0, 3.0, 5.0])),
+///     ("g", Column::categorical(["a", "b", "a", "b"])),
+/// ])
+/// .unwrap();
+/// let d = dmatrices("y ~ C(g)", &df).unwrap();
+/// assert_eq!(d.x_names, ["Intercept", "C(g)[T.b]"]);
+/// ```
+pub fn dmatrices<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<DesignMatrices> {
+    let b = build(formula, data, true, &[])?;
+    let (y_name, y) = b.y.expect("build returns a response when asked");
+    Ok(DesignMatrices {
+        y: DVector::from_vec(y),
+        y_name,
+        x: b.x,
+        x_names: b.names,
+        rows: b.rows,
+    })
+}

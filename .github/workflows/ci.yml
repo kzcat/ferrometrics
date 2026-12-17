@@ -19,3 +19,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # Polars is large. Without debug info the test binaries stay small enough
+      # to link on the runner (a debug build ran out of disk in the linker).
+      - name: cargo test --features polars
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: cargo test --features polars
