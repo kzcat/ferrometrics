@@ -4,6 +4,7 @@ use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ChiSquared, Continuous, ContinuousCDF, Normal};
 
 use crate::error::{Error, Result};
+use crate::tools::ModelNames;
 
 /// Maximum number of Newton iterations (`maxiter=35` in statsmodels).
 const MAXITER: usize = 35;
@@ -26,6 +27,7 @@ struct BinaryModel {
     y: DVector<f64>,
     x: DMatrix<f64>,
     kind: Kind,
+    names: ModelNames,
 }
 
 /// Logit model, mirroring `statsmodels.api.Logit(y, X)`.
@@ -79,6 +81,11 @@ pub struct BinaryResults {
     pub converged: bool,
     /// Number of Newton iterations performed.
     pub iterations: usize,
+    /// Name of the response (`y` unless the model was built from a formula).
+    pub endog_name: String,
+    /// Names of the parameters, in the order of `params`: `const`, `x1`, ... by
+    /// default, or the design matrix column names of a formula.
+    pub exog_names: Vec<String>,
 }
 
 macro_rules! binary_model {
@@ -87,6 +94,23 @@ macro_rules! binary_model {
             /// Create a model. `y` must lie in the unit interval (normally 0/1), as in statsmodels.
             pub fn new(y: DVector<f64>, x: DMatrix<f64>) -> Result<Self> {
                 BinaryModel::new(y, x, $kind).map(Self)
+            }
+
+            /// Name the response and the columns of the design matrix, like the
+            /// `endog_names` / `exog_names` statsmodels derives from a formula.
+            /// The names are carried by the fitted results.
+            pub fn with_names(
+                mut self,
+                endog_name: impl Into<String>,
+                exog_names: Vec<String>,
+            ) -> Result<Self> {
+                self.0.names = ModelNames::checked(endog_name, exog_names, &self.0.x)?;
+                Ok(self)
+            }
+
+            /// Names of the response and of the design matrix columns.
+            pub fn names(&self) -> &ModelNames {
+                &self.0.names
             }
 
             /// Fit by Newton-Raphson starting from zeros (`maxiter=35`, `tol=1e-8`).
@@ -129,7 +153,8 @@ impl BinaryModel {
                 "endog must be in the unit interval".into(),
             ));
         }
-        Ok(Self { y, x, kind })
+        let names = ModelNames::default_for(&x);
+        Ok(Self { y, x, kind, names })
     }
 
     fn loglike(&self, params: &DVector<f64>) -> f64 {
@@ -275,6 +300,8 @@ impl BinaryModel {
             bic: -2.0 * llf + nobs.ln() * k_params,
             converged,
             iterations,
+            endog_name: self.names.endog.clone(),
+            exog_names: self.names.exog.clone(),
         })
     }
 }

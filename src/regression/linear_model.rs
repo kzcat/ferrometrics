@@ -6,7 +6,7 @@ use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 
 use crate::error::{Error, Result};
-use crate::tools::k_constant;
+use crate::tools::{ModelNames, k_constant};
 
 /// Covariance estimator for the parameters, like the `cov_type` argument of `fit`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,6 +100,11 @@ pub struct RegressionResults {
     pub aic: f64,
     /// Bayesian information criterion.
     pub bic: f64,
+    /// Name of the response (`y` unless the model was built from a formula).
+    pub endog_name: String,
+    /// Names of the parameters, in the order of `params`: `const`, `x1`, ... by
+    /// default, or the design matrix column names of a formula.
+    pub exog_names: Vec<String>,
     pub(crate) model: &'static str,
     pub(crate) wexog: DMatrix<f64>,
     pub(crate) pinv_wexog: DMatrix<f64>,
@@ -188,6 +193,7 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
         .column_iter()
         .position(|c| c[0] != 0.0 && c.iter().all(|v| *v == c[0]));
 
+    let names = ModelNames::default_for(x);
     let mut res = RegressionResults {
         params,
         bse: DVector::zeros(0),
@@ -213,6 +219,8 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
         llf,
         aic,
         bic,
+        endog_name: names.endog,
+        exog_names: names.exog,
         model,
         wexog: wx,
         pinv_wexog,
