@@ -13,6 +13,9 @@ pub enum Error {
     LinAlg(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// A formula could not be parsed or evaluated against the data.
+    #[error("formula error: {0}")]
+    Formula(String),
     #[error("did not converge after {iterations} iterations")]
     ConvergenceFailure { iterations: usize },
 }
