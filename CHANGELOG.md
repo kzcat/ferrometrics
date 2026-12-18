@@ -42,7 +42,8 @@ All notable changes to this project are documented here. The format follows
   fixtures.
 - Differential tests: near-unit-root ARIMA/SARIMAX cases, where statsmodels'
   stationary initialization is measurably inaccurate, are reported but not
-  failed; constant-sample `ztest`/`ttest_ind` are documented divergences;
+  failed; OPG standard errors get a bound that grows with the conditioning of
+  statsmodels' covariance; constant-sample `ztest`/`ttest_ind` are documented divergences;
   the nightly workflow passes its inputs through the environment.
 
 ## [0.1.0] - 2026-12-18

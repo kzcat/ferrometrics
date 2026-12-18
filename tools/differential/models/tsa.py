@@ -241,6 +241,23 @@ def unit_root_distance(params, names, kind):
     return float(np.min(np.abs(roots)) - 1.0) if roots.size else float("inf")
 
 
+def correlation_condition(res):
+    """Condition number of the correlation matrix of statsmodels' OPG covariance
+    (scale-free, unlike the covariance itself); inf when a variance is not
+    positive or the matrix is not finite."""
+    try:
+        cov = np.asarray(res.cov_params(), dtype=float)
+        var = np.diag(cov)
+        if cov.size == 0:
+            return 1.0
+        if not np.all(np.isfinite(cov)) or np.any(var <= 0):
+            return float("inf")
+        d = 1.0 / np.sqrt(var)
+        return float(np.linalg.cond(cov * np.outer(d, d)))
+    except Exception:  # noqa: BLE001
+        return float("inf")
+
+
 # An AR root this close to the unit circle makes the stationary initialization
 # (a discrete Lyapunov equation) ill-conditioned. Seed 20261219 had 5 strict-layer
 # mismatches, all with |root| - 1 between 1.7e-10 and 4.7e-5; for two of them a
@@ -322,7 +339,8 @@ def build_sarimax(rng, index, cls):
             "forecast_lower": lambda: ci[:, 0], "forecast_upper": lambda: ci[:, 1],
             "llf_gap": lambda: 0.0, "llf_gap_tight": lambda: 0.0,
         })
-        holder.update(params=np.asarray(res.params), names=list(model.param_names), best=best, default=float(res.llf),
+        holder.update(opg_corr_cond=correlation_condition(res),
+                      params=np.asarray(res.params), names=list(model.param_names), best=best, default=float(res.llf),
                       converged=bool(res.mle_retvals["converged"]), errs=errs,
                       burn=int(model.loglikelihood_burn))
         return fields
@@ -350,6 +368,7 @@ def build_sarimax(rng, index, cls):
             # float64 implementation (see DIFFUSE_OBS_ABS in tests/parity_tsa_arima.rs)
             meta["gray"] = True
             meta["diffuse_ill_conditioned"] = True
+        meta["opg_corr_cond"] = holder["opg_corr_cond"]
         ar_dist = unit_root_distance(holder["params"], names, "ar")
         ma_dist = unit_root_distance(holder["params"], names, "ma")
         meta["unit_root_distance"] = {"ar": ar_dist, "ma": ma_dist}

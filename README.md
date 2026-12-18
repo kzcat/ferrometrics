@@ -75,8 +75,8 @@ exponential smoothing, quantile regression, robust (M-estimator) regression.
   collinearity at the rank cut-off, likelihood ridges, AR roots at the unit
   circle) the two libraries legitimately differ, and these "gray" cases are
   reported but do not fail. Their share is large for some models: in the
-  0.1.1 release run (400 cases for each of 24 functions, seed 20261219, no
-  mismatch) it was 55% for Probit, 38% for Logit, 30% for the White test and
+  0.1.1 release run (400 cases for each of 24 functions, seeds 20261219 and
+  20261220, no mismatch; numbers for the first seed) it was 55% for Probit, 38% for Logit, 30% for the White test and
   22% for GLM, and below 10% elsewhere.
 - **Pinned reference environment.** statsmodels results depend on numpy and
   SciPy, so the generators pin Python 3.11, statsmodels 0.14.6, numpy 2.4.6,

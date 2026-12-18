@@ -289,6 +289,9 @@ const STRICT: f64 = 1e-7;
 /// likelihood discrepancy: layer 1 evaluates the same likelihood at statsmodels' parameters.
 /// This bound only catches fits that are far off.
 const E2E_LLF: f64 = 2e-2;
+/// Relative error of statsmodels' OPG scores, about 1.6e-8 in the 50-digit check described at
+/// `PVALUE_TOL` in tests/parity_tsa_arima.rs.
+const SCORE_REL_ERR: f64 = 2e-8;
 /// Against the tight fit: see `llf_gap_tight` in `ss_h`.
 const E2E_TIGHT: f64 = E2E_LLF;
 
@@ -346,11 +349,17 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
     // the AR polynomial sits on the edge of the stationary region, where the filter is
     // ill-conditioned (observed: bse 1e-3, statsmodels and ferrometrics 5e-3 apart).
     let bse_min = r.bse.iter().fold(f64::INFINITY, |m, b| m.min(b.abs()));
-    let bse_tol = clamp_tol(if stopped_early || bse_min < 5e-3 {
+    // The inverse of a nearly singular OPG matrix amplifies the relative error of the scores by
+    // the condition number of its correlation matrix (`opg_corr_cond`, recorded by the
+    // generator), so the bound grows with it: seed 20261220, arima index 102 (condition 5e7,
+    // bse 27% apart) and sarimax index 88 (statsmodels' covariance has a negative variance).
+    let corr_cond = c.meta_f64("opg_corr_cond").unwrap_or(1.0);
+    let base = if stopped_early || bse_min < 5e-3 {
         1e-2
     } else {
         3e-5 * (1.0 + bse_max * bse_max)
-    });
+    };
+    let bse_tol = clamp_tol(base.max(SCORE_REL_ERR * corr_cond));
     o.scalar("llf", r.llf, tol)
         .scalar("aic", r.aic, tol)
         .scalar("bic", r.bic, tol)

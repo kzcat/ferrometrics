@@ -140,6 +140,15 @@ mismatch: [issue #18](https://github.com/kzcat/ferrometrics/issues/18).
   ferrometrics 80.628910141 (1.8e-7). Index 58: 570.999365056; statsmodels 571.006021294 (1.2e-5),
   ferrometrics 570.999365386 (5.8e-10). Generator rule: such cases (|root| - 1 < 1e-4) are gray
   (`STATIONARY_ILL_CONDITIONED`).
+* **OPG standard errors of a nearly singular score cross-product.** Seed 20261220 had two bse
+  mismatches: ARIMA (2,1,1)x(1,0,1,3), index 102, bse 27% apart with a correlation-matrix
+  condition number of 5e7 for statsmodels' OPG covariance, and SARIMAX (2,0,0), index 88, where
+  statsmodels' covariance has a negative variance (bse NaN) and ferrometrics a tiny positive one.
+  Inverting the OPG amplifies the relative score error (about 1.6e-8 for statsmodels, see
+  `PVALUE_TOL` in tests/parity_tsa_arima.rs) by that condition number, so the bse bound is now at
+  least `2e-8 * cond` (`SCORE_REL_ERR` in tests/differential/tsa.rs, condition recorded as
+  `opg_corr_cond`). Above 5% the field is skipped and counted: 65 ARIMA and 69 SARIMAX cases of
+  400 for seed 20261219 (39 and 33 before the rule).
 * **`ztest` / `ttest_ind` with every sample constant.** The exact variance of the mean is 0;
   numpy's variance leaves rounding noise and statsmodels returned z = 1.9e22 (seed 20261219, index
   231). ferrometrics now computes an exact 0 for a constant sample and returns `Err` as documented;
@@ -153,7 +162,7 @@ mismatch: [issue #18](https://github.com/kzcat/ferrometrics/issues/18).
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
-Seed 20261219, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
+Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
 het_white 121, glm 88, durbin_watson 33, wls 25, anova 24, arima 16, sarimax 14, vif 14, ols 10,
 gls 7, het_breuschpagan 3, all others 0.
 
