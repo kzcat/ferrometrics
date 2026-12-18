@@ -17,6 +17,10 @@ const FLOAT_EPS: f64 = f64::EPSILON;
 /// family/link compatibility check can tell them apart from a generic
 /// [`Link::Power`], exactly as `isinstance` does in statsmodels.
 ///
+/// [`Link::link`], [`Link::inverse`], [`Link::deriv`] and [`Link::deriv2`] are plain
+/// math functions: like `f64::ln`, they return NaN or infinity outside the
+/// link's domain instead of an error.
+///
 /// Build a link and pass it to [`Glm::link`](super::Glm::link), which rejects a
 /// [`Link::Power`] with a non-finite or zero exponent and a
 /// [`Link::NegativeBinomial`] whose `alpha` is not finite and positive.

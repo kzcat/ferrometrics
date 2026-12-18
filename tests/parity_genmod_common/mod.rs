@@ -242,7 +242,7 @@ pub fn check_results(name: &str, f: &Value, res: &GlmResults, tol: f64, llf_tol:
     if res.llf.is_finite() {
         let want = f["pseudo_rsquared_cs"].as_f64().unwrap();
         // 1 - exp(...) is a difference of nearly equal numbers for tiny effects.
-        let got = res.pseudo_rsquared("cs").unwrap();
+        let got = res.pseudo_rsquared(ferrometrics::genmod::PseudoRSquared::CoxSnell);
         assert!(
             (got - want).abs() <= 1e2 * tol,
             "{name}: pseudo_rsquared_cs: got {got}, want {want}"

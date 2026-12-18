@@ -114,10 +114,10 @@ impl GlmResults {
         let title = "Generalized Linear Model Regression Results";
         let mut s = format!("{title:^width$}\n{rule}\n");
 
-        let cs = self
-            .pseudo_rsquared("cs")
-            .map(|v| fmt_alt_g(v, 4))
-            .unwrap_or_default();
+        let cs = fmt_alt_g(
+            self.pseudo_rsquared(super::glm::PseudoRSquared::CoxSnell),
+            4,
+        );
         let nobs = format!("{}", self.nobs as i64);
         s += &pair_line(
             ("Dep. Variable:", self.endog_name.clone()),
