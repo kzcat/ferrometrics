@@ -263,6 +263,7 @@ impl RegressionResults {
     /// Confidence intervals for the parameters, like `conf_int(alpha)`.
     /// Returns `(lower, upper)`. Uses the t distribution if `use_t`, else the normal.
     pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
+        crate::validate::check_alpha(alpha)?;
         let p = 1.0 - alpha / 2.0;
         let q = if self.use_t {
             StudentsT::new(0.0, 1.0, self.df_resid)

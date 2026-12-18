@@ -2,9 +2,15 @@
 name = "ferrometrics"
 version = "0.1.0"
 edition = "2024"
-description = "Statistical models with statsmodels-compatible results (OLS, ...)"
+# MSRV of the default features. The optional `polars` feature follows polars' own MSRV.
+rust-version = "1.90"
+description = "Statistical models for Rust whose results match Python statsmodels: linear regression, GLM, logit/probit, ANOVA, diagnostics, ARIMA/SARIMAX and patsy-style formulas"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
+repository = "https://github.com/kzcat/ferrometrics"
+homepage = "https://github.com/kzcat/ferrometrics"
+documentation = "https://docs.rs/ferrometrics"
+exclude = ["tests/fixtures/", "tools/", ".github/"]
 keywords = ["statistics", "regression", "econometrics", "statsmodels", "ols"]
 categories = ["science", "mathematics"]
 

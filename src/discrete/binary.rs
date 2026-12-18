@@ -139,15 +139,7 @@ fn log_logistic(z: f64) -> f64 {
 
 impl BinaryModel {
     fn new(y: DVector<f64>, x: DMatrix<f64>, kind: Kind) -> Result<Self> {
-        if y.len() != x.nrows() {
-            return Err(Error::DimensionMismatch {
-                y: y.len(),
-                x: x.nrows(),
-            });
-        }
-        if y.iter().chain(x.iter()).any(|v| !v.is_finite()) {
-            return Err(Error::NonFinite);
-        }
+        crate::validate::check_design(&y, &x)?;
         if y.iter().any(|v| !(0.0..=1.0).contains(v)) {
             return Err(Error::InvalidInput(
                 "endog must be in the unit interval".into(),
@@ -310,6 +302,7 @@ impl BinaryResults {
     /// Confidence intervals for the parameters, like `conf_int(alpha)`
     /// (normal quantiles). Returns `(lower, upper)`.
     pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
+        crate::validate::check_alpha(alpha)?;
         let q = std_normal().inverse_cdf(1.0 - alpha / 2.0);
         let half = &self.bse * q;
         Ok((&self.params - &half, &self.params + &half))

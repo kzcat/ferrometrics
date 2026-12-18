@@ -14,6 +14,8 @@
 //! assert!(res.rsquared > 0.99);
 //! ```
 
+#![warn(missing_docs)]
+
 pub mod discrete;
 pub mod error;
 pub mod formula;
@@ -22,5 +24,6 @@ pub mod regression;
 pub mod stats;
 pub mod tools;
 pub mod tsa;
+mod validate;
 
 pub use error::{Error, Result};

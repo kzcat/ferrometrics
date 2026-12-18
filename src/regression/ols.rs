@@ -1,6 +1,6 @@
 use nalgebra::{DMatrix, DVector};
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::tools::{ModelNames, k_constant};
 
 use super::linear_model::{CovType, RegressionResults, Spec, fit_whitened};
@@ -20,16 +20,7 @@ pub struct Ols {
 pub type OlsResults = RegressionResults;
 
 pub(crate) fn check_inputs(y: &DVector<f64>, x: &DMatrix<f64>) -> Result<()> {
-    if y.len() != x.nrows() {
-        return Err(Error::DimensionMismatch {
-            y: y.len(),
-            x: x.nrows(),
-        });
-    }
-    if y.iter().chain(x.iter()).any(|v| !v.is_finite()) {
-        return Err(Error::NonFinite);
-    }
-    Ok(())
+    crate::validate::check_design(y, x)
 }
 
 impl Ols {

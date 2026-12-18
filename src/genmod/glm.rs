@@ -155,13 +155,8 @@ impl Glm {
     /// Create a model with the family's default link, no offset and a single trial
     /// per observation.
     pub fn new(y: DVector<f64>, x: DMatrix<f64>, family: Family) -> Result<Self> {
+        crate::validate::check_design(&y, &x)?;
         let n = y.len();
-        if n != x.nrows() {
-            return Err(Error::DimensionMismatch { y: n, x: x.nrows() });
-        }
-        if y.iter().chain(x.iter()).any(|v| !v.is_finite()) {
-            return Err(Error::NonFinite);
-        }
         family.validate()?;
         if let Some(bad) = y.iter().find(|v| !family.check_endog(**v)) {
             return Err(Error::InvalidInput(format!(
@@ -580,6 +575,7 @@ impl GlmResults {
     /// (normal quantiles, since statsmodels GLM uses `use_t=False`).
     /// Returns `(lower, upper)`.
     pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
+        crate::validate::check_alpha(alpha)?;
         let normal = Normal::new(0.0, 1.0).map_err(|e| Error::LinAlg(e.to_string()))?;
         let q = normal.inverse_cdf(1.0 - alpha / 2.0);
         let half = &self.bse * q;

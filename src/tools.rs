@@ -97,7 +97,7 @@ impl ModelNames {
     pub(crate) fn default_for(x: &DMatrix<f64>) -> Self {
         let const_idx = x
             .column_iter()
-            .position(|c| c[0] != 0.0 && c.iter().all(|v| *v == c[0]));
+            .position(|c| c.nrows() > 0 && c[0] != 0.0 && c.iter().all(|v| *v == c[0]));
         let mut k = 0;
         let exog = (0..x.ncols())
             .map(|i| {

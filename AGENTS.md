@@ -20,8 +20,27 @@ ferrometrics reimplements Python statsmodels in pure Rust. Numbers must match st
 - Linear algebra: `nalgebra` (`DMatrix<f64>`, `DVector<f64>`). Distributions: `statrs`.
 - Public names follow statsmodels (`params`, `bse`, `pvalues`, `conf_int`, `llf`, ...).
 - Return `crate::Result`; add variants to `crate::Error` when needed.
-- Every public item has a doc comment.
+- Every public item has a doc comment (`#![warn(missing_docs)]` is on).
 - Add a dependency only when clearly needed; prefer pure-Rust crates.
+
+## Input validation (no panics, no silent non-finite results)
+
+- No public function may panic on any input. Invalid input returns `Err`.
+- Validate with the shared helpers in `src/validate.rs` (`check_design`, `check_alpha`,
+  `check_finite`, `check_positive`); add a helper there only if several modules need it.
+- A result returned as `Ok` must not contain NaN/inf caused by invalid input. NaN is
+  allowed only where statsmodels itself returns NaN for valid input (for example the
+  F statistic of a constant-only model); document such cases on the field.
+- When statsmodels accepts an input but produces a degenerate result (for example
+  `-inf` llf), either reject it with a clear message or define the behavior, and
+  document the divergence from statsmodels in the doc comment.
+- Edge-case tests live in `tests/edge_<area>.rs` and assert `Err` (never `catch_unwind`).
+
+## API conventions
+
+- Public enums and public result structs with public fields are `#[non_exhaustive]`.
+- Acronyms in type and variant names use Rust casing: `Hc0`, `Hac`, `Ols`, not `HC0`.
+- Every `conf_int(alpha)` returns `Result` and validates `alpha` with `check_alpha`.
 
 ## Checks before every commit
 
