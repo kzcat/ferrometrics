@@ -75,7 +75,36 @@ fn check_het_test(x: &DMatrix<f64>, resid: &DVector<f64>, name: &str) -> Result<
 /// `resid` are the residuals of a regression and `exog_het` the variables
 /// suspected of driving the error variance; it must contain a constant column.
 /// With `robust = true` (the statsmodels default) the Koenker studentized
-/// version is used; with `false` the original normal-theory version.
+/// version is used; with `false` the original normal-theory version. Unlike
+/// statsmodels, `robust` has no default value here and must be passed.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::stats::diagnostic::het_breuschpagan;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: lm, lm_p, f, f_p = het_breuschpagan(res.resid, res.model.exog)
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// let exog = add_constant(&x);
+/// let res = Ols::new(y, exog.clone())?.fit()?;
+/// let bp = het_breuschpagan(&res.resid, &exog, true)?;
+/// assert!((bp.lm - 2.400_518_589_2).abs() < 1e-7);
+/// assert!((bp.lm_pvalue - 0.121_295_034_7).abs() < 1e-7);
+/// assert!((bp.fvalue - 2.527_034_106_1).abs() < 1e-7);
+///
+/// // Python: het_breuschpagan(res.resid, res.model.exog, robust=False)
+/// let bp = het_breuschpagan(&res.resid, &exog, false)?;
+/// assert!((bp.lm - 0.416_532_954_2).abs() < 1e-7);
+/// # Ok(())
+/// # }
+/// ```
 pub fn het_breuschpagan(
     resid: &DVector<f64>,
     exog_het: &DMatrix<f64>,
@@ -113,6 +142,33 @@ pub fn het_breuschpagan(
 ///
 /// `exog` must contain a constant column. Squares and cross-products of its
 /// columns are added automatically in the auxiliary regression.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::stats::diagnostic::het_white;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: lm, lm_p, f, f_p = het_white(res.resid, res.model.exog)
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// let exog = add_constant(&x);
+/// let res = Ols::new(y, exog.clone())?.fit()?;
+/// let white = het_white(&res.resid, &exog)?;
+/// assert!((white.lm - 3.911_954_138_4).abs() < 1e-7);
+/// assert!((white.lm_pvalue - 0.141_426_225_9).abs() < 1e-7);
+/// assert!((white.fvalue - 2.248_971_147_0).abs() < 1e-7);
+///
+/// // exog must contain a constant column.
+/// assert!(het_white(&res.resid, &x).is_err());
+/// # Ok(())
+/// # }
+/// ```
 pub fn het_white(resid: &DVector<f64>, exog: &DMatrix<f64>) -> Result<HetTestResult> {
     check_het_test(exog, resid, "White's heteroskedasticity")?;
     let (nobs, k) = exog.shape();

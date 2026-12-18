@@ -40,6 +40,33 @@ impl RegressionResults {
     /// The date/time rows and the omnibus test of statsmodels are not included.
     /// Variables are named by `endog_name` and `exog_names`: `y`, `const` and
     /// `x1`, `x2`, ... by default, or the names from a formula.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::regression::Ols;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// // Python: print(sm.OLS(y, sm.add_constant(x)).fit().summary())
+    /// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+    /// ]);
+    /// let res = Ols::new(y, add_constant(&x))?.fit()?;
+    /// let text = res.summary();
+    /// println!("{text}");
+    /// // The first lines of the output:
+    /// //                             OLS Regression Results
+    /// // ==============================================================================
+    /// // Dep. Variable:                       y   R-squared:                    0.99662
+    /// assert!(text.contains("OLS Regression Results"));
+    /// assert!(text.contains("R-squared:                    0.99662"));
+    /// assert!(text.contains("const      0.13333     0.25509       0.523       0.615"));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn summary(&self) -> String {
         // Long parameter names (formulas) widen the coefficient table.
         let name_w = self

@@ -12,6 +12,38 @@
 //!   exogenous regressors (`with_exog`) and `NaN` for missing observations;
 //!   [`Sarimax`] also has `measurement_error` and `concentrate_scale`
 //!   ([`Arima`] has `concentrate_scale`).
+//!
+//! Series are passed as `&[f64]`. Functions that mirror a statsmodels keyword
+//! (`nlags`, `alpha`, `regression`, `autolag`, ...) take it as an argument, an
+//! options struct or an enum such as [`AdfRegression`]. Invalid input, for example
+//! a constant series or too few observations, returns an `Err`.
+//!
+//! ```
+//! use ferrometrics::tsa::{AutoReg, LjungBoxLags, Trend, acorr_ljungbox};
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python:
+//! //   res = AutoReg(y, lags=1, trend="c").fit()
+//! //   acorr_ljungbox(res.resid, lags=[5], model_df=1)
+//! # let mut state = 12345_u64;
+//! # let mut noise = move || {
+//! #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+//! #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+//! # };
+//! // `y` is a simulated AR(1) series with 100 observations (the noise generator is hidden).
+//! let mut y = Vec::new();
+//! let mut prev = 0.0;
+//! for _ in 0..100 {
+//!     prev = 0.7 * prev + noise();
+//!     y.push(prev);
+//! }
+//! let res = AutoReg::new(&y, 1, Trend::C)?.fit()?;
+//! let resid: Vec<f64> = res.resid.iter().copied().collect();
+//! let lb = acorr_ljungbox(&resid, &LjungBoxLags::List(vec![5]), false, 1)?;
+//! // The residuals of the correct AR(1) model look like white noise.
+//! assert!(lb.lb_pvalue[0] > 0.05);
+//! # Ok(())
+//! # }
+//! ```
 
 mod adfvalues;
 mod ar_model;

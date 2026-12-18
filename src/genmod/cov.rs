@@ -66,6 +66,25 @@ pub enum CovType {
 impl CovType {
     /// HAC with the Bartlett kernel and no small-sample correction, the
     /// statsmodels defaults for `cov_kwds={'maxlags': maxlags}`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::genmod::{CovType, Family, FitOptions, Glm};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// // Python: sm.GLM(y, X, family=sm.families.Poisson())
+    /// //           .fit(cov_type="HAC", cov_kwds={"maxlags": 2})
+    /// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![1.0, 2.0, 1.0, 3.0, 4.0, 3.0, 6.0, 8.0, 9.0, 13.0]);
+    /// let model = Glm::new(y, add_constant(&x), Family::Poisson)?;
+    /// let res = model.fit_with(&FitOptions::new().cov_type(CovType::hac(2)))?;
+    /// assert!((res.bse[1] - 0.041_535_713_5).abs() < 1e-7);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn hac(maxlags: usize) -> Self {
         CovType::Hac {
             maxlags,

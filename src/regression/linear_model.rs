@@ -9,6 +9,20 @@ use crate::error::{Error, Result};
 use crate::tools::{ModelNames, detect_constant};
 
 /// Covariance estimator for the parameters, like the `cov_type` argument of `fit`.
+///
+/// Pass it to `fit_cov` of [`super::Ols`], [`super::Wls`] or [`super::Gls`], or to
+/// [`RegressionResults::get_robustcov_results`].
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::CovType;
+///
+/// // Python: cov_type="HAC", cov_kwds={"maxlags": 4, "use_correction": True}
+/// let hac = CovType::Hac { maxlags: 4, use_correction: true };
+/// assert_eq!(hac.name(), "HAC");
+/// assert_eq!(CovType::Hc3.name(), "HC3");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum CovType {
@@ -67,6 +81,32 @@ impl CovType {
 /// total sum of squares 0, so `rsquared`, `rsquared_adj` and the F statistics are
 /// NaN or infinite (statsmodels gives the same). An exact fit (`ssr == 0`) gives
 /// `scale == 0`, infinite `tvalues` and an infinite `llf`, as in statsmodels.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// let res = Ols::new(y, add_constant(&x))?.fit()?;
+///
+/// // Counts and degrees of freedom are `f64`, as in statsmodels.
+/// assert_eq!((res.nobs, res.df_model, res.df_resid), (10.0, 1.0, 8.0));
+/// // Python: res.fvalue, res.f_pvalue, res.llf, res.aic, res.bic
+/// assert!((res.fvalue - 2360.885_798_1).abs() < 1e-6);
+/// assert!((res.llf - -3.223_041_454_6).abs() < 1e-6);
+/// assert!((res.aic - 10.446_082_909_3).abs() < 1e-8);
+/// // Residuals are `y - X params`; their sum of squares is `ssr`.
+/// assert!((res.resid.norm_squared() - res.ssr).abs() < 1e-12);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RegressionResults {
@@ -303,6 +343,28 @@ impl RegressionResults {
 
     /// Confidence intervals for the parameters, like `conf_int(alpha)`.
     /// Returns `(lower, upper)`. Uses the t distribution if `use_t`, else the normal.
+    /// `alpha` must be strictly between 0 and 1 (`alpha = 0.05` gives 95% intervals).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::regression::{CovType, Ols};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+    /// ]);
+    /// let res = Ols::new(y, add_constant(&x))?.fit_cov(CovType::Hc1)?;
+    /// let (lower, upper) = res.conf_int(0.05)?;
+    /// // With a robust covariance the normal distribution is used.
+    /// assert!(!res.use_t);
+    /// assert!(lower[1] < res.params[1] && res.params[1] < upper[1]);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
         crate::validate::check_alpha(alpha)?;
         let p = 1.0 - alpha / 2.0;
@@ -323,6 +385,37 @@ impl RegressionResults {
     ///
     /// `use_t = None` picks the statsmodels default: Student t for
     /// [`CovType::NonRobust`], normal for every robust estimator.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::regression::{CovType, Ols};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+    /// ]);
+    /// let res = Ols::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.get_robustcov_results(cov_type="HC1")
+    /// let hc1 = res.get_robustcov_results(CovType::Hc1, None)?;
+    /// assert!((hc1.bse[1] - 0.036_731_942_6).abs() < 1e-9);
+    /// assert!(!hc1.use_t);
+    ///
+    /// // Python: res.get_robustcov_results(cov_type="HC1", use_t=True)
+    /// let hc1_t = res.get_robustcov_results(CovType::Hc1, Some(true))?;
+    /// assert_eq!(hc1_t.bse, hc1.bse);
+    /// assert!(hc1_t.pvalues[0] > hc1.pvalues[0]);
+    ///
+    /// // Back to the classical covariance.
+    /// let classic = hc1.get_robustcov_results(CovType::NonRobust, None)?;
+    /// assert_eq!(classic.bse, res.bse);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn get_robustcov_results(&self, cov_type: CovType, use_t: Option<bool>) -> Result<Self> {
         if let CovType::Hac {
             use_correction: true,

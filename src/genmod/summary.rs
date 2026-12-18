@@ -77,6 +77,29 @@ impl GlmResults {
     ///
     /// Never panics, even if the public fields of the results were edited to
     /// inconsistent lengths (missing entries print as `nan`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::genmod::{Family, Glm};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// // Python: print(sm.GLM(y, X, family=sm.families.Binomial()).fit().summary())
+    /// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+    /// let res = Glm::new(y, add_constant(&x), Family::Binomial)?.fit()?;
+    /// let text = res.summary();
+    /// println!("{text}");
+    /// // Generalized Linear Model Regression Results
+    /// // Model Family:                Binomial   Df Model:                            1
+    /// // Link Function:                  Logit   Scale:                          1.0000
+    /// assert!(text.contains("Generalized Linear Model Regression Results"));
+    /// assert!(text.contains("Log-Likelihood:                -4.9014"));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn summary(&self) -> String {
         let name_w = self
             .exog_names

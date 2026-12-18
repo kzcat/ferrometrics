@@ -256,20 +256,31 @@ fn conditional_sum_squares(
 /// smooth. Not supported: time-varying regression, `simple_differencing`,
 /// and lag lists with gaps.
 ///
+/// # Examples
+///
 /// ```
 /// use ferrometrics::tsa::{Sarimax, Trend};
 ///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: SARIMAX(y, order=(1, 0, 0), trend="c").fit(); res.get_forecast(4)
 /// let y: Vec<f64> = (0..120)
 ///     .map(|t| (t as f64 * 0.5).sin() + 0.01 * (t * t % 7) as f64)
 ///     .collect();
-/// let res = Sarimax::new(&y, (1, 0, 0), (0, 0, 0, 0), Trend::C)
-///     .unwrap()
-///     .fit()
-///     .unwrap();
+/// let res = Sarimax::new(&y, (1, 0, 0), (0, 0, 0, 0), Trend::C)?.fit()?;
 /// assert_eq!(res.param_names, ["intercept", "ar.L1", "sigma2"]);
-/// let fc = res.get_forecast(4).unwrap();
+///
+/// let fc = res.get_forecast(4)?;
 /// assert_eq!(fc.predicted_mean.len(), 4);
+/// // Python: fc.conf_int(alpha=0.05)
+/// let (lower, upper) = fc.conf_int(0.05)?;
+/// assert!(lower[0] < fc.predicted_mean[0] && fc.predicted_mean[0] < upper[0]);
+/// # Ok(())
+/// # }
 /// ```
+///
+/// A seasonal model uses the `(P, D, Q, s)` tuple; `(0, 0, 0, 0)` means no
+/// seasonal part. Regression with SARIMA errors is shown at
+/// [`Sarimax::with_exog`].
 #[derive(Debug, Clone)]
 pub struct Sarimax {
     endog: Vec<f64>,
@@ -466,25 +477,57 @@ impl Sarimax {
     /// (after the trend regressors of [`Arima`](super::Arima), which take
     /// the first names) and sit between the trend and the AR parameters.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use ferrometrics::tsa::{Sarimax, Trend};
     /// use nalgebra::DMatrix;
     ///
-    /// let n = 80;
-    /// let x = DMatrix::from_fn(n + 3, 1, |i, _| (i as f64 * 0.7).cos());
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// # let mut state = 12345_u64;
+    /// # let mut noise = move || {
+    /// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    /// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+    /// # };
+    /// // Python:
+    /// //   res = SARIMAX(y, exog=x[:n], order=(1, 0, 0)).fit()
+    /// //   fc = res.get_forecast(5, exog=x[n:n + 5])
+    /// let n = 100;
+    /// // One regressor, observed for the n sample periods and the 5 future periods.
+    /// let x = DMatrix::from_fn(n + 5, 1, |t, _| {
+    ///     let t = t as f64;
+    ///     (0.3 * t).sin() + 0.5 * (0.11 * t * t).cos()
+    /// });
+    /// // The response is 2 * x plus AR(1) errors with coefficient 0.6.
+    /// let mut u = 0.0;
     /// let y: Vec<f64> = (0..n)
-    ///     .map(|t| 1.0 + 2.0 * x[(t, 0)] + 0.1 * ((t * t) % 5) as f64)
+    ///     .map(|t| {
+    ///         u = 0.6 * u + noise();
+    ///         2.0 * x[(t, 0)] + u
+    ///     })
     ///     .collect();
-    /// let res = Sarimax::new(&y, (1, 0, 0), (0, 0, 0, 0), Trend::N)
-    ///     .unwrap()
-    ///     .with_exog(&x.rows(0, n).into_owned())
-    ///     .unwrap()
-    ///     .fit()
-    ///     .unwrap();
+    ///
+    /// let model = Sarimax::new(&y, (1, 0, 0), (0, 0, 0, 0), Trend::N)?
+    ///     .with_exog(&x.rows(0, n).into_owned())?;
+    /// let res = model.fit()?;
     /// assert_eq!(res.param_names, ["x1", "ar.L1", "sigma2"]);
-    /// // Forecasts need the future regressors.
-    /// let fc = res.forecast_exog(3, &x.rows(n, 3).into_owned()).unwrap();
-    /// assert_eq!(fc.len(), 3);
+    /// // Maximum likelihood is iterative, so compare with a looser tolerance.
+    /// assert!((res.params[0] - 2.075_557_693).abs() < 1e-3);
+    /// assert!((res.llf - -22.086_334_642).abs() < 1e-3);
+    ///
+    /// // Forecasts need the future regressors, one row per forecast period.
+    /// let future = x.rows(n, 5).into_owned();
+    /// let fc = res.get_forecast_exog(5, &future)?;
+    /// assert!((fc.predicted_mean[0] - -0.843_612_976).abs() < 1e-3);
+    /// let (lower, upper) = fc.conf_int(0.05)?;
+    /// assert!(lower[0] < fc.predicted_mean[0] && fc.predicted_mean[0] < upper[0]);
+    /// // `forecast_exog` returns only the means.
+    /// assert_eq!(res.forecast_exog(5, &future)?.len(), 5);
+    ///
+    /// // `get_forecast` without regressors is an error for this model.
+    /// assert!(res.get_forecast(5).is_err());
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn with_exog(mut self, exog: &DMatrix<f64>) -> Result<Self> {
         if exog.nrows() != self.endog.len() {

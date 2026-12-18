@@ -11,6 +11,35 @@ const SYMMETRY_RTOL: f64 = 1e-8;
 
 /// Generalized least squares with a known error covariance,
 /// mirroring `statsmodels.api.GLS(y, X, sigma=sigma)`.
+///
+/// `sigma` is the full `nobs x nobs` covariance matrix of the errors (up to
+/// scale), not a vector of variances; use [`super::Wls`] for the diagonal case.
+/// The model has no `with_names`: the results carry the default names
+/// (`y`, `const`, `x1`, ...).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Gls;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python:
+/// //   sigma = 0.5 ** np.abs(np.subtract.outer(np.arange(10), np.arange(10)))
+/// //   sm.GLS(y, sm.add_constant(x), sigma=sigma).fit()
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// // AR(1)-type error covariance with correlation 0.5.
+/// let sigma = DMatrix::from_fn(10, 10, |i, j| 0.5_f64.powi(i.abs_diff(j) as i32));
+/// let res = Gls::new(y, add_constant(&x), sigma)?.fit()?;
+/// assert!((res.params[1] - 1.980_141_844_0).abs() < 1e-9);
+/// assert!((res.bse[1] - 0.091_776_516_2).abs() < 1e-9);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Gls {
     y: DVector<f64>,
@@ -104,7 +133,8 @@ impl Gls {
     }
 
     /// Fit with a robust covariance, like `fit(cov_type=...)` in statsmodels.
-    /// Inference then uses the normal distribution (`use_t=False`).
+    /// For the robust estimators inference uses the normal distribution
+    /// (`use_t=False`); [`CovType::NonRobust`] keeps the t distribution.
     pub fn fit_cov(&self, cov_type: CovType) -> Result<GlsResults> {
         self.fit()?.get_robustcov_results(cov_type, None)
     }

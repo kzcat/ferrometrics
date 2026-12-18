@@ -1,4 +1,25 @@
 //! The crate-wide error type.
+//!
+//! Invalid input never panics; it returns one of the variants of [`Error`](enum@Error):
+//!
+//! ```
+//! use ferrometrics::Error;
+//! use ferrometrics::stats::stattools::durbin_watson;
+//! use nalgebra::DVector;
+//!
+//! // Python: durbin_watson(np.array([1.0])) returns nan or fails; here it is an `Err`.
+//! match durbin_watson(&DVector::from_vec(vec![1.0])) {
+//!     Err(Error::InvalidInput(msg)) => assert!(msg.contains("at least 2")),
+//!     other => panic!("unexpected result: {other:?}"),
+//! }
+//!
+//! // `Error` implements `std::error::Error`, so it works with `Box<dyn Error>`
+//! // and with libraries such as `anyhow`.
+//! fn run() -> Result<f64, Box<dyn std::error::Error>> {
+//!     Ok(durbin_watson(&DVector::from_vec(vec![1.0, 2.0, 1.5]))?)
+//! }
+//! assert!(run().is_ok());
+//! ```
 
 use thiserror::Error;
 
@@ -37,6 +58,11 @@ pub enum Error {
     #[error("formula error: {0}")]
     Formula(String),
     /// An iterative estimator stopped before converging.
+    ///
+    /// No function returns this variant at the moment: [`Glm`](crate::genmod::Glm),
+    /// [`Logit`](crate::discrete::Logit), [`Probit`](crate::discrete::Probit) and
+    /// the time series models return `Ok` and report the outcome in the
+    /// `converged` field of the results, as statsmodels does with a warning.
     #[error("did not converge after {iterations} iterations")]
     ConvergenceFailure {
         /// Iterations performed.
