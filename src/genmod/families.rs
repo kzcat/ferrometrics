@@ -20,6 +20,21 @@ const FLOAT_EPS: f64 = f64::EPSILON;
 /// Build a link and pass it to [`Glm::link`](super::Glm::link), which rejects a
 /// [`Link::Power`] with a non-finite or zero exponent and a
 /// [`Link::NegativeBinomial`] whose `alpha` is not finite and positive.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::genmod::Link;
+///
+/// // Python: sm.families.links.Logit()(0.25), then .inverse(...)
+/// let eta = Link::Logit.link(0.25);
+/// assert!((eta - (0.25_f64 / 0.75).ln()).abs() < 1e-12);
+/// assert!((Link::Logit.inverse(eta) - 0.25).abs() < 1e-12);
+///
+/// // Python: sm.families.links.Power(0.5), the same as Sqrt
+/// assert!((Link::Power(0.5).link(4.0) - 2.0).abs() < 1e-12);
+/// assert!((Link::Sqrt.link(4.0) - 2.0).abs() < 1e-12);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Link {
@@ -268,6 +283,25 @@ fn cauchy_ppf(q: f64) -> f64 {
 /// Parameters (`alpha`, `var_power`) are validated when the model is built with
 /// [`Glm::new`](super::Glm::new): the negative binomial `alpha` must be finite
 /// and positive and the Tweedie `var_power` finite.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::genmod::{Family, Link};
+///
+/// // Python: sm.families.Poisson().link
+/// assert_eq!(Family::Poisson.default_link(), Link::Log);
+/// assert_eq!(Family::Binomial.default_link(), Link::Logit);
+///
+/// // Python: sm.families.NegativeBinomial(alpha=0.5)
+/// let nb = Family::negative_binomial(0.5);
+/// // Variance function mu + alpha * mu^2.
+/// assert!((nb.variance(2.0) - 4.0).abs() < 1e-12);
+///
+/// // Python: sm.families.Tweedie(var_power=1.5)
+/// let tweedie = Family::tweedie(1.5);
+/// assert_eq!(tweedie.default_link(), Link::Log);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Family {

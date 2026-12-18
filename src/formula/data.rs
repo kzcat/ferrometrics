@@ -109,13 +109,24 @@ pub trait DataSource {
 
 /// A minimal column-oriented data frame: named columns of equal length.
 ///
+/// # Examples
+///
 /// ```
 /// use ferrometrics::formula::{Column, DataFrame};
 ///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: pd.DataFrame({"y": [1.0, 2.0, 4.0], "g": ["a", "b", "a"]})
 /// let mut df = DataFrame::new();
-/// df.push("y", Column::float([1.0, 2.0, 4.0])).unwrap();
-/// df.push("g", Column::categorical(["a", "b", "a"])).unwrap();
+/// df.push("y", Column::float([1.0, 2.0, 4.0]))?;
+/// df.push("g", Column::categorical(["a", "b", "a"]))?;
 /// assert_eq!(df.height(), 3);
+/// assert_eq!(df.names(), ["y", "g"]);
+///
+/// // Columns must have the same length and distinct names.
+/// assert!(df.push("z", Column::float([1.0])).is_err());
+/// assert!(df.push("y", Column::float([1.0, 2.0, 3.0])).is_err());
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DataFrame {

@@ -13,6 +13,30 @@ use crate::validate::check_finite;
 /// Returns an error if `resids` has fewer than 2 elements or contains NaN or
 /// infinite values. If all residuals are exactly zero the statistic is 0/0 and
 /// NaN is returned, as in statsmodels.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::stats::stattools::durbin_watson;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: durbin_watson(res.resid)
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// let res = Ols::new(y, add_constant(&x))?.fit()?;
+/// let dw = durbin_watson(&res.resid)?;
+/// assert!((dw - 3.745_456_521_1).abs() < 1e-9);
+///
+/// // Fewer than two residuals is an error.
+/// assert!(durbin_watson(&DVector::from_vec(vec![1.0])).is_err());
+/// # Ok(())
+/// # }
+/// ```
 pub fn durbin_watson(resids: &DVector<f64>) -> Result<f64> {
     check_resids(resids, 2)?;
     let num: f64 = resids
@@ -76,6 +100,30 @@ fn skew_kurtosis(x: &DVector<f64>) -> (f64, f64) {
 /// Returns an error if `resids` has fewer than 2 elements or contains NaN or
 /// infinite values. For constant residuals the skewness is 0/0, and every field
 /// of the result is NaN, as in statsmodels.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::stats::stattools::jarque_bera;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: jb, jb_pv, skew, kurtosis = jarque_bera(res.resid)
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// let res = Ols::new(y, add_constant(&x))?.fit()?;
+/// let jb = jarque_bera(&res.resid)?;
+/// assert!((jb.jb - 1.143_095_681_8).abs() < 1e-9);
+/// assert!((jb.pvalue - 0.564_650_772_3).abs() < 1e-9);
+/// assert!((jb.skew - 0.052_770_769_5).abs() < 1e-9);
+/// assert!((jb.kurtosis - 1.347_035_808_0).abs() < 1e-9);
+/// # Ok(())
+/// # }
+/// ```
 pub fn jarque_bera(resids: &DVector<f64>) -> Result<JarqueBera> {
     check_resids(resids, 2)?;
     let (skew, kurtosis) = skew_kurtosis(resids);
@@ -130,6 +178,32 @@ fn kurtosistest_z(x: &DVector<f64>) -> f64 {
 /// With fewer than 8 observations the test is not valid and, as in
 /// statsmodels, `(NaN, NaN)` is returned. Constant residuals also give NaN, as
 /// in statsmodels. Returns an error if `resids` contains NaN or infinite values.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::stats::stattools::omni_normtest;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: statistic, pvalue = omni_normtest(res.resid)
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// let res = Ols::new(y, add_constant(&x))?.fit()?;
+/// let (statistic, pvalue) = omni_normtest(&res.resid)?;
+/// assert!((statistic - 4.523_851_587_4).abs() < 1e-8);
+/// assert!((pvalue - 0.104_149_720_6).abs() < 1e-8);
+///
+/// // With fewer than 8 observations the test is not valid and returns NaN.
+/// let (statistic, _) = omni_normtest(&DVector::from_vec(vec![1.0, 2.0, 4.0]))?;
+/// assert!(statistic.is_nan());
+/// # Ok(())
+/// # }
+/// ```
 pub fn omni_normtest(resids: &DVector<f64>) -> Result<(f64, f64)> {
     check_finite("resids", resids.as_slice())?;
     if resids.len() < 8 {

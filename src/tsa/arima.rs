@@ -20,6 +20,67 @@ use crate::error::{Error, Result};
 /// every `d`. Missing values (`NaN` in `endog`) are allowed. Forecasts need
 /// the future regressors ([`SarimaxResults::forecast_exog`]); the trend
 /// regressors are generated internally.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tsa::Arima;
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: res = ARIMA(y, order=(1, 0, 0)).fit()
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated AR(1) series with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev = 0.7 * prev + noise();
+///     y.push(prev);
+/// }
+/// let res = Arima::new(&y, (1, 0, 0), (0, 0, 0, 0), None)?.fit()?;
+/// // With d = 0 the default trend is a constant, as in statsmodels.
+/// assert_eq!(res.param_names, ["const", "ar.L1", "sigma2"]);
+/// // Maximum likelihood is iterative, so compare with a looser tolerance.
+/// assert!((res.params[1] - 0.693_107_309).abs() < 1e-4);
+/// assert!((res.llf - -22.950_982_857).abs() < 1e-4);
+///
+/// // Python: res.get_forecast(3), then .predicted_mean, .var_pred_mean, .conf_int()
+/// let fc = res.get_forecast(3)?;
+/// assert!((fc.predicted_mean[0] - 0.278_615_597).abs() < 1e-4);
+/// let (lower, upper) = fc.conf_int(0.05)?;
+/// assert!(lower[0] < fc.predicted_mean[0] && fc.predicted_mean[0] < upper[0]);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// With integration the default trend is none, so a random walk modelled as
+/// ARIMA(1, 1, 0) has only the AR coefficient and the innovation variance:
+///
+/// ```
+/// use ferrometrics::tsa::Arima;
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: ARIMA(y, order=(1, 1, 0)).fit()
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated random walk with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev += noise();
+///     y.push(prev);
+/// }
+/// let res = Arima::new(&y, (1, 1, 0), (0, 0, 0, 0), None)?.fit()?;
+/// assert_eq!(res.param_names, ["ar.L1", "sigma2"]);
+/// let forecast = res.forecast(3)?;
+/// assert!((forecast[0] - 0.376_703_719).abs() < 1e-3);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Arima {
     model: Sarimax,

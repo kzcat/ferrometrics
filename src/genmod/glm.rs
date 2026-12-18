@@ -42,6 +42,15 @@ pub enum Scale {
 ///
 /// The struct is `#[non_exhaustive]` so that options such as `maxiter` can be
 /// added later: start from [`FitOptions::new`] and use the builder methods.
+///
+/// ```
+/// use ferrometrics::genmod::{CovType, FitOptions, Scale};
+///
+/// // Python: model.fit(cov_type="HAC", cov_kwds={"maxlags": 2}, scale="X2")
+/// let opts = FitOptions::new().cov_type(CovType::hac(2)).scale(Scale::X2);
+/// assert_eq!(opts.scale, Scale::X2);
+/// assert_eq!(opts.cov_type.name(), "HAC");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[non_exhaustive]
 pub struct FitOptions {
@@ -75,6 +84,39 @@ impl FitOptions {
 /// `x` must already contain an intercept column if one is wanted
 /// (see [`crate::tools::add_constant`]). The default link of the family is used
 /// unless [`Glm::link`] is called.
+///
+/// # Examples
+///
+/// A Poisson regression with the default log link:
+///
+/// ```
+/// use ferrometrics::genmod::{Family, Glm};
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: sm.GLM(y, sm.add_constant(x), family=sm.families.Poisson()).fit()
+/// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+/// let y = DVector::from_vec(vec![1.0, 2.0, 1.0, 3.0, 4.0, 3.0, 6.0, 8.0, 9.0, 13.0]);
+/// let res = Glm::new(y, add_constant(&x), Family::Poisson)?.fit()?;
+/// assert!(res.converged);
+/// assert!((res.params[1] - 1.354_828_282).abs() < 1e-7);
+/// assert!((res.bse[1] - 0.291_166_283_7).abs() < 1e-7);
+/// assert!((res.deviance - 1.527_348_320_6).abs() < 1e-7);
+/// assert!((res.llf - -16.727_642_028_2).abs() < 1e-7);
+///
+/// // Python: res.conf_int(0.05); GLM uses normal quantiles.
+/// let (lower, upper) = res.conf_int(0.05)?;
+/// assert!((lower[1] - 0.784_152_852_4).abs() < 1e-7);
+/// assert!((upper[1] - 1.925_503_711_5).abs() < 1e-7);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Grouped binomial data (`successes` and `failures` per row) use
+/// [`Glm::binomial_counts`]; offsets, exposure and weights are builder methods
+/// ([`Glm::offset`], [`Glm::exposure`], [`Glm::freq_weights`],
+/// [`Glm::var_weights`]).
 #[derive(Debug, Clone)]
 pub struct Glm {
     pub(super) y: DVector<f64>,
@@ -249,6 +291,30 @@ impl Glm {
     ///
     /// Also rejects a [`Link::Power`] with a non-finite or zero exponent and a
     /// [`Link::NegativeBinomial`] whose `alpha` is not finite and positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::genmod::{Family, Glm, Link};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// // Python: sm.GLM(y, X, family=sm.families.Gamma(sm.families.links.Log())).fit()
+    /// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![1.2, 1.9, 1.4, 2.8, 3.1, 3.6, 5.0, 5.9, 7.7, 9.6]);
+    /// let res = Glm::new(y.clone(), add_constant(&x), Family::Gamma)?
+    ///     .link(Link::Log)?
+    ///     .fit()?;
+    /// assert!((res.params[1] - 1.126_369_392_9).abs() < 1e-7);
+    /// // The Gamma family estimates its scale (Pearson chi2 / df_resid).
+    /// assert!((res.scale - 0.019_384_969_7).abs() < 1e-7);
+    ///
+    /// // A link that the family does not accept is an error, as in statsmodels.
+    /// assert!(Glm::new(y, add_constant(&x), Family::Gamma)?.link(Link::Logit).is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn link(mut self, link: Link) -> Result<Self> {
         link.validate()?;
         self.family.check_link(link)?;
@@ -335,7 +401,9 @@ impl Glm {
         }
     }
 
-    /// Fit by IRLS with statsmodels' defaults (`maxiter=100`, `tol=1e-8`, deviance criterion).
+    /// Fit by IRLS with statsmodels' defaults (`maxiter=100`, `tol=1e-8`, deviance
+    /// criterion), a non-robust covariance and the family's default scale.
+    /// See [`Glm`] for an example and [`Glm::fit_with`] for the options.
     pub fn fit(&self) -> Result<GlmResults> {
         self.fit_with(&FitOptions::default())
     }
@@ -363,6 +431,33 @@ impl Glm {
     ///
     /// For the robust covariance types observations with a zero weight are left
     /// out of the sums (statsmodels returns NaN, see [`CovType`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::genmod::{CovType, Family, FitOptions, Glm, Scale};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![1.0, 2.0, 1.0, 3.0, 4.0, 3.0, 6.0, 8.0, 9.0, 13.0]);
+    /// let model = Glm::new(y, add_constant(&x), Family::Poisson)?;
+    ///
+    /// // Python: model.fit(cov_type="HC0")
+    /// let robust = model.fit_with(&FitOptions::new().cov_type(CovType::Hc0))?;
+    /// assert!((robust.bse[1] - 0.104_518_549_3).abs() < 1e-7);
+    ///
+    /// // Python: model.fit(scale="X2"), a quasi-Poisson fit
+    /// let quasi = model.fit_with(&FitOptions::new().scale(Scale::X2))?;
+    /// assert!((quasi.scale - 0.178_348_317_6).abs() < 1e-7);
+    /// assert!((quasi.bse[1] - 0.122_963_323_2).abs() < 1e-7);
+    ///
+    /// // A fixed scale must be positive.
+    /// assert!(model.fit_with(&FitOptions::new().scale(Scale::Fixed(-1.0))).is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn fit_with(&self, opts: &FitOptions) -> Result<GlmResults> {
         let n = self.y.len();
         if self.log_exposure.is_some() && self.link != Link::Log {
@@ -769,6 +864,28 @@ impl GlmResults {
     /// Pseudo R-squared, `pseudo_rsquared(kind)` in statsmodels: Cox-Snell
     /// (`"cs"`, the default there) or McFadden (`"mcf"`). NaN where `llf` is NaN
     /// (see [`GlmResults::llf`]); any other `kind` is an error.
+    ///
+    /// The kind is passed as a string, as in statsmodels; there is no `cs` default
+    /// here, so name it explicitly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::genmod::{Family, Glm};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+    /// let res = Glm::new(y, add_constant(&x), Family::Binomial)?.fit()?;
+    /// // Python: res.pseudo_rsquared(kind="cs"), which the summary prints as 0.3063
+    /// assert!((res.pseudo_rsquared("cs")? - 0.3063).abs() < 1e-4);
+    /// assert!(res.pseudo_rsquared("mcf")? > 0.0);
+    /// assert!(res.pseudo_rsquared("other").is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn pseudo_rsquared(&self, kind: &str) -> Result<f64> {
         match kind {
             "cs" => Ok(1.0 - ((self.llnull - self.llf) * (2.0 / self.nobs)).exp()),

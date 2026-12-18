@@ -25,6 +25,23 @@
 //! to zero and a non-finite log-likelihood (the Tweedie cases that statsmodels
 //! documents excepted). Where statsmodels returns NaN or infinity instead, the
 //! difference is documented on [`Glm::fit_with`], [`CovType`] and [`GlmResults`].
+//!
+//! ```
+//! use ferrometrics::genmod::{Family, Glm};
+//! use ferrometrics::tools::add_constant;
+//! use nalgebra::{DMatrix, DVector};
+//!
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python: sm.GLM(y, sm.add_constant(x), family=sm.families.Binomial()).fit()
+//! let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+//! let y = DVector::from_vec(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+//! let res = Glm::new(y, add_constant(&x), Family::Binomial)?.fit()?;
+//! assert!((res.params[1] - 2.639_300_957_5).abs() < 1e-7);
+//! assert!((res.deviance - 9.802_731_353_6).abs() < 1e-7);
+//! println!("{}", res.summary());
+//! # Ok(())
+//! # }
+//! ```
 
 mod cov;
 pub mod families;

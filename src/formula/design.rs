@@ -465,6 +465,26 @@ pub(crate) fn build<D: DataSource + ?Sized>(
 
 /// Build the design matrix of a one-sided formula (`patsy.dmatrix`), for
 /// example `"~ x1 + C(g)"` or `"x1 + C(g)"`.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, dmatrix};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: patsy.dmatrix("x1 + C(g)", df)
+/// let df = DataFrame::from_columns([
+///     ("x1", Column::float([1.0, 2.0, 3.0, 4.0])),
+///     ("g", Column::categorical(["u", "v", "u", "w"])),
+/// ])?;
+/// let d = dmatrix("x1 + C(g)", &df)?;
+/// assert_eq!(d.names, ["Intercept", "C(g)[T.v]", "C(g)[T.w]", "x1"]);
+/// assert_eq!(d.x.shape(), (4, 4));
+/// // The first row: intercept 1, not "v", not "w", x1 = 1.
+/// assert_eq!(d.x.row(0).iter().copied().collect::<Vec<_>>(), [1.0, 0.0, 0.0, 1.0]);
+/// # Ok(())
+/// # }
+/// ```
 pub fn dmatrix<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<DesignMatrix> {
     let b = build(formula, data, false, &[])?;
     Ok(DesignMatrix {
@@ -477,16 +497,31 @@ pub fn dmatrix<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Design
 /// Build the response and design matrix of a two-sided formula
 /// (`patsy.dmatrices`), dropping rows with missing values.
 ///
+/// # Examples
+///
 /// ```
 /// use ferrometrics::formula::{Column, DataFrame, dmatrices};
 ///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: y, X = patsy.dmatrices("y ~ C(g)", df)
 /// let df = DataFrame::from_columns([
 ///     ("y", Column::float([1.0, 2.0, 3.0, 5.0])),
 ///     ("g", Column::categorical(["a", "b", "a", "b"])),
-/// ])
-/// .unwrap();
-/// let d = dmatrices("y ~ C(g)", &df).unwrap();
+/// ])?;
+/// let d = dmatrices("y ~ C(g)", &df)?;
+/// assert_eq!(d.y_name, "y");
 /// assert_eq!(d.x_names, ["Intercept", "C(g)[T.b]"]);
+/// assert_eq!(d.y.len(), 4);
+///
+/// // Rows with a missing value (NaN) are dropped; `rows` says which were kept.
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([1.0, f64::NAN, 3.0, 5.0])),
+///     ("g", Column::categorical(["a", "b", "a", "b"])),
+/// ])?;
+/// let d = dmatrices("y ~ C(g)", &df)?;
+/// assert_eq!(d.rows, [0, 2, 3]);
+/// # Ok(())
+/// # }
 /// ```
 pub fn dmatrices<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<DesignMatrices> {
     let b = build(formula, data, true, &[])?;

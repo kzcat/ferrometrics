@@ -189,6 +189,36 @@ fn acovf(x: &[f64], adjusted: bool, nlag: usize) -> Vec<f64> {
 /// Errors: fewer than two observations, NaN or infinite values, a constant
 /// series (statsmodels returns NaN there), `nlags >= nobs`, or an `alpha`
 /// outside `(0, 1)`. Every returned value is finite.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tsa::{AcfOptions, acf};
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: acf(y, nlags=5, alpha=0.05, fft=False)
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated AR(1) series with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev = 0.7 * prev + noise();
+///     y.push(prev);
+/// }
+/// let res = acf(&y, &AcfOptions::new().nlags(5).alpha(0.05))?;
+/// assert_eq!(res.acf.len(), 6);
+/// assert_eq!(res.acf[0], 1.0);
+/// assert!((res.acf[1] - 0.687_810_958_5).abs() < 1e-9);
+/// // `confint` has one (lower, upper) pair per lag, centred on the estimate.
+/// let (lower, upper) = res.confint.as_ref().expect("alpha was given")[1];
+/// assert!((lower - 0.491_814_560_1).abs() < 1e-8);
+/// assert!((upper - 0.883_807_357_0).abs() < 1e-8);
+/// # Ok(())
+/// # }
+/// ```
 pub fn acf(x: &[f64], opts: &AcfOptions) -> Result<AcfResult> {
     check_finite(x)?;
     if let Some(alpha) = opts.alpha {
@@ -344,6 +374,36 @@ fn pacf_ols(x: &[f64], nlags: usize, efficient: bool, adjusted: bool) -> Result<
 /// Errors: fewer than four observations, NaN or infinite values, a constant
 /// series (statsmodels returns NaN there), `nlags` above half the sample
 /// size, or an `alpha` outside `(0, 1)`. Every returned value is finite.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tsa::{PacfMethod, pacf};
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: pacf(y, nlags=5, method="ywadjusted", alpha=0.05)
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated AR(1) series with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev = 0.7 * prev + noise();
+///     y.push(prev);
+/// }
+/// let res = pacf(&y, Some(5), PacfMethod::YwAdjusted, Some(0.05))?;
+/// assert_eq!(res.pacf.len(), 6);
+/// assert!((res.pacf[1] - 0.694_758_543_99).abs() < 1e-9);
+/// // An AR(1) series has partial autocorrelations near zero after lag 1.
+/// assert!(res.pacf[2].abs() < 0.1);
+/// let (lower, upper) = res.confint.as_ref().expect("alpha was given")[1];
+/// assert!((lower - 0.498_762_145_5).abs() < 1e-8);
+/// assert!((upper - 0.890_754_942_4).abs() < 1e-8);
+/// # Ok(())
+/// # }
+/// ```
 pub fn pacf(
     x: &[f64],
     nlags: Option<usize>,
@@ -464,6 +524,36 @@ fn adf_design(
 /// above `nobs / 2 - 1 - ntrend`, and degenerate regressions (a perfect fit
 /// or zero residual degrees of freedom, where the statsmodels statistic is
 /// NaN or infinite). The returned statistics are always finite.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tsa::{AdfRegression, AutoLag, adfuller};
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: adfuller(y, regression="c", autolag="AIC")
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated random walk with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev += noise();
+///     y.push(prev);
+/// }
+/// let res = adfuller(&y, None, AdfRegression::C, Some(AutoLag::Aic))?;
+/// assert!((res.adfstat - -1.237_229_523_7).abs() < 1e-8);
+/// assert!((res.pvalue - 0.657_379_065_5).abs() < 1e-8);
+/// assert_eq!((res.usedlag, res.nobs), (0, 99));
+/// // Critical values at the 1%, 5% and 10% levels.
+/// assert!((res.critical_values[1] - -2.891_208_211_9).abs() < 1e-8);
+/// // A random walk has a unit root: the null is not rejected at 5%.
+/// assert!(res.adfstat > res.critical_values[1]);
+/// # Ok(())
+/// # }
+/// ```
 pub fn adfuller(
     x: &[f64],
     maxlag: Option<usize>,
@@ -676,6 +766,35 @@ fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
 /// Errors: NaN or infinite values, fewer than two observations (three for
 /// `Ct`), `Fixed(l)` with `l >= nobs`, and degenerate series (constant, or
 /// perfectly explained by the trend) whose statistic would be NaN.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tsa::{KpssLags, KpssRegression, kpss};
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: kpss(y, regression="c", nlags="auto")
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated AR(1) series with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev = 0.7 * prev + noise();
+///     y.push(prev);
+/// }
+/// let res = kpss(&y, KpssRegression::C, KpssLags::Auto)?;
+/// assert!((res.stat - 0.344_867_668_9).abs() < 1e-8);
+/// assert_eq!(res.lags, 5);
+/// // The p-value is interpolated from a table and clipped to [0.01, 0.10].
+/// assert_eq!(res.pvalue, 0.1);
+/// // Critical values at the 10%, 5%, 2.5% and 1% levels.
+/// assert_eq!(res.crit, [0.347, 0.463, 0.574, 0.739]);
+/// # Ok(())
+/// # }
+/// ```
 pub fn kpss(x: &[f64], regression: KpssRegression, nlags: KpssLags) -> Result<KpssResult> {
     check_finite(x)?;
     let nobs = x.len();

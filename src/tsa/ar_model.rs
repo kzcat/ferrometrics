@@ -13,7 +13,12 @@ use crate::validate::check_alpha;
 /// absurd requests (for example `usize::MAX` steps).
 pub(crate) const MAX_FORECAST_STEPS: usize = 1_000_000;
 
-/// Deterministic trend in an [`AutoReg`] model (`trend` argument).
+/// Deterministic trend (`trend` argument) of [`AutoReg`], [`Sarimax`](super::Sarimax)
+/// and [`Arima`](super::Arima).
+///
+/// In [`Sarimax`](super::Sarimax) the terms are named `intercept` and `drift`; in
+/// [`Arima`](super::Arima) they are regressors on the level of the series, named
+/// `const` and `x1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Trend {
@@ -55,6 +60,46 @@ impl Trend {
 /// The regressors are ordered as in statsmodels: constant, trend, then the
 /// requested lags in increasing order. Seasonal dummies and exogenous
 /// regressors are not supported.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tsa::{AutoReg, Trend};
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: res = AutoReg(y, lags=2, trend="c").fit()
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated AR(1) series with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev = 0.7 * prev + noise();
+///     y.push(prev);
+/// }
+/// let res = AutoReg::new(&y, 2, Trend::C)?.fit()?;
+/// // Parameters: constant, then the coefficients of lags 1 and 2.
+/// assert!((res.params[1] - 0.690_140_155_4).abs() < 1e-8);
+/// assert!((res.bse[1] - 0.101_048_084_6).abs() < 1e-8);
+/// assert!((res.aic - 52.753_920_479_4).abs() < 1e-8);
+///
+/// // Python: res.forecast(3)
+/// let fc = res.forecast(3)?;
+/// assert!((fc[0] - 0.286_237_357_8).abs() < 1e-8);
+/// assert!((fc[2] - 0.152_455_741_9).abs() < 1e-8);
+///
+/// // Python: res.predict(start=98, end=101): two in-sample one-step
+/// // predictions followed by two forecasts.
+/// let pred = res.predict(98, 101)?;
+/// assert!((pred[0] - -0.081_667_738_6).abs() < 1e-8);
+/// assert!((pred[2] - fc[0]).abs() < 1e-12);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Use [`AutoReg::with_lags`] for a subset of lags such as `[1, 3]`.
 #[derive(Debug, Clone)]
 pub struct AutoReg {
     endog: Vec<f64>,
