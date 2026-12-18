@@ -8,7 +8,6 @@ description = "Statistical models for Rust whose results match Python statsmodel
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/kzcat/ferrometrics"
-homepage = "https://github.com/kzcat/ferrometrics"
 documentation = "https://docs.rs/ferrometrics"
 exclude = ["tests/fixtures/", "tools/", ".github/"]
 keywords = ["statistics", "regression", "econometrics", "statsmodels", "ols"]
