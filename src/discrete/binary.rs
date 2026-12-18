@@ -45,7 +45,11 @@ pub struct Logit(BinaryModel);
 pub struct Probit(BinaryModel);
 
 /// Fitted Logit or Probit model. Field names follow `BinaryResults` in statsmodels.
+///
+/// `llr_pvalue` is NaN for an intercept-free or intercept-only design with no
+/// slopes (`df_model == 0`), as in statsmodels.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BinaryResults {
     /// Maximum likelihood estimates.
     pub params: DVector<f64>,
@@ -81,6 +85,17 @@ pub struct BinaryResults {
     pub converged: bool,
     /// Number of Newton iterations performed.
     pub iterations: usize,
+    /// Perfect separation or perfect prediction was detected.
+    ///
+    /// This is the condition behind the `PerfectSeparationWarning` of
+    /// statsmodels 0.14: after any Newton iteration, every fitted probability
+    /// was within `1e-8` of the observed response
+    /// (`np.allclose(predict(params) - endog, 0)`). The maximum likelihood
+    /// estimate then does not exist; `params` and `bse` are finite but depend on
+    /// where the iteration stopped, and are usually not meaningful. Like
+    /// statsmodels, fitting still returns `Ok`; check this flag (and
+    /// `converged`) before using the estimates.
+    pub perfect_separation: bool,
     /// Name of the response (`y` unless the model was built from a formula).
     pub endog_name: String,
     /// Names of the parameters, in the order of `params`: `const`, `x1`, ... by
@@ -92,6 +107,10 @@ macro_rules! binary_model {
     ($name:ident, $kind:expr) => {
         impl $name {
             /// Create a model. `y` must lie in the unit interval (normally 0/1), as in statsmodels.
+            ///
+            /// Divergence from statsmodels: a constant response of all zeros or all
+            /// ones is rejected with [`Error::InvalidInput`]. statsmodels fits it
+            /// (without convergence) and reports an infinite `prsquared`.
             pub fn new(y: DVector<f64>, x: DMatrix<f64>) -> Result<Self> {
                 BinaryModel::new(y, x, $kind).map(Self)
             }
@@ -145,8 +164,37 @@ impl BinaryModel {
                 "endog must be in the unit interval".into(),
             ));
         }
+        let ysum = y.sum();
+        if ysum == 0.0 || ysum == y.len() as f64 {
+            return Err(Error::InvalidInput(
+                "endog is constant (all zeros or all ones): the model is perfectly \
+                 predicted and the null log-likelihood is 0, so the pseudo R-squared is undefined"
+                    .into(),
+            ));
+        }
         let names = ModelNames::default_for(&x);
         Ok(Self { y, x, kind, names })
+    }
+
+    /// Fitted probabilities `cdf(X params)`, like `predict` in statsmodels.
+    fn predict(&self, params: &DVector<f64>) -> DVector<f64> {
+        let xb = &self.x * params;
+        match self.kind {
+            Kind::Logit => xb.map(|z| 1.0 / (1.0 + (-z).exp())),
+            Kind::Probit => {
+                let n = std_normal();
+                xb.map(|z| n.cdf(z))
+            }
+        }
+    }
+
+    /// statsmodels' `_check_perfect_pred`: `np.allclose(predict(params) - endog, 0)`,
+    /// i.e. every absolute difference is at most `atol = 1e-8`.
+    fn is_perfect_prediction(&self, params: &DVector<f64>) -> bool {
+        self.predict(params)
+            .iter()
+            .zip(self.y.iter())
+            .all(|(p, y)| (p - y).abs() <= 1e-8)
     }
 
     fn loglike(&self, params: &DVector<f64>) -> f64 {
@@ -226,6 +274,7 @@ impl BinaryModel {
         let mut params = DVector::zeros(k);
         let mut old = DVector::from_element(k, f64::INFINITY);
         let mut iterations = 0;
+        let mut perfect_separation = false;
         while iterations < MAXITER && (&params - &old).iter().any(|d| d.abs() > TOL) {
             let mut h = -self.hessian(&params) / nobs;
             for i in 0..k {
@@ -243,6 +292,9 @@ impl BinaryModel {
                     "non-finite parameters in Newton iteration (perfect separation?)".into(),
                 ));
             }
+            // statsmodels runs its perfect-prediction check as a callback after
+            // every Newton iteration.
+            perfect_separation |= self.is_perfect_prediction(&params);
             iterations += 1;
         }
         let converged = iterations < MAXITER;
@@ -251,6 +303,13 @@ impl BinaryModel {
             .try_inverse()
             .ok_or_else(|| Error::LinAlg("singular Hessian at the solution".into()))?;
         let bse = cov_params.diagonal().map(f64::sqrt);
+        if bse.iter().any(|v| !v.is_finite()) {
+            return Err(Error::LinAlg(
+                "the covariance of the estimates is not positive definite \
+                 (collinear design or no finite maximum likelihood estimate)"
+                    .into(),
+            ));
+        }
         let tvalues = params.component_div(&bse);
         let normal = std_normal();
         let pvalues = tvalues.map(|z| 2.0 * normal.cdf(-z.abs()));
@@ -292,6 +351,7 @@ impl BinaryModel {
             bic: -2.0 * llf + nobs.ln() * k_params,
             converged,
             iterations,
+            perfect_separation,
             endog_name: self.names.endog.clone(),
             exog_names: self.names.exog.clone(),
         })

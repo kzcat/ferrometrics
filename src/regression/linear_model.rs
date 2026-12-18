@@ -10,23 +10,31 @@ use crate::tools::{ModelNames, detect_constant};
 
 /// Covariance estimator for the parameters, like the `cov_type` argument of `fit`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum CovType {
     /// Classical covariance `scale * (X'X)^-1`, assuming homoskedastic errors.
     NonRobust,
     /// White's heteroskedasticity-robust covariance, no small-sample correction.
-    HC0,
+    Hc0,
     /// HC0 scaled by `nobs / df_resid`.
-    HC1,
+    Hc1,
     /// HC0 with squared residuals divided by `1 - h_ii` (leverage).
-    HC2,
+    ///
+    /// As in statsmodels, an observation with leverage exactly 1 (for example the
+    /// only row of a dummy column) makes the covariance NaN or infinite.
+    Hc2,
     /// HC0 with squared residuals divided by `(1 - h_ii)^2`.
-    HC3,
+    ///
+    /// As in statsmodels, an observation with leverage exactly 1 makes the
+    /// covariance NaN or infinite.
+    Hc3,
     /// Newey-West heteroskedasticity and autocorrelation robust covariance
     /// with Bartlett kernel weights.
     Hac {
         /// Highest lag included in the kernel window (`maxlags`).
         maxlags: usize,
         /// Multiply by `nobs / (nobs - k_params)`. statsmodels defaults this to `false`.
+        /// Requires `nobs > k_params`, otherwise the covariance is rejected with an error.
         use_correction: bool,
     },
 }
@@ -36,10 +44,10 @@ impl CovType {
     pub fn name(&self) -> &'static str {
         match self {
             CovType::NonRobust => "nonrobust",
-            CovType::HC0 => "HC0",
-            CovType::HC1 => "HC1",
-            CovType::HC2 => "HC2",
-            CovType::HC3 => "HC3",
+            CovType::Hc0 => "HC0",
+            CovType::Hc1 => "HC1",
+            CovType::Hc2 => "HC2",
+            CovType::Hc3 => "HC3",
             CovType::Hac { .. } => "HAC",
         }
     }
@@ -50,7 +58,17 @@ impl CovType {
 ///
 /// With a robust [`CovType`], `bse`, `tvalues`, `pvalues`, `cov_params`,
 /// `fvalue` and `f_pvalue` use the robust covariance, as in statsmodels.
+///
+/// Fields can be NaN only where statsmodels returns NaN for valid input: `fvalue`
+/// and `f_pvalue` when there are no slopes (constant-only model) or, with a
+/// robust covariance, when the constant is implicit or the slope covariance is
+/// singular; and `tvalues`/`pvalues` of a parameter whose standard error is 0
+/// and estimate is 0 (an all-zero column). A constant response makes the centered
+/// total sum of squares 0, so `rsquared`, `rsquared_adj` and the F statistics are
+/// NaN or infinite (statsmodels gives the same). An exact fit (`ssr == 0`) gives
+/// `scale == 0`, infinite `tvalues` and an infinite `llf`, as in statsmodels.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct RegressionResults {
     /// Estimated coefficients.
     pub params: DVector<f64>,
@@ -130,6 +148,11 @@ pub(crate) struct Spec<'a> {
     pub llf_adjust: f64,
 }
 
+/// Survival function of the F distribution; NaN in, NaN out (statrs panics on NaN).
+fn f_sf(dist: &FisherSnedecor, f: f64) -> f64 {
+    if f.is_nan() { f64::NAN } else { dist.sf(f) }
+}
+
 fn la(e: impl ToString) -> Error {
     Error::LinAlg(e.to_string())
 }
@@ -156,6 +179,12 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
     let pinv_wexog = svd.pseudo_inverse(tol).map_err(la)?;
 
     let params = &pinv_wexog * &wy;
+    if params.iter().any(|v| !v.is_finite()) {
+        return Err(Error::LinAlg(
+            "the estimates are not finite (the data are too large to fit in double precision)"
+                .into(),
+        ));
+    }
     let normalized_cov_params = &pinv_wexog * pinv_wexog.transpose();
     let fittedvalues = x * &params;
     let resid = y - &fittedvalues;
@@ -167,6 +196,12 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
     let df_model = (rank - k_const) as f64;
     let df_resid = nobs - rank as f64;
     let ssr = wresid.norm_squared();
+    if !ssr.is_finite() {
+        return Err(Error::LinAlg(
+            "the residual sum of squares is not finite (the data are too large to fit in double precision)"
+                .into(),
+        ));
+    }
     let scale = ssr / df_resid;
 
     let tss = if k_const > 0 {
@@ -174,6 +209,12 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
     } else {
         wy.norm_squared()
     };
+    if !tss.is_finite() {
+        return Err(Error::LinAlg(
+            "the total sum of squares is not finite (the data are too large to fit in double precision)"
+                .into(),
+        ));
+    }
     let ess = tss - ssr;
     let rsquared = 1.0 - ssr / tss;
     let rsquared_adj = 1.0 - (nobs - k_const as f64) / df_resid * (1.0 - rsquared);
@@ -181,7 +222,7 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
     let classic_f = if df_model > 0.0 {
         let f = (ess / df_model) / scale;
         let dist = FisherSnedecor::new(df_model, df_resid).map_err(la)?;
-        (f, dist.sf(f))
+        (f, f_sf(&dist, f))
     } else {
         (f64::NAN, f64::NAN)
     };
@@ -283,6 +324,18 @@ impl RegressionResults {
     /// `use_t = None` picks the statsmodels default: Student t for
     /// [`CovType::NonRobust`], normal for every robust estimator.
     pub fn get_robustcov_results(&self, cov_type: CovType, use_t: Option<bool>) -> Result<Self> {
+        if let CovType::Hac {
+            use_correction: true,
+            ..
+        } = cov_type
+            && self.nobs <= self.wexog.ncols() as f64
+        {
+            return Err(Error::InvalidInput(format!(
+                "HAC with use_correction needs nobs > number of columns, got nobs={} and {} columns",
+                self.nobs,
+                self.wexog.ncols()
+            )));
+        }
         let mut res = self.clone();
         res.cov_type = cov_type;
         res.use_t = use_t.unwrap_or(cov_type == CovType::NonRobust);
@@ -324,10 +377,10 @@ impl RegressionResults {
         let sq = self.wresid.map(|e| e * e);
         Ok(match cov_type {
             CovType::NonRobust => unreachable!("handled by the caller"),
-            CovType::HC0 => hc(sq),
-            CovType::HC1 => hc(sq * (self.nobs / self.df_resid)),
-            CovType::HC2 => hc(sq.component_div(&hat_diag().map(|h| 1.0 - h))),
-            CovType::HC3 => hc(sq.component_div(&hat_diag().map(|h| (1.0 - h).powi(2)))),
+            CovType::Hc0 => hc(sq),
+            CovType::Hc1 => hc(sq * (self.nobs / self.df_resid)),
+            CovType::Hc2 => hc(sq.component_div(&hat_diag().map(|h| 1.0 - h))),
+            CovType::Hc3 => hc(sq.component_div(&hat_diag().map(|h| (1.0 - h).powi(2)))),
             CovType::Hac {
                 maxlags,
                 use_correction,
@@ -375,6 +428,6 @@ impl RegressionResults {
         };
         let f = b.dot(&(v_inv * &b)) / q as f64;
         let dist = FisherSnedecor::new(q as f64, self.df_resid).map_err(la)?;
-        Ok((f, dist.sf(f)))
+        Ok((f, f_sf(&dist, f)))
     }
 }

@@ -104,10 +104,10 @@ fn run(name: &str) {
         &f.typ3,
     );
     let robust = [
-        (CovType::HC0, &f.typ2_hc0, &f.typ3_hc0),
-        (CovType::HC1, &f.typ2_hc1, &f.typ3_hc1),
-        (CovType::HC2, &f.typ2_hc2, &f.typ3_hc2),
-        (CovType::HC3, &f.typ2_hc3, &f.typ3_hc3),
+        (CovType::Hc0, &f.typ2_hc0, &f.typ3_hc0),
+        (CovType::Hc1, &f.typ2_hc1, &f.typ3_hc1),
+        (CovType::Hc2, &f.typ2_hc2, &f.typ3_hc2),
+        (CovType::Hc3, &f.typ2_hc3, &f.typ3_hc3),
     ];
     for (hc, want2, want3) in robust {
         let tag = hc.name();

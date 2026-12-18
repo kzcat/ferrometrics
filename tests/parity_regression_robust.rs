@@ -11,10 +11,10 @@ use serde_json::Value;
 
 fn cov_type(f: &Value) -> CovType {
     match f["cov_type"].as_str().unwrap() {
-        "HC0" => CovType::HC0,
-        "HC1" => CovType::HC1,
-        "HC2" => CovType::HC2,
-        "HC3" => CovType::HC3,
+        "HC0" => CovType::Hc0,
+        "HC1" => CovType::Hc1,
+        "HC2" => CovType::Hc2,
+        "HC3" => CovType::Hc3,
         "HAC" => CovType::Hac {
             maxlags: f["maxlags"].as_u64().unwrap() as usize,
             // statsmodels defaults to no small-sample correction when it is not given.
@@ -174,7 +174,7 @@ fn nonrobust_roundtrip_restores_classical_results() {
     let f = load("synthetic_ols");
     let model = Ols::new(vector(&f, "y"), matrix(&f, "x")).unwrap();
     let back = model
-        .fit_cov(CovType::HC3)
+        .fit_cov(CovType::Hc3)
         .unwrap()
         .get_robustcov_results(CovType::NonRobust, None)
         .unwrap();

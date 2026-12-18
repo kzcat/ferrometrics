@@ -4,21 +4,41 @@ use nalgebra::DVector;
 
 use super::chi2_sf;
 use crate::error::{Error, Result};
+use crate::validate::check_finite;
 
 /// Durbin-Watson statistic, like `statsmodels.stats.stattools.durbin_watson`.
 ///
 /// `sum((e[t] - e[t-1])^2) / sum(e[t]^2)`.
-pub fn durbin_watson(resids: &DVector<f64>) -> f64 {
+///
+/// Returns an error if `resids` has fewer than 2 elements or contains NaN or
+/// infinite values. If all residuals are exactly zero the statistic is 0/0 and
+/// NaN is returned, as in statsmodels.
+pub fn durbin_watson(resids: &DVector<f64>) -> Result<f64> {
+    check_resids(resids, 2)?;
     let num: f64 = resids
         .as_slice()
         .windows(2)
         .map(|w| (w[1] - w[0]).powi(2))
         .sum();
-    num / resids.norm_squared()
+    Ok(num / resids.norm_squared())
+}
+
+/// At least `min` elements, all finite.
+fn check_resids(resids: &DVector<f64>, min: usize) -> Result<()> {
+    if resids.len() < min {
+        return Err(Error::InvalidInput(format!(
+            "resids must contain at least {min} elements, got {}",
+            resids.len()
+        )));
+    }
+    check_finite("resids", resids.as_slice())
 }
 
 /// Result of [`jarque_bera`].
+///
+/// All fields are NaN if the residuals are constant (zero variance), as in statsmodels.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct JarqueBera {
     /// Test statistic (`JB`).
     pub jb: f64,
@@ -52,12 +72,12 @@ fn skew_kurtosis(x: &DVector<f64>) -> (f64, f64) {
 }
 
 /// Jarque-Bera test of normality, like `statsmodels.stats.stattools.jarque_bera`.
+///
+/// Returns an error if `resids` has fewer than 2 elements or contains NaN or
+/// infinite values. For constant residuals the skewness is 0/0, and every field
+/// of the result is NaN, as in statsmodels.
 pub fn jarque_bera(resids: &DVector<f64>) -> Result<JarqueBera> {
-    if resids.len() < 2 {
-        return Err(Error::InvalidInput(
-            "resids must contain at least 2 elements".into(),
-        ));
-    }
+    check_resids(resids, 2)?;
     let (skew, kurtosis) = skew_kurtosis(resids);
     let n = resids.len() as f64;
     let jb = (n / 6.0) * (skew * skew + 0.25 * (kurtosis - 3.0).powi(2));
@@ -108,14 +128,15 @@ fn kurtosistest_z(x: &DVector<f64>) -> f64 {
 /// `statsmodels.stats.stattools.omni_normtest`. Returns `(statistic, pvalue)`.
 ///
 /// With fewer than 8 observations the test is not valid and, as in
-/// statsmodels, `(NaN, NaN)` is returned.
-pub fn omni_normtest(resids: &DVector<f64>) -> (f64, f64) {
+/// statsmodels, `(NaN, NaN)` is returned. Constant residuals also give NaN, as
+/// in statsmodels. Returns an error if `resids` contains NaN or infinite values.
+pub fn omni_normtest(resids: &DVector<f64>) -> Result<(f64, f64)> {
+    check_finite("resids", resids.as_slice())?;
     if resids.len() < 8 {
-        return (f64::NAN, f64::NAN);
+        return Ok((f64::NAN, f64::NAN));
     }
     let s = skewtest_z(resids);
     let k = kurtosistest_z(resids);
     let stat = s * s + k * k;
-    let p = chi2_sf(stat, 2.0).unwrap_or(f64::NAN);
-    (stat, p)
+    Ok((stat, chi2_sf(stat, 2.0)?))
 }

@@ -90,7 +90,7 @@ fn invalid_inputs_are_rejected() {
     assert!(Wls::new(y.clone(), x.clone(), DVector::from_vec(vec![1.0, 1.0])).is_err());
     assert!(Gls::new(y.clone(), x.clone(), DMatrix::identity(2, 2)).is_err());
     let not_pd = DMatrix::from_row_slice(3, 3, &[1.0, 2.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    assert!(Gls::new(y, x, not_pd).unwrap().fit().is_err());
+    assert!(Gls::new(y, x, not_pd).is_err());
 }
 
 #[test]

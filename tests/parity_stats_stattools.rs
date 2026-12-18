@@ -25,9 +25,9 @@ fn run(name: &str) {
     let f: Fixture = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let x = DVector::from_vec(f.x);
     let jb = jarque_bera(&x).unwrap();
-    let (omni, omni_p) = omni_normtest(&x);
+    let (omni, omni_p) = omni_normtest(&x).unwrap();
     for (n, g, w) in [
-        ("durbin_watson", durbin_watson(&x), f.durbin_watson),
+        ("durbin_watson", durbin_watson(&x).unwrap(), f.durbin_watson),
         ("jb", jb.jb, f.jb),
         ("jb_pvalue", jb.pvalue, f.jb_pvalue),
         ("skew", jb.skew, f.skew),
@@ -70,6 +70,6 @@ fn small_sample() {
 #[test]
 fn omni_needs_eight_observations() {
     let x = DVector::from_vec(vec![1.0, 2.0, 4.0, 3.0, 5.0, 9.0, 2.0]);
-    let (s, p) = omni_normtest(&x);
+    let (s, p) = omni_normtest(&x).unwrap();
     assert!(s.is_nan() && p.is_nan());
 }

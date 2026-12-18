@@ -6,6 +6,9 @@ use crate::tools::k_constant;
 use super::linear_model::{CovType, RegressionResults, Spec, fit_whitened};
 use super::ols::check_inputs;
 
+/// Largest tolerated asymmetry of `sigma`, relative to its largest absolute entry.
+const SYMMETRY_RTOL: f64 = 1e-8;
+
 /// Generalized least squares with a known error covariance,
 /// mirroring `statsmodels.api.GLS(y, X, sigma=sigma)`.
 #[derive(Debug, Clone)]
@@ -20,7 +23,13 @@ pub type GlsResults = RegressionResults;
 
 impl Gls {
     /// Create a GLS model. `sigma` is the full `nobs x nobs` error covariance
-    /// (up to scale) and must be symmetric positive definite.
+    /// (up to scale) and must be finite, symmetric and positive definite.
+    ///
+    /// Symmetry is checked with a tolerance: `|sigma[i,j] - sigma[j,i]|` may be
+    /// at most `1e-8 * max|sigma|`. Positive definiteness is checked with a
+    /// Cholesky factorization. Any violation returns [`Error::InvalidInput`]
+    /// (or [`Error::NonFinite`] for NaN/inf entries). statsmodels does no such
+    /// checks and silently uses whatever `pinv(sigma)` gives.
     pub fn new(y: DVector<f64>, x: DMatrix<f64>, sigma: DMatrix<f64>) -> Result<Self> {
         check_inputs(&y, &x)?;
         let n = y.len();
@@ -33,6 +42,24 @@ impl Gls {
         }
         if sigma.iter().any(|v| !v.is_finite()) {
             return Err(Error::NonFinite);
+        }
+        let max_abs = sigma.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for i in 0..n {
+            for j in (i + 1)..n {
+                if (sigma[(i, j)] - sigma[(j, i)]).abs() > SYMMETRY_RTOL * max_abs {
+                    return Err(Error::InvalidInput(format!(
+                        "sigma must be symmetric, but sigma[{i},{j}] = {} and sigma[{j},{i}] = {}",
+                        sigma[(i, j)],
+                        sigma[(j, i)]
+                    )));
+                }
+            }
+        }
+        // Cholesky reads only the lower triangle, so a tolerated asymmetry is harmless.
+        if sigma.clone().cholesky().is_none() {
+            return Err(Error::InvalidInput(
+                "sigma must be positive definite (Cholesky factorization failed)".into(),
+            ));
         }
         Ok(Self { y, x, sigma })
     }
