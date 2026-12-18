@@ -100,7 +100,7 @@ fn autoreg_matches_statsmodels() {
             check_vec(&format!("{tag} params"), r.params.iter(), &c.params);
             check_vec(&format!("{tag} bse"), r.bse.iter(), &c.bse);
             check_vec(&format!("{tag} pvalues"), r.pvalues.iter(), &c.pvalues);
-            let (lo, hi) = r.conf_int(0.05);
+            let (lo, hi) = r.conf_int(0.05).unwrap();
             check_vec(
                 &format!("{tag} conf_int_lower"),
                 lo.iter(),

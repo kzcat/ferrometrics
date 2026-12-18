@@ -287,7 +287,7 @@ fn strict_layer_at_statsmodels_params() {
             TOL,
             ABS,
         );
-        let (lo, hi) = fc.conf_int(0.05);
+        let (lo, hi) = fc.conf_int(0.05).unwrap();
         check_vec(
             &format!("{t} forecast lower"),
             &lo,

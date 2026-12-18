@@ -68,12 +68,11 @@ fn acf_matches_statsmodels() {
         let f: AcfFixture = load(&format!("tsa_acf_{s}"));
         for (i, c) in f.cases.iter().enumerate() {
             let tag = format!("{s} case {i}");
-            let opts = AcfOptions {
-                adjusted: c.adjusted,
-                nlags: c.nlags,
-                alpha: c.alpha,
-                bartlett_confint: c.bartlett_confint,
-            };
+            let mut opts = AcfOptions::new()
+                .adjusted(c.adjusted)
+                .bartlett_confint(c.bartlett_confint);
+            opts.nlags = c.nlags;
+            opts.alpha = c.alpha;
             let r = acf(&f.x, &opts).unwrap();
             check_vec(&format!("{tag} acf"), &r.acf, &c.acf);
             match (&r.confint, &c.confint) {

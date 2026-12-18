@@ -8,6 +8,7 @@ use crate::stats::chi2_sf;
 /// Which lags to test in [`acorr_ljungbox`] (`lags`, `period` and
 /// `auto_lag` arguments in statsmodels).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum LjungBoxLags {
     /// `lags=None`: lags `1..=min(nobs / 5, 10)`.
     #[default]
@@ -25,6 +26,7 @@ pub enum LjungBoxLags {
 
 /// Result of [`acorr_ljungbox`]: one entry per tested lag.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LjungBoxResult {
     /// Tested lags (the index of the statsmodels data frame).
     pub lags: Vec<usize>,
@@ -43,6 +45,11 @@ pub struct LjungBoxResult {
 ///
 /// `model_df` is subtracted from the degrees of freedom of the chi-squared
 /// reference distribution (e.g. `p + q` when testing ARMA residuals).
+///
+/// Errors: fewer than two observations, NaN or infinite values, a constant
+/// series (statsmodels returns NaN there), an empty lag set (for example the
+/// default lags of a series with fewer than five observations), a lag of 0,
+/// or a lag not smaller than the number of observations.
 pub fn acorr_ljungbox(
     x: &[f64],
     lags: &LjungBoxLags,
@@ -66,13 +73,20 @@ pub fn acorr_ljungbox(
     };
     let lag_list: Vec<usize> = match lags {
         LjungBoxLags::Default => (1..=(nobs / 5).min(10)).collect(),
-        LjungBoxLags::UpTo(k) => (1..=*k).collect(),
+        LjungBoxLags::UpTo(k) => {
+            if *k >= nobs {
+                return Err(Error::InvalidInput(format!(
+                    "largest lag ({k}) must be smaller than nobs ({nobs})"
+                )));
+            }
+            (1..=*k).collect()
+        }
         LjungBoxLags::List(v) => v.clone(),
         LjungBoxLags::Period(s) => {
             if *s <= 1 {
                 return Err(Error::InvalidInput("period must be >= 2".into()));
             }
-            (1..=(nobs / 5).min(2 * s)).collect()
+            (1..=(nobs / 5).min(s.saturating_mul(2))).collect()
         }
         LjungBoxLags::Auto => {
             let maxlag = nobs - 1;
@@ -102,7 +116,12 @@ pub fn acorr_ljungbox(
             (1..=best.1.max(1)).collect()
         }
     };
-    if lag_list.is_empty() || lag_list.contains(&0) {
+    if lag_list.is_empty() {
+        return Err(Error::InvalidInput(format!(
+            "no lags to test (nobs = {nobs} is too small for the requested lags)"
+        )));
+    }
+    if lag_list.contains(&0) {
         return Err(Error::InvalidInput("lags must be positive".into()));
     }
     let maxlag = *lag_list.iter().max().expect("non-empty");

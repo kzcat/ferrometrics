@@ -1,0 +1,793 @@
+//! Edge cases for `ferrometrics::tsa`: invalid input must return `Err`, never
+//! panic and never an `Ok` carrying NaN or infinity.
+//!
+//! Panics are not caught here: a panic fails the test directly.
+
+use ferrometrics::tsa::{
+    AcfOptions, AdfRegression, Arima, AutoLag, AutoReg, KpssLags, KpssRegression, LjungBoxLags,
+    PacfMethod, Sarimax, SarimaxResults, Trend, acf, acorr_ljungbox, adfuller, kpss, mackinnoncrit,
+    mackinnonp, pacf,
+};
+use nalgebra::DMatrix;
+
+const BAD_ALPHAS: [f64; 6] = [0.0, 1.0, -0.1, 2.0, f64::NAN, f64::INFINITY];
+
+/// A deterministic, non-constant, roughly stationary series.
+fn series(n: usize) -> Vec<f64> {
+    (0..n)
+        .map(|t| ((t * 7919) % 101) as f64 / 10.0 + (t as f64 * 0.3).sin())
+        .collect()
+}
+
+fn with_nan(mut v: Vec<f64>) -> Vec<f64> {
+    v[3] = f64::NAN;
+    v
+}
+
+fn with_inf(mut v: Vec<f64>) -> Vec<f64> {
+    v[3] = f64::INFINITY;
+    v
+}
+
+fn ar1() -> Sarimax {
+    Sarimax::new(&series(60), (1, 0, 0), (0, 0, 0, 0), Trend::N).unwrap()
+}
+
+fn fitted() -> SarimaxResults {
+    ar1().fit().unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// conf_int and alpha
+// ---------------------------------------------------------------------------
+
+#[test]
+fn conf_int_rejects_bad_alpha() {
+    let ar = AutoReg::new(&series(50), 2, Trend::C)
+        .unwrap()
+        .fit()
+        .unwrap();
+    let sar = fitted();
+    let fc = sar.get_forecast(3).unwrap();
+    for a in BAD_ALPHAS {
+        assert!(ar.conf_int(a).is_err(), "AutoReg alpha={a}");
+        assert!(sar.conf_int(a).is_err(), "Sarimax alpha={a}");
+        assert!(fc.conf_int(a).is_err(), "Forecast alpha={a}");
+        let opts = AcfOptions::new().alpha(a);
+        assert!(acf(&series(30), &opts).is_err(), "acf alpha={a}");
+        assert!(
+            pacf(&series(30), None, PacfMethod::default(), Some(a)).is_err(),
+            "pacf alpha={a}"
+        );
+    }
+    // A valid alpha still works and every bound is finite.
+    let (lo, hi) = fc.conf_int(0.05).unwrap();
+    assert!(lo.iter().chain(&hi).all(|v| v.is_finite()));
+    let (lo, hi) = ar.conf_int(0.05).unwrap();
+    assert!(lo.iter().chain(hi.iter()).all(|v| v.is_finite()));
+}
+
+// ---------------------------------------------------------------------------
+// Sarimax / Arima parameter APIs
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sarimax_rejects_invalid_parameters() {
+    let m = ar1(); // params: [ar.L1, sigma2]
+    let bad: [&[f64]; 9] = [
+        &[0.5, -1.0],          // negative variance (reproduced Ok(NaN))
+        &[f64::NAN, 1.0],      // NaN parameter (reproduced Ok(NaN))
+        &[0.5, 0.0],           // zero variance
+        &[0.5, f64::NAN],      // NaN variance
+        &[0.5, f64::INFINITY], // infinite variance
+        &[1.5, 1.0],           // non-stationary AR
+        &[1.0, 1.0],           // unit root
+        &[0.5],                // too short
+        &[0.5, 1.0, 1.0],      // too long
+    ];
+    for p in bad {
+        assert!(m.loglike(p).is_err(), "loglike {p:?}");
+        assert!(m.loglikeobs(p).is_err(), "loglikeobs {p:?}");
+        assert!(m.score_obs(p).is_err(), "score_obs {p:?}");
+        assert!(m.results_at(p).is_err(), "results_at {p:?}");
+        assert!(m.untransform_params(p).is_err(), "untransform_params {p:?}");
+        assert!(m.fit_from(p).is_err(), "fit_from {p:?}");
+    }
+    for p in [&[f64::NAN, 1.0][..], &[0.5, f64::INFINITY][..], &[0.5][..]] {
+        assert!(m.transform_params(p).is_err(), "transform_params {p:?}");
+    }
+    // Valid parameters give finite results.
+    assert!(m.loglike(&[0.5, 1.0]).unwrap().is_finite());
+    let u = m.untransform_params(&[0.5, 1.0]).unwrap();
+    let back = m.transform_params(&u).unwrap();
+    assert!((back[0] - 0.5).abs() < 1e-12 && (back[1] - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn sarimax_non_enforced_constraints_are_not_checked() {
+    // With enforce_stationarity off a unit-root-plus AR is a legal parameter.
+    let m = ar1().enforce_stationarity(false);
+    assert!(m.loglike(&[1.5, 1.0]).unwrap().is_finite());
+    // The variance must still be positive.
+    assert!(m.loglike(&[1.5, -1.0]).is_err());
+}
+
+#[test]
+fn sarimax_rejects_noninvertible_ma_and_seasonal_parts() {
+    let ma = Sarimax::new(&series(60), (0, 0, 1), (0, 0, 0, 0), Trend::N).unwrap();
+    assert!(ma.loglike(&[1.2, 1.0]).is_err());
+    assert!(ma.untransform_params(&[-1.0, 1.0]).is_err());
+    assert!(ma.loglike(&[0.4, 1.0]).unwrap().is_finite());
+    let relaxed = Sarimax::new(&series(60), (0, 0, 1), (0, 0, 0, 0), Trend::N)
+        .unwrap()
+        .enforce_invertibility(false);
+    assert!(relaxed.loglike(&[1.2, 1.0]).unwrap().is_finite());
+
+    let seasonal = Sarimax::new(&series(60), (0, 0, 0), (1, 0, 1, 4), Trend::N).unwrap();
+    assert!(seasonal.loglike(&[1.3, 0.2, 1.0]).is_err(), "seasonal AR");
+    assert!(seasonal.loglike(&[0.3, -1.3, 1.0]).is_err(), "seasonal MA");
+    assert!(seasonal.loglike(&[0.3, 0.2, 1.0]).unwrap().is_finite());
+}
+
+#[test]
+fn sarimax_measurement_error_must_be_non_negative() {
+    let m = ar1().measurement_error(true); // [ar.L1, var.measurement_error, sigma2]
+    assert!(m.loglike(&[0.5, -0.1, 1.0]).is_err());
+    assert!(m.loglike(&[0.5, f64::NAN, 1.0]).is_err());
+    assert!(m.untransform_params(&[0.5, -0.1, 1.0]).is_err());
+    assert!(m.loglike(&[0.5, 0.0, 1.0]).unwrap().is_finite());
+    assert!(m.loglike(&[0.5, 0.3, 1.0]).unwrap().is_finite());
+}
+
+#[test]
+fn sarimax_concentrated_scale_has_no_variance_parameter() {
+    let m = ar1().concentrate_scale(true); // params: [ar.L1]
+    assert!(m.loglike(&[0.5]).unwrap().is_finite());
+    assert!(m.loglike(&[0.5, 1.0]).is_err(), "sigma2 is not a parameter");
+    assert!(m.loglike(&[f64::NAN]).is_err());
+    assert!(m.loglike(&[1.5]).is_err(), "non-stationary");
+    assert!(m.results_at(&[1.5]).is_err());
+    assert!(m.untransform_params(&[f64::INFINITY]).is_err());
+    // With a measurement error the parameter is a signal-to-noise ratio.
+    let snr = ar1().concentrate_scale(true).measurement_error(true);
+    assert!(snr.loglike(&[0.5, -1.0]).is_err());
+    assert!(snr.loglike(&[0.5, 0.5]).unwrap().is_finite());
+}
+
+#[test]
+fn arima_rejects_invalid_parameters() {
+    let m = Arima::new(&series(60), (1, 0, 0), (0, 0, 0, 0), None).unwrap();
+    // params: [const, ar.L1, sigma2]
+    assert!(m.results_at(&[0.0, 0.5, -1.0]).is_err());
+    assert!(m.results_at(&[f64::NAN, 0.5, 1.0]).is_err());
+    assert!(m.results_at(&[0.0, 2.0, 1.0]).is_err());
+    assert!(m.model().loglike(&[0.0, 0.5, f64::NAN]).is_err());
+    assert!(m.results_at(&[0.0, 0.5, 1.0]).unwrap().llf.is_finite());
+}
+
+#[test]
+fn sarimax_results_are_finite_for_valid_models() {
+    let r = fitted();
+    assert!(r.llf.is_finite() && r.aic.is_finite() && r.bic.is_finite() && r.hqic.is_finite());
+    assert!(r.params.iter().all(|v| v.is_finite()));
+    assert!(r.fittedvalues.iter().all(|v| v.is_finite()));
+}
+
+// ---------------------------------------------------------------------------
+// Claims from the review that the lead could not reproduce
+// ---------------------------------------------------------------------------
+
+/// (a) REPRODUCED. With `enforce_stationarity(false)` every state is burned,
+/// so `loglikelihood_burn()` can exceed `nobs` and `llf[..burn]` used to panic
+/// (index out of range) in `loglike`, `loglikeobs`, `score_obs`, `results_at`.
+#[test]
+fn burn_longer_than_sample_is_an_error() {
+    for concentrate in [false, true] {
+        let m = Sarimax::new(&series(2), (0, 0, 5), (0, 0, 0, 0), Trend::N)
+            .unwrap()
+            .enforce_stationarity(false)
+            .concentrate_scale(concentrate);
+        assert!(m.loglikelihood_burn() > m.nobs());
+        let mut p = vec![0.1; 5];
+        if !concentrate {
+            p.push(1.0);
+        }
+        assert!(m.loglike(&p).is_err());
+        assert!(m.loglikeobs(&p).is_err());
+        assert!(m.score_obs(&p).is_err());
+        assert!(m.results_at(&p).is_err());
+        assert!(m.fit_from(&p).is_err());
+        assert!(m.fit().is_err());
+    }
+    // burn == nobs leaves nothing to evaluate either.
+    let m = Sarimax::new(&series(6), (0, 0, 5), (0, 0, 0, 0), Trend::N)
+        .unwrap()
+        .enforce_stationarity(false);
+    assert_eq!(m.loglikelihood_burn(), m.nobs());
+    assert!(m.loglike(&[0.1, 0.1, 0.1, 0.1, 0.1, 1.0]).is_err());
+    assert!(m.fit().is_err());
+}
+
+/// (b) REPRODUCED. With a concentrated scale and every observation after the
+/// burn missing, the scale was 0 / 0 = NaN; `results_at` returned `Ok` with
+/// `scale = NaN`.
+#[test]
+fn all_observations_after_burn_missing_is_an_error() {
+    let mut y = series(20);
+    for v in &mut y[1..] {
+        *v = f64::NAN;
+    }
+    // d = 1: the burn is one period, so only y[0] is left and it is burned.
+    for concentrate in [false, true] {
+        let m = Sarimax::new(&y, (1, 1, 0), (0, 0, 0, 0), Trend::N)
+            .unwrap()
+            .concentrate_scale(concentrate);
+        let p: Vec<f64> = if concentrate {
+            vec![0.5]
+        } else {
+            vec![0.5, 1.0]
+        };
+        assert!(m.loglike(&p).is_err(), "concentrate={concentrate}");
+        assert!(m.loglikeobs(&p).is_err());
+        assert!(m.score_obs(&p).is_err());
+        assert!(m.results_at(&p).is_err());
+        assert!(m.fit_from(&p).is_err());
+        assert!(m.fit().is_err());
+    }
+    // Missing values elsewhere are fine.
+    let mut y = series(40);
+    y[10] = f64::NAN;
+    y[11] = f64::NAN;
+    let m = Sarimax::new(&y, (1, 0, 0), (0, 0, 0, 0), Trend::N)
+        .unwrap()
+        .concentrate_scale(true);
+    let r = m.results_at(&[0.5]).unwrap();
+    assert!(r.scale.is_finite() && r.scale > 0.0);
+}
+
+/// (c) NOT reproduced: wrong `exog_future` shapes already return `Err`. Kept
+/// as a regression test.
+#[test]
+fn exog_forecast_shape_mismatches_are_errors() {
+    let n = 40;
+    let y = series(n);
+    let x = DMatrix::from_fn(n, 2, |i, j| (i as f64 * (0.3 + j as f64)).cos());
+    let r = Sarimax::new(&y, (1, 0, 0), (0, 0, 0, 0), Trend::N)
+        .unwrap()
+        .with_exog(&x)
+        .unwrap()
+        .fit()
+        .unwrap();
+    // Wrong row count, wrong column count, zero rows, zero columns.
+    for (steps, rows, cols) in [
+        (3, 2, 2),
+        (3, 4, 2),
+        (3, 3, 1),
+        (3, 3, 3),
+        (3, 3, 0),
+        (3, 0, 2),
+    ] {
+        assert!(
+            r.get_forecast_exog(steps, &DMatrix::zeros(rows, cols))
+                .is_err(),
+            "steps={steps} exog {rows}x{cols}"
+        );
+    }
+    // NaN or infinite future regressors.
+    let mut bad = DMatrix::zeros(3, 2);
+    bad[(1, 1)] = f64::NAN;
+    assert!(r.get_forecast_exog(3, &bad).is_err());
+    bad[(1, 1)] = f64::INFINITY;
+    assert!(r.forecast_exog(3, &bad).is_err());
+    // A model with exog cannot forecast without it.
+    assert!(r.get_forecast(3).is_err());
+    assert!(r.forecast(3).is_err());
+    // Zero steps, even with a matching 0 x k matrix.
+    assert!(r.get_forecast_exog(0, &DMatrix::zeros(0, 2)).is_err());
+    // Absurd horizons are rejected before anything is allocated.
+    assert!(
+        r.get_forecast_exog(usize::MAX, &DMatrix::zeros(3, 2))
+            .is_err()
+    );
+    // A model without exog rejects a future matrix with columns.
+    let plain = fitted();
+    assert!(plain.get_forecast_exog(3, &DMatrix::zeros(3, 1)).is_err());
+    // The right shape works.
+    let ok = r.get_forecast_exog(3, &DMatrix::zeros(3, 2)).unwrap();
+    assert!(ok.predicted_mean.iter().all(|v| v.is_finite()));
+}
+
+// ---------------------------------------------------------------------------
+// Forecast horizons
+// ---------------------------------------------------------------------------
+
+#[test]
+fn forecast_steps_are_validated() {
+    let r = fitted();
+    assert!(r.get_forecast(0).is_err());
+    assert!(r.forecast(0).is_err());
+    assert!(r.get_forecast(usize::MAX).is_err());
+    assert!(r.forecast(2_000_000).is_err());
+    assert_eq!(r.forecast(1).unwrap().len(), 1);
+
+    let ar = AutoReg::new(&series(50), 2, Trend::C)
+        .unwrap()
+        .fit()
+        .unwrap();
+    assert!(ar.forecast(0).is_err());
+    assert!(ar.forecast(usize::MAX).is_err());
+    assert!(ar.predict(5, 4).is_err());
+    assert!(ar.predict(0, usize::MAX).is_err());
+    assert!(ar.predict(usize::MAX - 1, usize::MAX).is_err());
+    assert_eq!(ar.forecast(3).unwrap().len(), 3);
+}
+
+// ---------------------------------------------------------------------------
+// Constructors
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sarimax_constructor_rejects_invalid_input() {
+    let ok = series(30);
+    let o = (1, 0, 0);
+    let no = (0, 0, 0, 0);
+    assert!(Sarimax::new(&[], o, no, Trend::N).is_err());
+    assert!(Sarimax::new(&[f64::NAN; 10], o, no, Trend::N).is_err());
+    assert!(Sarimax::new(&with_inf(ok.clone()), o, no, Trend::N).is_err());
+    assert!(Sarimax::new(&ok, o, (1, 0, 0, 1), Trend::N).is_err());
+    assert!(Sarimax::new(&ok, o, (1, 0, 0, 0), Trend::N).is_err());
+    assert!(Sarimax::new(&ok, o, (0, 1, 0, usize::MAX), Trend::N).is_err());
+    assert!(Sarimax::new(&ok, o, (1, 0, 0, usize::MAX), Trend::N).is_err());
+    assert!(Sarimax::new(&ok, o, (usize::MAX, 0, 0, 2), Trend::N).is_err());
+    assert!(Sarimax::new(&ok, (usize::MAX, usize::MAX, usize::MAX), no, Trend::N).is_err());
+    assert!(
+        Sarimax::new(&ok, (0, 40, 0), no, Trend::N).is_err(),
+        "d >= nobs"
+    );
+    assert!(Sarimax::new(&ok, o, (0, 0, 0, 12), Trend::N).is_ok());
+    // exog
+    let m = Sarimax::new(&ok, o, no, Trend::N).unwrap();
+    assert!(m.clone().with_exog(&DMatrix::zeros(29, 1)).is_err());
+    let mut x = DMatrix::zeros(30, 1);
+    x[(2, 0)] = f64::NAN;
+    assert!(m.with_exog(&x).is_err());
+}
+
+#[test]
+fn sarimax_fit_rejects_short_and_degenerate_samples() {
+    // Too few observations for the regression of the starting values.
+    let m = Sarimax::new(&series(4), (3, 0, 3), (0, 0, 0, 0), Trend::C).unwrap();
+    assert!(m.fit().is_err());
+    // Too few observations after the burn-in.
+    let m = Sarimax::new(&series(2), (0, 1, 0), (0, 0, 0, 0), Trend::N).unwrap();
+    assert!(m.results_at(&[1.0]).is_err(), "nobs_effective = 1");
+}
+
+#[test]
+fn arima_constructor_rejects_invalid_input() {
+    let y = series(30);
+    assert!(Arima::new(&[], (1, 0, 0), (0, 0, 0, 0), None).is_err());
+    assert!(Arima::new(&with_nan(y.clone()), (1, 0, 0), (0, 0, 0, 0), None).is_ok());
+    assert!(Arima::new(&with_inf(y.clone()), (1, 0, 0), (0, 0, 0, 0), None).is_err());
+    assert!(Arima::new(&y, (0, usize::MAX, 0), (0, usize::MAX, 0, 2), None).is_err());
+    assert!(Arima::new(&y, (0, 1, 0), (0, 0, 0, 0), Some(Trend::C)).is_err());
+    assert!(Arima::new(&y, (1, 0, 0), (0, 0, 0, 1), None).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// AutoReg
+// ---------------------------------------------------------------------------
+
+#[test]
+fn autoreg_rejects_invalid_input() {
+    let y = series(30);
+    assert!(AutoReg::new(&[], 1, Trend::C).is_err());
+    assert!(AutoReg::new(&[], 0, Trend::C).is_err());
+    assert!(AutoReg::new(&y, 30, Trend::C).is_err());
+    assert!(AutoReg::new(&y, usize::MAX, Trend::C).is_err());
+    assert!(
+        AutoReg::new(&y, 20, Trend::C).is_err(),
+        "more parameters than rows"
+    );
+    assert!(AutoReg::new(&with_nan(y.clone()), 1, Trend::C).is_err());
+    assert!(AutoReg::new(&with_inf(y.clone()), 1, Trend::C).is_err());
+    assert!(AutoReg::new(&y, 0, Trend::N).is_err(), "no parameters");
+    assert!(AutoReg::with_lags(&y, &[0], Trend::C).is_err());
+    assert!(AutoReg::with_lags(&y, &[1, 1], Trend::C).is_err());
+    assert!(AutoReg::with_lags(&y, &[usize::MAX], Trend::C).is_err());
+    let m = AutoReg::new(&y, 2, Trend::C).unwrap();
+    assert!(m.clone().hold_back(1).is_err());
+    assert!(m.clone().hold_back(usize::MAX).is_err());
+    assert!(m.hold_back(30).is_err());
+}
+
+#[test]
+fn autoreg_fit_rejects_exactly_fitted_series() {
+    // A constant series: ssr = 0, statsmodels reports llf = +inf.
+    assert!(
+        AutoReg::new(&[2.0; 20], 1, Trend::C)
+            .unwrap()
+            .fit()
+            .is_err()
+    );
+    // A single usable observation fits exactly, too.
+    assert!(
+        AutoReg::new(&[1.0, 2.0], 1, Trend::N)
+            .unwrap()
+            .fit()
+            .is_err()
+    );
+    let r = AutoReg::new(&series(30), 1, Trend::C)
+        .unwrap()
+        .fit()
+        .unwrap();
+    assert!(r.llf.is_finite() && r.bse.iter().all(|v| v.is_finite()));
+}
+
+// ---------------------------------------------------------------------------
+// acf / pacf
+// ---------------------------------------------------------------------------
+
+#[test]
+fn acf_rejects_invalid_input() {
+    let d = AcfOptions::default();
+    assert!(acf(&[], &d).is_err());
+    assert!(acf(&[1.0], &d).is_err());
+    assert!(acf(&with_nan(series(20)), &d).is_err());
+    assert!(acf(&with_inf(series(20)), &d).is_err());
+    assert!(acf(&[3.0; 20], &d).is_err(), "constant series");
+    assert!(acf(&series(20), &AcfOptions::new().nlags(20)).is_err());
+    assert!(acf(&series(20), &AcfOptions::new().nlags(usize::MAX)).is_err());
+    assert!(
+        acf(&[1e300, -1e300, 1e300, -1e300], &d).is_err(),
+        "overflow"
+    );
+    let r = acf(&series(20), &AcfOptions::new().nlags(19).alpha(0.05)).unwrap();
+    assert!(r.acf.iter().all(|v| v.is_finite()));
+    assert!(
+        r.confint
+            .unwrap()
+            .iter()
+            .all(|(a, b)| a.is_finite() && b.is_finite())
+    );
+}
+
+#[test]
+fn pacf_rejects_invalid_input() {
+    for m in [
+        PacfMethod::YwAdjusted,
+        PacfMethod::YwMle,
+        PacfMethod::Ols,
+        PacfMethod::OlsInefficient,
+        PacfMethod::OlsAdjusted,
+    ] {
+        assert!(pacf(&[], None, m, None).is_err(), "{m:?}");
+        assert!(pacf(&[1.0, 2.0, 3.0], None, m, None).is_err(), "{m:?}");
+        assert!(pacf(&with_nan(series(20)), None, m, None).is_err(), "{m:?}");
+        assert!(pacf(&with_inf(series(20)), None, m, None).is_err(), "{m:?}");
+        assert!(pacf(&[3.0; 20], None, m, None).is_err(), "{m:?} constant");
+        assert!(pacf(&series(20), Some(11), m, None).is_err(), "{m:?} nlags");
+        assert!(
+            pacf(&series(20), Some(usize::MAX), m, None).is_err(),
+            "{m:?} nlags"
+        );
+        let r = pacf(&series(20), Some(5), m, Some(0.05)).unwrap();
+        assert!(r.pacf.iter().all(|v| v.is_finite()), "{m:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit-root tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn adfuller_rejects_invalid_input() {
+    let regs = [
+        AdfRegression::N,
+        AdfRegression::C,
+        AdfRegression::Ct,
+        AdfRegression::Ctt,
+    ];
+    for reg in regs {
+        let auto = Some(AutoLag::Aic);
+        assert!(adfuller(&[], None, reg, auto).is_err(), "{reg:?} empty");
+        assert!(
+            adfuller(&[1.0, 2.0], None, reg, auto).is_err(),
+            "{reg:?} short"
+        );
+        assert!(adfuller(&with_nan(series(50)), None, reg, auto).is_err());
+        assert!(adfuller(&with_inf(series(50)), None, reg, auto).is_err());
+        assert!(
+            adfuller(&[2.0; 50], None, reg, auto).is_err(),
+            "{reg:?} constant"
+        );
+        assert!(adfuller(&series(50), Some(usize::MAX), reg, auto).is_err());
+        assert!(adfuller(&series(50), Some(25), reg, None).is_err());
+        let r = adfuller(&series(50), None, reg, auto).unwrap();
+        assert!(r.adfstat.is_finite() && r.pvalue.is_finite());
+        assert!(r.critical_values.iter().all(|v| v.is_finite()));
+    }
+    for lag in [AutoLag::Aic, AutoLag::Bic, AutoLag::TStat] {
+        assert!(adfuller(&[2.0; 50], None, AdfRegression::C, Some(lag)).is_err());
+    }
+    // A perfectly linear series is fitted exactly (statsmodels: NaN statistic).
+    let line: Vec<f64> = (0..30).map(|t| t as f64).collect();
+    assert!(adfuller(&line, Some(0), AdfRegression::C, None).is_err());
+    // Zero residual degrees of freedom (statsmodels: NaN statistic).
+    assert!(adfuller(&series(4), Some(1), AdfRegression::N, None).is_err());
+}
+
+#[test]
+fn kpss_rejects_invalid_input() {
+    for reg in [KpssRegression::C, KpssRegression::Ct] {
+        for lags in [KpssLags::Auto, KpssLags::Legacy, KpssLags::Fixed(2)] {
+            assert!(kpss(&[], reg, lags).is_err());
+            assert!(kpss(&[1.0], reg, lags).is_err());
+            assert!(kpss(&with_nan(series(30)), reg, lags).is_err());
+            assert!(kpss(&with_inf(series(30)), reg, lags).is_err());
+            assert!(
+                kpss(&[5.0; 30], reg, lags).is_err(),
+                "{reg:?} {lags:?} constant"
+            );
+            let r = kpss(&series(30), reg, lags).unwrap();
+            assert!(r.stat.is_finite() && r.pvalue.is_finite());
+        }
+        assert!(kpss(&series(30), reg, KpssLags::Fixed(30)).is_err());
+        assert!(kpss(&series(30), reg, KpssLags::Fixed(usize::MAX)).is_err());
+    }
+    // Two points are fitted exactly by constant and trend.
+    assert!(kpss(&[1.0, 2.0], KpssRegression::Ct, KpssLags::Fixed(0)).is_err());
+}
+
+#[test]
+fn mackinnon_functions_reject_invalid_input() {
+    for reg in [
+        AdfRegression::N,
+        AdfRegression::C,
+        AdfRegression::Ct,
+        AdfRegression::Ctt,
+    ] {
+        assert!(mackinnonp(f64::NAN, reg).is_err());
+        assert_eq!(mackinnonp(f64::INFINITY, reg).unwrap(), 1.0);
+        assert_eq!(mackinnonp(f64::NEG_INFINITY, reg).unwrap(), 0.0);
+        for n in [0.0, -5.0, f64::NAN, f64::NEG_INFINITY, 1e-300] {
+            assert!(mackinnoncrit(reg, n).is_err(), "{reg:?} nobs={n}");
+        }
+        assert!(
+            mackinnoncrit(reg, f64::INFINITY)
+                .unwrap()
+                .iter()
+                .all(|v| v.is_finite())
+        );
+        assert!(
+            mackinnoncrit(reg, 50.0)
+                .unwrap()
+                .iter()
+                .all(|v| v.is_finite())
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ljung-Box
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ljungbox_rejects_invalid_input() {
+    let y = series(40);
+    let all = [
+        LjungBoxLags::Default,
+        LjungBoxLags::UpTo(5),
+        LjungBoxLags::List(vec![1, 3]),
+        LjungBoxLags::Period(4),
+        LjungBoxLags::Auto,
+    ];
+    for lags in &all {
+        assert!(
+            acorr_ljungbox(&[], lags, false, 0).is_err(),
+            "{lags:?} empty"
+        );
+        assert!(
+            acorr_ljungbox(&[1.0], lags, false, 0).is_err(),
+            "{lags:?} one"
+        );
+        assert!(acorr_ljungbox(&with_nan(y.clone()), lags, true, 0).is_err());
+        assert!(acorr_ljungbox(&with_inf(y.clone()), lags, true, 0).is_err());
+        assert!(
+            acorr_ljungbox(&[1.5; 40], lags, true, 0).is_err(),
+            "{lags:?} constant"
+        );
+        let r = acorr_ljungbox(&y, lags, true, 0).unwrap();
+        assert!(r.lb_stat.iter().all(|v| v.is_finite()));
+        assert!(r.lb_pvalue.iter().all(|v| v.is_finite()));
+    }
+    let bad = [
+        LjungBoxLags::UpTo(0),
+        LjungBoxLags::UpTo(40),
+        LjungBoxLags::UpTo(usize::MAX),
+        LjungBoxLags::List(vec![]),
+        LjungBoxLags::List(vec![0, 2]),
+        LjungBoxLags::List(vec![40]),
+        LjungBoxLags::List(vec![usize::MAX]),
+        LjungBoxLags::Period(0),
+        LjungBoxLags::Period(1),
+    ];
+    for lags in &bad {
+        assert!(acorr_ljungbox(&y, lags, false, 0).is_err(), "{lags:?}");
+    }
+    // Default lags of a series with fewer than five observations are empty.
+    assert!(acorr_ljungbox(&[1.0, 2.0, 0.5, 3.0], &LjungBoxLags::Default, false, 0).is_err());
+    // A huge period saturates instead of overflowing.
+    assert!(acorr_ljungbox(&y, &LjungBoxLags::Period(usize::MAX), false, 0).is_ok());
+    // model_df >= lag gives NaN p-values, as in statsmodels, and is documented.
+    let r = acorr_ljungbox(&y, &LjungBoxLags::UpTo(3), false, 5).unwrap();
+    assert!(r.lb_pvalue.iter().all(|v| v.is_nan()));
+}
+
+// ---------------------------------------------------------------------------
+// Sweep over degenerate inputs
+// ---------------------------------------------------------------------------
+
+fn degenerate_series(n: usize) -> Vec<Vec<f64>> {
+    let rnd = series(n);
+    let mut with_missing = rnd.clone();
+    if n > 2 {
+        with_missing[n / 2] = f64::NAN;
+    }
+    vec![
+        rnd.clone(),
+        vec![3.0; n],
+        vec![0.0; n],
+        (0..n).map(|t| t as f64).collect(),
+        rnd.iter().map(|v| v * 1e150).collect(),
+        rnd.iter().map(|v| v * 1e-150).collect(),
+        with_missing,
+        vec![f64::NAN; n],
+        (0..n)
+            .map(|t| if t % 2 == 0 { 1.0 } else { -1.0 })
+            .collect(),
+    ]
+}
+
+fn assert_finite(what: &str, v: &[f64]) {
+    assert!(v.iter().all(|x| x.is_finite()), "{what}: {v:?}");
+}
+
+/// Every function either returns `Err` or returns finite numbers, and none
+/// panics, on empty, tiny, constant, linear, overflowing and NaN series.
+#[test]
+fn degenerate_series_never_panic_or_return_non_finite() {
+    let regs = [
+        AdfRegression::N,
+        AdfRegression::C,
+        AdfRegression::Ct,
+        AdfRegression::Ctt,
+    ];
+    for n in 0..14 {
+        for y in degenerate_series(n) {
+            let tag = format!("n={n} y={y:?}");
+            for nlags in [None, Some(0), Some(1), Some(3), Some(100)] {
+                for alpha in [None, Some(0.05)] {
+                    let mut o = AcfOptions::new();
+                    o.nlags = nlags;
+                    o.alpha = alpha;
+                    if let Ok(r) = acf(&y, &o) {
+                        assert_finite(&tag, &r.acf);
+                    }
+                    for m in [PacfMethod::YwAdjusted, PacfMethod::Ols, PacfMethod::YwMle] {
+                        if let Ok(r) = pacf(&y, nlags, m, alpha) {
+                            assert_finite(&tag, &r.pacf);
+                        }
+                    }
+                }
+            }
+            for reg in regs {
+                for maxlag in [None, Some(0), Some(2), Some(50)] {
+                    for al in [
+                        None,
+                        Some(AutoLag::Aic),
+                        Some(AutoLag::Bic),
+                        Some(AutoLag::TStat),
+                    ] {
+                        if let Ok(r) = adfuller(&y, maxlag, reg, al) {
+                            assert_finite(&tag, &[r.adfstat, r.pvalue]);
+                            assert_finite(&tag, &r.critical_values);
+                        }
+                    }
+                }
+            }
+            for reg in [KpssRegression::C, KpssRegression::Ct] {
+                for l in [
+                    KpssLags::Auto,
+                    KpssLags::Legacy,
+                    KpssLags::Fixed(0),
+                    KpssLags::Fixed(3),
+                ] {
+                    if let Ok(r) = kpss(&y, reg, l) {
+                        assert_finite(&tag, &[r.stat, r.pvalue]);
+                    }
+                }
+            }
+            for lags in [
+                LjungBoxLags::Default,
+                LjungBoxLags::UpTo(4),
+                LjungBoxLags::List(vec![2, 5]),
+                LjungBoxLags::Period(3),
+                LjungBoxLags::Auto,
+            ] {
+                if let Ok(r) = acorr_ljungbox(&y, &lags, true, 0) {
+                    assert_finite(&tag, &r.lb_stat);
+                    assert_finite(&tag, &r.lb_pvalue);
+                }
+            }
+            for lags in 0..4 {
+                for tr in [Trend::N, Trend::C, Trend::T, Trend::Ct] {
+                    let Ok(m) = AutoReg::new(&y, lags, tr) else {
+                        continue;
+                    };
+                    if let Ok(r) = m.fit() {
+                        assert_finite(&tag, r.params.as_slice());
+                        assert_finite(&tag, r.bse.as_slice());
+                        assert_finite(&tag, &[r.llf, r.aic, r.bic, r.hqic, r.sigma2]);
+                        assert_finite(&tag, &r.forecast(3).unwrap());
+                    }
+                }
+            }
+            if n <= 6 {
+                sarimax_sweep(&y, &tag);
+            }
+        }
+    }
+}
+
+fn sarimax_sweep(y: &[f64], tag: &str) {
+    for order in [(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 1, 1), (0, 2, 1)] {
+        for seas in [(0, 0, 0, 0), (1, 1, 0, 3)] {
+            for (concentrate, measurement, stationary) in [
+                (false, false, true),
+                (true, false, true),
+                (false, true, false),
+                (true, true, false),
+            ] {
+                let Ok(m) = Sarimax::new(y, order, seas, Trend::C) else {
+                    continue;
+                };
+                let m = m
+                    .concentrate_scale(concentrate)
+                    .measurement_error(measurement)
+                    .enforce_stationarity(stationary);
+                let k = m.k_params();
+                let mut p = vec![0.1; k];
+                if !concentrate {
+                    p[k - 1] = 1.0;
+                }
+                for params in [
+                    p,
+                    vec![f64::NAN; k],
+                    vec![1e300; k],
+                    vec![-1.0; k],
+                    vec![0.0; k],
+                ] {
+                    if let Ok(v) = m.loglike(&params) {
+                        assert!(v.is_finite(), "{tag} {order:?} {seas:?}");
+                    }
+                    let _ = m.score_obs(&params);
+                    let _ = m.untransform_params(&params);
+                    let _ = m.transform_params(&params);
+                    if let Ok(r) = m.results_at(&params) {
+                        assert_finite(tag, &[r.llf, r.aic, r.bic, r.hqic, r.sigma2, r.scale]);
+                        assert_finite(tag, &r.fittedvalues);
+                        if let Ok(f) = r.get_forecast(3) {
+                            assert_finite(tag, &f.predicted_mean);
+                            assert_finite(tag, &f.var_pred_mean);
+                        }
+                    }
+                }
+                if let Ok(r) = m.fit() {
+                    assert_finite(tag, &[r.llf, r.aic, r.bic, r.hqic, r.sigma2, r.scale]);
+                    assert_finite(tag, r.params.as_slice());
+                }
+            }
+        }
+    }
+}

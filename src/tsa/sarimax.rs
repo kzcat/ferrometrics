@@ -6,12 +6,18 @@ use nalgebra::{DMatrix, DVector};
 use num_complex::Complex64;
 use statrs::distribution::{ContinuousCDF, Normal};
 
-use super::ar_model::Trend;
+use super::ar_model::{MAX_FORECAST_STEPS, Trend};
 use super::optimize::lbfgs;
 use super::statespace::{
     FilterOutput, Scalar, Ssm, forecast, kalman_filter, solve, solve_discrete_lyapunov,
 };
 use crate::error::{Error, Result};
+use crate::validate::{check_alpha, check_finite, check_positive};
+
+/// Largest state vector the filter accepts. The state-space matrices are
+/// dense (`m x m`), so this only guards against absurd orders such as
+/// `s = usize::MAX`; every realistic seasonal model is far below it.
+const MAX_STATES: usize = 2048;
 
 /// Variance of the approximate diffuse initialization (`initial_variance`).
 const DIFFUSE_VARIANCE: f64 = 1e6;
@@ -106,6 +112,12 @@ pub(crate) fn unconstrain_stationary(c: &[f64]) -> Vec<f64> {
 /// sparse seasonal polynomials. The two agree except for roots within
 /// rounding of the unit circle.
 fn is_invertible(poly: &[f64]) -> bool {
+    is_invertible_tol(poly, 1e-10)
+}
+
+/// [`is_invertible`] with a margin: every reflection coefficient must be
+/// smaller than `1 - tol` in absolute value (`tol = 0` is the strict test).
+fn is_invertible_tol(poly: &[f64], tol: f64) -> bool {
     let n = poly.len() - 1;
     if n == 0 {
         return true;
@@ -114,7 +126,7 @@ fn is_invertible(poly: &[f64]) -> bool {
     let mut a: Vec<f64> = poly[1..].iter().map(|c| -c / poly[0]).collect();
     for k in (0..n).rev() {
         let r = a[k];
-        if r.is_nan() || r.abs() >= 1.0 - 1e-10 {
+        if r.is_nan() || r.abs() >= 1.0 - tol {
             return false;
         }
         let denom = 1.0 - r * r;
@@ -279,7 +291,14 @@ pub struct Sarimax {
 /// Fitted [`Sarimax`] (or [`Arima`](super::Arima)) model, mirroring
 /// `SARIMAXResults`. Standard errors use statsmodels' default
 /// `cov_type="opg"` (outer product of complex-step scores).
+///
+/// `llf`, the information criteria, `params`, `sigma2`, `scale`,
+/// `fittedvalues` and `llf_obs` are finite. Three kinds of `NaN` remain, as
+/// in statsmodels: `resid` at missing observations; and `bse`, `zvalues`
+/// and `pvalues` of a parameter whose OPG covariance diagonal is not
+/// positive (a flat or unidentified likelihood, e.g. a redundant AR/MA pair).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SarimaxResults {
     /// Estimated parameters (see [`Sarimax::param_names`] for the order).
     pub params: DVector<f64>,
@@ -333,7 +352,10 @@ pub struct SarimaxResults {
 }
 
 /// Out-of-sample forecast with its uncertainty (`PredictionResults`).
+///
+/// Both vectors are finite and every variance is non-negative.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Forecast {
     /// Forecast means (`predicted_mean`).
     pub predicted_mean: Vec<f64>,
@@ -343,16 +365,18 @@ pub struct Forecast {
 
 impl Forecast {
     /// Normal confidence intervals `mean +- z sqrt(var)`, as `conf_int(alpha)`.
-    /// Returns `(lower, upper)`.
-    pub fn conf_int(&self, alpha: f64) -> (Vec<f64>, Vec<f64>) {
+    /// Returns `(lower, upper)`; `alpha` must lie strictly between 0 and 1.
+    pub fn conf_int(&self, alpha: f64) -> Result<(Vec<f64>, Vec<f64>)> {
+        check_alpha(alpha)?;
         let z = Normal::new(0.0, 1.0)
             .expect("standard normal")
             .inverse_cdf(1.0 - alpha / 2.0);
-        self.predicted_mean
+        Ok(self
+            .predicted_mean
             .iter()
             .zip(&self.var_pred_mean)
             .map(|(m, v)| (m - z * v.sqrt(), m + z * v.sqrt()))
-            .unzip()
+            .unzip())
     }
 }
 
@@ -383,11 +407,12 @@ impl Sarimax {
             return Err(Error::InvalidInput("endog has no observed values".into()));
         }
         let (sp, sd, sq, s) = seasonal_order;
-        if s == 1 || (s == 0 && sp + sd + sq > 0) {
+        if s == 1 || (s == 0 && (sp > 0 || sd > 0 || sq > 0)) {
             return Err(Error::InvalidInput(
                 "seasonal periodicity must be greater than 1".into(),
             ));
         }
+        Self::check_sizes(order, seasonal_order)?;
         let model = Self {
             endog: endog.to_vec(),
             order,
@@ -408,6 +433,31 @@ impl Sarimax {
             });
         }
         Ok(model)
+    }
+
+    /// Reject orders whose state vector would overflow `usize` or exceed
+    /// [`MAX_STATES`].
+    fn check_sizes(
+        order: (usize, usize, usize),
+        seasonal_order: (usize, usize, usize, usize),
+    ) -> Result<()> {
+        let too_big = || {
+            Error::InvalidInput(format!(
+                "the model order is too large (the state vector would exceed {MAX_STATES})"
+            ))
+        };
+        let (p, d, q) = order;
+        let (sp, sd, sq, s) = seasonal_order;
+        let seasonal = |k: usize| k.checked_mul(s).ok_or_else(too_big);
+        let k_diff = d.checked_add(seasonal(sd)?).ok_or_else(too_big)?;
+        let k_ar = p.checked_add(seasonal(sp)?).ok_or_else(too_big)?;
+        let k_ma = q.checked_add(seasonal(sq)?).ok_or_else(too_big)?;
+        let k_order = k_ar.max(k_ma.checked_add(1).ok_or_else(too_big)?);
+        let states = k_diff.checked_add(k_order).ok_or_else(too_big)?;
+        if states > MAX_STATES {
+            return Err(too_big());
+        }
+        Ok(())
     }
 
     /// Add exogenous regressors (`exog`), one column per regressor and one
@@ -615,11 +665,90 @@ impl Sarimax {
         Ok(())
     }
 
+    /// Validate a vector of constrained (model) parameters: right length,
+    /// all finite, `sigma2 > 0`, a measurement error variance (or
+    /// signal-to-noise ratio) `>= 0`, and, when `enforce_stationarity` /
+    /// `enforce_invertibility` are on, stationary AR and invertible MA
+    /// polynomials (strictly inside the unit circle). With a concentrated
+    /// scale there is no `sigma2` parameter.
+    fn check_params(&self, params: &[f64]) -> Result<()> {
+        self.check_len(params.len())?;
+        check_finite("params", params)?;
+        let b = self.split(params);
+        if let Some(&v) = b.measurement
+            && v < 0.0
+        {
+            return Err(Error::InvalidInput(format!(
+                "the measurement error parameter must be non-negative, got {v}"
+            )));
+        }
+        if let Some(&v) = b.variance {
+            check_positive("sigma2", v)?;
+        }
+        let poly = |coefs: &[f64], sign: f64| -> Vec<f64> {
+            std::iter::once(1.0)
+                .chain(coefs.iter().map(|c| sign * c))
+                .collect()
+        };
+        if self.enforce_stationarity {
+            if !is_invertible_tol(&poly(b.ar, -1.0), 0.0) {
+                return Err(Error::InvalidInput(
+                    "the AR parameters are not stationary (enforce_stationarity is on)".into(),
+                ));
+            }
+            if !is_invertible_tol(&poly(b.sar, -1.0), 0.0) {
+                return Err(Error::InvalidInput(
+                    "the seasonal AR parameters are not stationary \
+                     (enforce_stationarity is on)"
+                        .into(),
+                ));
+            }
+        }
+        if self.enforce_invertibility {
+            if !is_invertible_tol(&poly(b.ma, 1.0), 0.0) {
+                return Err(Error::InvalidInput(
+                    "the MA parameters are not invertible (enforce_invertibility is on)".into(),
+                ));
+            }
+            if !is_invertible_tol(&poly(b.sma, 1.0), 0.0) {
+                return Err(Error::InvalidInput(
+                    "the seasonal MA parameters are not invertible \
+                     (enforce_invertibility is on)"
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The sample must have observed periods after the burn-in:
+    /// `loglikelihood_burn() + min_effective <= nobs` and at least one of
+    /// the periods after the burn is not missing.
+    fn check_estimable(&self, min_effective: usize) -> Result<()> {
+        let burn = self.loglikelihood_burn();
+        let n = self.nobs();
+        if n < burn + min_effective {
+            return Err(Error::InsufficientObservations {
+                nobs: n,
+                rank: burn + min_effective,
+            });
+        }
+        if self.endog[burn..].iter().all(|v| v.is_nan()) {
+            return Err(Error::InvalidInput(format!(
+                "every observation after the first {burn} (burned) periods is missing"
+            )));
+        }
+        Ok(())
+    }
+
     /// Map unconstrained optimizer parameters to model parameters
     /// (`transform_params`): stationary AR, invertible MA, positive variance.
     pub fn transform_params(&self, unconstrained: &[f64]) -> Result<Vec<f64>> {
         self.check_len(unconstrained.len())?;
-        Ok(self.transform_generic(unconstrained))
+        check_finite("unconstrained", unconstrained)?;
+        let out = self.transform_generic(unconstrained);
+        check_finite("transformed parameters", &out)?;
+        Ok(out)
     }
 
     fn transform_generic<T: Scalar>(&self, u: &[T]) -> Vec<T> {
@@ -652,8 +781,13 @@ impl Sarimax {
     }
 
     /// Inverse of [`Sarimax::transform_params`] (`untransform_params`).
+    ///
+    /// The input must be valid constrained parameters (see
+    /// [`Sarimax::loglike`]): where statsmodels would return `NaN` for a
+    /// non-stationary or non-invertible input or a non-positive variance,
+    /// this returns an error.
     pub fn untransform_params(&self, constrained: &[f64]) -> Result<Vec<f64>> {
-        self.check_len(constrained.len())?;
+        self.check_params(constrained)?;
         let b = self.split(constrained);
         let neg = |v: &[f64]| v.iter().map(|x| -x).collect::<Vec<f64>>();
         let stat = |v: &[f64]| {
@@ -679,6 +813,7 @@ impl Sarimax {
         out.extend(inv(b.sma));
         out.extend(b.measurement.map(|v| v.sqrt()));
         out.extend(b.variance.map(|v| v.sqrt()));
+        check_finite("untransformed parameters", &out)?;
         Ok(out)
     }
 
@@ -726,6 +861,12 @@ impl Sarimax {
         let (p, _, q) = self.order;
         let (sp, _, sq, s) = self.seasonal_order;
         let ny = y.len();
+        if ny == 0 {
+            return Err(Error::InsufficientObservations {
+                nobs: 0,
+                rank: self.k_params().max(1),
+            });
+        }
 
         // Regression effects via OLS.
         let mut params_exog = Vec::new();
@@ -992,9 +1133,9 @@ impl Sarimax {
     /// `-0.5 (log 2 pi + log F_t + log scale + v_t^2 / (F_t scale))`.
     /// Burned periods are set to zero.
     fn finish_llf<T: Scalar>(&self, out: &FilterOutput<T>) -> (Vec<T>, T) {
-        let burn = self.loglikelihood_burn();
         let zero = T::from_f64(0.0);
         let mut llf = out.llf_obs.clone();
+        let burn = self.loglikelihood_burn().min(llf.len());
         let mut scale = T::from_f64(1.0);
         if self.concentrate_scale {
             let n = llf.len();
@@ -1035,12 +1176,26 @@ impl Sarimax {
 
     /// Per-observation log-likelihood at the given parameters, zero for the
     /// burned periods and for missing observations (`model.loglikeobs(params)`).
+    ///
+    /// Errors, where statsmodels would return `NaN`: a wrong number of
+    /// parameters, non-finite parameters, `sigma2 <= 0`, a negative
+    /// measurement error variance, parameters outside the stationary /
+    /// invertible region while `enforce_stationarity` / `enforce_invertibility`
+    /// is on, a sample with no observed period after the burn-in
+    /// ([`Sarimax::loglikelihood_burn`]), or a likelihood that is not finite
+    /// at the parameters (for example a concentrated scale of zero).
     pub fn loglikeobs(&self, params: &[f64]) -> Result<Vec<f64>> {
-        self.check_len(params.len())?;
-        Ok(self.finish_llf(&self.filter_generic(params)?).0)
+        self.check_params(params)?;
+        self.check_estimable(1)?;
+        let llf = self.finish_llf(&self.filter_generic(params)?).0;
+        if llf.iter().any(|v| !v.is_finite()) {
+            return Err(non_finite_llf());
+        }
+        Ok(llf)
     }
 
     /// Log-likelihood at the given (constrained) parameters (`model.loglike(params)`).
+    /// Errors as [`Sarimax::loglikeobs`].
     pub fn loglike(&self, params: &[f64]) -> Result<f64> {
         Ok(self.loglikeobs(params)?.iter().sum())
     }
@@ -1061,12 +1216,22 @@ impl Sarimax {
     /// over unconstrained parameters with L-BFGS (statsmodels' default
     /// `method="lbfgs"`). The objective is `-llf / nobs` with complex-step
     /// gradients.
+    ///
+    /// Errors when the sample is too short for the burn-in
+    /// ([`Sarimax::loglikelihood_burn`], which is the whole state vector
+    /// when `enforce_stationarity` is off) or when the likelihood is not
+    /// finite at the optimum.
     pub fn fit(&self) -> Result<SarimaxResults> {
+        self.check_estimable(2)?;
         self.fit_from(&self.start_params()?)
     }
 
     /// Fit by maximum likelihood starting from the given (constrained) parameters.
+    ///
+    /// `start_params` must be valid constrained parameters, see
+    /// [`Sarimax::untransform_params`].
     pub fn fit_from(&self, start_params: &[f64]) -> Result<SarimaxResults> {
+        self.check_estimable(2)?;
         let x0 = self.untransform_params(start_params)?;
         let nobs = self.nobs() as f64;
         const H: f64 = 1e-20;
@@ -1091,7 +1256,7 @@ impl Sarimax {
         };
         let res = lbfgs(fg, &x0, 500, 1e-9, 1e-15);
         let params = self.transform_generic(&res.x);
-        let mut out = self.results_at(&params)?;
+        let mut out = self.results_at_unchecked(&params)?;
         out.converged = res.converged;
         out.iterations = res.iterations;
         Ok(out)
@@ -1100,8 +1265,15 @@ impl Sarimax {
     /// Complex-step derivatives of [`Sarimax::loglikeobs`] with respect to the
     /// (constrained) parameters, one row per observation (zero rows for the
     /// burned periods), like `model.score_obs(params)`.
+    ///
+    /// Errors as [`Sarimax::loglikeobs`].
     pub fn score_obs(&self, params: &[f64]) -> Result<DMatrix<f64>> {
-        self.check_len(params.len())?;
+        self.check_params(params)?;
+        self.check_estimable(1)?;
+        self.score_obs_unchecked(params)
+    }
+
+    fn score_obs_unchecked(&self, params: &[f64]) -> Result<DMatrix<f64>> {
         let burn = self.loglikelihood_burn();
         let n = self.nobs();
         let k = params.len();
@@ -1119,28 +1291,56 @@ impl Sarimax {
                 scores[(t, i)] = obs[t].im / h;
             }
         }
+        if scores.iter().any(|v| !v.is_finite()) {
+            return Err(non_finite_llf());
+        }
         Ok(scores)
     }
 
     /// Results evaluated at the given (constrained) parameters without
     /// estimation, like `model.smooth(params)` / `model.filter(params)`
     /// (OPG covariance included).
+    ///
+    /// Errors as [`Sarimax::loglikeobs`], and additionally when fewer than
+    /// two periods remain after the burn-in (`nobs_effective < 2`, where
+    /// `hqic` would be `-inf`).
     pub fn results_at(&self, params: &[f64]) -> Result<SarimaxResults> {
-        self.check_len(params.len())?;
+        self.check_params(params)?;
+        self.check_estimable(2)?;
+        self.results_at_unchecked(params)
+    }
+
+    /// [`Sarimax::results_at`] without parameter validation: the optimizer's
+    /// own result may sit numerically on the boundary of the stationary region.
+    fn results_at_unchecked(&self, params: &[f64]) -> Result<SarimaxResults> {
         let out = self.filter_generic(params)?;
         let burn = self.loglikelihood_burn();
         let n = self.nobs();
         let k = params.len();
         let (llf_obs, scale) = self.finish_llf(&out);
         let llf: f64 = llf_obs.iter().sum();
+        if llf_obs.iter().any(|v| !v.is_finite()) || out.forecast.iter().any(|v| !v.is_finite()) {
+            return Err(non_finite_llf());
+        }
 
-        let scores = self.score_obs(params)?;
+        let scores = self.score_obs_unchecked(params)?;
         let info = scores.transpose() * &scores;
-        let svd = info.svd(true, true);
-        let tol = 1e-15 * svd.singular_values.max();
-        let cov_params = svd
-            .pseudo_inverse(tol)
-            .map_err(|e| Error::LinAlg(e.to_string()))?;
+        if info.iter().any(|v| !v.is_finite()) {
+            return Err(non_finite_llf());
+        }
+        // A model without parameters (concentrated scale, no ARMA terms)
+        // has an empty covariance matrix.
+        let cov_params = if k == 0 {
+            DMatrix::zeros(0, 0)
+        } else {
+            let svd = info.svd(true, true);
+            let tol = 1e-15 * svd.singular_values.max();
+            svd.pseudo_inverse(tol)
+                .map_err(|e| Error::LinAlg(e.to_string()))?
+        };
+        if cov_params.iter().any(|v| !v.is_finite()) {
+            return Err(non_finite_llf());
+        }
         let bse = cov_params.diagonal().map(f64::sqrt);
         let pvec = DVector::from_column_slice(params);
         let zvalues = pvec.component_div(&bse);
@@ -1188,21 +1388,44 @@ impl Sarimax {
     }
 }
 
+/// Forecast horizon: at least one step, at most [`MAX_FORECAST_STEPS`].
+fn check_steps(steps: usize) -> Result<()> {
+    if steps == 0 || steps > MAX_FORECAST_STEPS {
+        return Err(Error::InvalidInput(format!(
+            "steps must be between 1 and {MAX_FORECAST_STEPS}, got {steps}"
+        )));
+    }
+    Ok(())
+}
+
+/// The likelihood (or its derivative) is not finite at otherwise valid parameters.
+fn non_finite_llf() -> Error {
+    Error::InvalidInput(
+        "the log-likelihood is not finite at these parameters (degenerate model or overflow)"
+            .into(),
+    )
+}
+
 impl SarimaxResults {
     /// Normal confidence intervals for the parameters, `conf_int(alpha)`.
-    /// Returns `(lower, upper)`.
-    pub fn conf_int(&self, alpha: f64) -> (DVector<f64>, DVector<f64>) {
+    /// Returns `(lower, upper)`; `alpha` must lie strictly between 0 and 1.
+    /// The bounds of a parameter whose `bse` is `NaN` are `NaN`.
+    pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
+        check_alpha(alpha)?;
         let q = Normal::new(0.0, 1.0)
             .expect("standard normal")
             .inverse_cdf(1.0 - alpha / 2.0);
         let half = &self.bse * q;
-        (&self.params - &half, &self.params + &half)
+        Ok((&self.params - &half, &self.params + &half))
     }
 
     /// Forecast means and variances for `steps` periods after the sample
     /// (`get_forecast(steps)`). Models with user exog need
     /// [`SarimaxResults::get_forecast_exog`] instead.
+    ///
+    /// `steps` must be between 1 and 1,000,000.
     pub fn get_forecast(&self, steps: usize) -> Result<Forecast> {
+        check_steps(steps)?;
         self.forecast_with(steps, &[])
     }
 
@@ -1212,6 +1435,7 @@ impl SarimaxResults {
     /// trend regressors of [`Arima`](super::Arima) are generated internally
     /// and are not part of `exog_future`.
     pub fn get_forecast_exog(&self, steps: usize, exog_future: &DMatrix<f64>) -> Result<Forecast> {
+        check_steps(steps)?;
         if exog_future.nrows() != steps || exog_future.ncols() != self.model.k_user_exog {
             return Err(Error::InvalidInput(format!(
                 "exog_future must be {steps} x {}, got {} x {}",
@@ -1250,6 +1474,13 @@ impl SarimaxResults {
         ssm.obs_cov *= self.scale;
         let (predicted_mean, var_pred_mean) =
             forecast(&ssm, &self.final_state, &self.final_cov, n, steps);
+        if predicted_mean.iter().any(|v| !v.is_finite())
+            || var_pred_mean.iter().any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return Err(Error::InvalidInput(
+                "the forecast is not finite (degenerate model or overflow)".into(),
+            ));
+        }
         Ok(Forecast {
             predicted_mean,
             var_pred_mean,

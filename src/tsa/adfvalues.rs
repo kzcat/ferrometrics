@@ -7,9 +7,12 @@
 
 use statrs::distribution::{ContinuousCDF, Normal};
 
+use crate::error::{Error, Result};
+
 /// Deterministic terms in the Dickey-Fuller regression
 /// (`regression` argument of `adfuller`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AdfRegression {
     /// `"n"`: no constant, no trend.
     N,
@@ -114,28 +117,38 @@ fn polyval(coef: &[f64], x: f64) -> f64 {
 /// MacKinnon's approximate p-value for an ADF test statistic
 /// (`mackinnonp(teststat, regression, N=1)`).
 ///
-/// Statistics above the table's upper bound give `1.0`, below the lower bound `0.0`.
-pub fn mackinnonp(teststat: f64, regression: AdfRegression) -> f64 {
+/// Statistics above the table's upper bound (including `+inf`) give `1.0`,
+/// below the lower bound (including `-inf`) `0.0`. A NaN statistic is an error.
+pub fn mackinnonp(teststat: f64, regression: AdfRegression) -> Result<f64> {
+    if teststat.is_nan() {
+        return Err(Error::InvalidInput("teststat is NaN".into()));
+    }
     let t = regression.tables();
-    if teststat > t.tau_max {
-        return 1.0;
+    if teststat > t.tau_max || teststat == f64::INFINITY {
+        return Ok(1.0);
     }
     if teststat < t.tau_min {
-        return 0.0;
+        return Ok(0.0);
     }
     let z = if teststat <= t.tau_star {
         polyval(&t.small_p, teststat)
     } else {
         polyval(&t.large_p, teststat)
     };
-    Normal::new(0.0, 1.0).expect("standard normal").cdf(z)
+    Ok(Normal::new(0.0, 1.0).expect("standard normal").cdf(z))
 }
 
 /// MacKinnon (2010) critical values at the 1%, 5% and 10% levels
 /// (`mackinnoncrit(N=1, regression, nobs)`).
 ///
-/// Pass `f64::INFINITY` for `nobs` to get the asymptotic values.
-pub fn mackinnoncrit(regression: AdfRegression, nobs: f64) -> [f64; 3] {
+/// Pass `f64::INFINITY` for `nobs` to get the asymptotic values. `nobs` must
+/// be positive and not NaN.
+pub fn mackinnoncrit(regression: AdfRegression, nobs: f64) -> Result<[f64; 3]> {
+    if nobs.is_nan() || nobs <= 0.0 {
+        return Err(Error::InvalidInput(format!(
+            "nobs must be positive, got {nobs}"
+        )));
+    }
     let t = regression.tables();
     let mut out = [0.0; 3];
     for (o, row) in out.iter_mut().zip(&t.crit) {
@@ -145,5 +158,10 @@ pub fn mackinnoncrit(regression: AdfRegression, nobs: f64) -> [f64; 3] {
             polyval(row, 1.0 / nobs)
         };
     }
-    out
+    if out.iter().any(|v| !v.is_finite()) {
+        return Err(Error::InvalidInput(format!(
+            "critical values are not finite for nobs = {nobs}"
+        )));
+    }
+    Ok(out)
 }
