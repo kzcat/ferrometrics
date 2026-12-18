@@ -1,0 +1,146 @@
+# Findings of the differential harness
+
+Triage log. Verdicts: (a) ferrometrics bug, fixed with a fixture and a test that fails without the
+fix; (b) statsmodels quirk or ill-posed input, handled in the generator or documented;
+(c) rounding noise on an ill-conditioned input, with the measurement that justifies the tolerance.
+A reproducer is `uv run tools/differential/gen.py --seed S --models M --only-index I --out DIR`.
+
+## (a) Bugs in ferrometrics
+
+### 1. `linalg::svd`: nalgebra's SVD is inaccurate, and QR-first variants misjudge rank
+
+Every regression (OLS, WLS, GLS, GLM, AutoReg, SARIMAX start values) goes through `src/linalg.rs`.
+
+* The 4 x 4 triangular factor `R` of a whitened GLS design with condition number 500 (seed 1,
+  `gls` 94) was decomposed by nalgebra's `svd` with `U S V'` missing `R` by 2e-7 relative (5.9e-4
+  absolute on a norm of 2582), moving coefficients in the 6th digit (802339.88 instead of
+  802347.17). The WLS design `diff_wls_svd_accuracy` (seed 1, `wls` 125, n = 45, condition 1.3e3)
+  shows it with 3.8e-7 relative error in `params[0]`.
+* QR first (the previous fix for rank-deficient inputs) puts `sqrt(n) * eps` rounding noise in the
+  zero singular value: `[1, c]` with a constant `c` and n = 351 got a "singular value" of 1.7e-15
+  (relative), above the 1e-15 pinv cut-off, was treated as full rank, and the coefficients came out
+  as -1.7e8 instead of the minimum-norm 6e-3 (`diff_ols_const_collinear`, seed 1, `ols` 1360).
+
+Fix: one-sided Jacobi SVD on the columns of `X` (`jacobi_svd`), accurate to working precision,
+with the singular values of an exactly rank-deficient matrix at rounding level of a column.
+Tests: `tests/parity_regression_diff_linalg.rs` (fixtures `diff_wls_svd_accuracy`,
+`diff_ols_const_collinear`), both fail on the old code.
+
+### 2. Robust F test of a rank-deficient design returned garbage
+
+`RegressionResults::robust_f_test` inverted the covariance of the slopes with `try_inverse`.
+For a rank-deficient design that matrix is singular up to rounding, and the inverse returned
+F = 1.6e16 (n = 83, p = 8, seed 1, `gls` 27) or NaN or a negative F. statsmodels uses `pinv` and
+lowers the number of restrictions to the rank of the covariance. Fix: the same in
+`robust_f_test`. Tests: `diff_ols_hc3_rankdef`, `diff_ols_hac_rankdef` in the same test file.
+
+### 3. GLM: an intermediate scale estimate aborted a fit that statsmodels completes
+
+With `scale="dev"` or `"X2"` the IRLS checked the estimated scale at every iteration. A
+non-canonical link can send one iterate outside the mean's domain (Poisson with the identity link,
+negative mean), the scale of that iterate is negative, and the fit returned an error, while
+statsmodels carries on, converges, and returns a valid fit (seed 1, `glm` 922). Fix: check only
+the scale of the final iterate. Test: `tests/parity_genmod_diff_scale.rs`.
+
+### 4. GLM: robust covariance of a rank-deficient design gave `Err` or NaN depending on noise
+
+The sandwich inverts the observed Hessian with LU. For a rank-deficient design it returned either a
+"singular Hessian" error or, when rounding noise made the matrix invertible, `Ok` with NaN or
+infinite t statistics (seed 1, `glm` 463). Fix: a deterministic error for a robust covariance with a
+rank-deficient design (documented in `Glm::fit_with`; statsmodels returns arbitrary numbers from
+`numpy.linalg.inv` there). Test: `tests/edge_genmod_rank.rs` (40 designs; fails on the old code).
+
+### 5. `adfuller(autolag="t-stat")` failed when a candidate lag fitted exactly
+
+The lag search ran every candidate through a checked regression, so a candidate with no residual
+degrees of freedom made the whole call fail. In statsmodels such a candidate has a NaN t
+statistic, is never "significant", and the search moves to the next smaller lag (seed 1,
+`adfuller` 229, n = 8). Fix: skip the candidate. Test: `tests/parity_tsa_diff_adf.rs`.
+
+### 6. `variance_inflation_factor` accepted `nobs <= ncols` (latent)
+
+The documentation says an error is returned, but the check was missing; the existing edge test
+passed only because the old SVD mis-ranked a degenerate matrix. After fix 1 that test failed, and
+the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/edge_stats.rs`
+(`vif_inputs`, existing).
+
+## (b) Quirks of statsmodels and ill-posed inputs (generator rules and notes)
+
+* `fvalue` of a robust fit raises `ValueError` when the covariance has NaN (HC2/HC3 with leverage 1):
+  recorded as a NaN field (`meta.sm_field_errors`), not as a failed case.
+* Leverage 1 (single-observation cells, small n): the residual is rounding noise and HC2/HC3/ANOVA
+  robust tests are infinite or NaN in theory; the generator marks them gray (regression, stats).
+* Exact fits (`y` in the column space, constant `y` with a constant column): ssr is rounding noise
+  and every ratio of it is meaningless: gray.
+* Collinear up to rounding (`fp`) or singular value ratios in 4e-16..1e-11: the rank decision is
+  made by cut-offs and noise (`design_info`): gray.
+* GLM: statsmodels uses `lstsq(rcond=-1)` for the IRLS step and `pinv(X'X)` for the covariance, so
+  rank-deficient designs follow different paths (gray). Oscillating or non-converged IRLS paths,
+  fits on the boundary of the mean's domain, weights that vanish at the boundary, diverging
+  coefficients: gray. Robust covariance with zero weights is NaN in statsmodels (documented
+  divergence). A null model with an offset is itself fitted by IRLS and may not have converged in
+  statsmodels: the null deviance/likelihood is dropped when it is not the optimum.
+* Tweedie 1 < p < 2 log-likelihood: statsmodels' series gives `inf` for some data and is accurate to
+  1e-6 (existing documented `WRIGHT_BESSEL_LLF_TOL`).
+* Logit/Probit: separation, rare outcomes (<= 5 events), rank deficiency and Newton paths of 20 or
+  more steps: gray. statsmodels' Newton can run to a flat region far from the maximum (probit with
+  one event in 599: statsmodels' reported llf -92.3 is not the likelihood at its own parameters,
+  -747; the true maximum, -215.4, is what ferrometrics returns).
+* ARIMA/SARIMAX: with an integrated model and an innovation variance below 1e-3 the approximate
+  diffuse prior (variance 1e6) costs `eps * 1e6 / sigma2` relative accuracy in the first filter
+  steps in any float64 implementation; non-converged statsmodels fits are gray.
+* Documented rejections the generator marks as `divergence` or `err_ok`: constant series in
+  acf/pacf/kpss/Ljung-Box/AutoReg, `durbin_watson` with fewer than 2 residuals, `ztest` with a
+  `ddof` that leaves no degrees of freedom, `adfuller` with a perfect fit, GLM response outside the
+  family's support, zero WLS weights, `llr_pvalue` NaN with `df_model = 0`.
+
+## (c) Tolerances that depend on the input (all in `tests/differential/common.rs`)
+
+* `cond_tol`: `5e-14 * cond` for closed-form least squares (largest observed R-squared error
+  1.1e-14 * cond at cond 1.3e7).
+* `cond2_tol`: `4e-15 * cond^2` for sandwich covariances. statsmodels forms `(X'X)^-1` for HAC and
+  loses `eps * cond^2`; against a 60-digit mpmath computation (`tools/differential/mpref.py`)
+  statsmodels' HAC bse was off by 4e-4 at cond 2.9e6 and its HC3 bse by 2.5e-5 at cond 1.2e6, while
+  ferrometrics was within 1e-10. The robust F statistic uses the inverse of the sandwich: for
+  cond 2.9e6 statsmodels returned F = 8.1 and another case a negative F where mpmath gives 109 and
+  822 (ferrometrics 111 and 823).
+* Parameters far below the norm of the parameter vector (rank-3 design: `params[1]` 1e-10 of the
+  largest) are only accurate in norm: statsmodels' relative error there was 90%, ferrometrics' 2e-5
+  (mpmath); the t statistics of such parameters get the matching absolute floor.
+* A tolerance above 5% is not applied; the field is skipped and counted in the summary.
+
+## (d) Open: the end-to-end ARIMA/SARIMAX fit can end below statsmodels
+
+Layer 1 (everything evaluated at statsmodels' parameters) agrees. Layer 2 (our own `fit()`) reached
+a lower log-likelihood than statsmodels' fit in 2 of about 400 random cases: SARIMAX (0,2,2), n = 61
+(-476.39 vs -475.84) and ARIMA (1,1,2), n = 44 (-69.50 vs -68.76), both short series where the
+likelihood has more than one local maximum or a ridge. `E2E_LLF` in `tests/differential/tsa.rs` is
+2e-2 for that reason; tightening it needs a better optimizer start or a multi-start fit.
+
+## Run log (release, statsmodels 0.14.6)
+
+Seeds 301-303, 1000 cases per model and seed (3000 per model); ARIMA and SARIMAX seed 11, 200 cases
+each. `pass` counts everything that did not fail; `gray` is a mismatch on an ill-posed input that
+is printed but does not fail; `smError` is the number of cases where statsmodels raised.
+
+| model | cases | failures | gray | smError |
+|---|---|---|---|---|
+| ols | 3000 | 0 | 59 | 0 |
+| wls | 3000 | 0 | 209 | 162 |
+| gls | 3000 | 0 | 46 | 0 |
+| glm | 3000 | 1 | 704 | 378 |
+| logit | 3000 | 0 | 1173 | 565 |
+| probit | 3000 | 0 | 1707 | 350 |
+| durbin_watson, jarque_bera, omni_normtest, ttest_ind, ztest | 3000 each | 0 | 0-268 | 0-257 |
+| het_breuschpagan | 3000 | 0 | 31 | 0 |
+| het_white | 3000 | 0 | 832 | 122 |
+| vif | 3000 | 0 | 76 | 0 |
+| anova (types 1-3, classical and robust) | 3000 | 0 | 175 | 62 |
+| acf, pacf, adfuller, kpss, ljungbox, autoreg | 3000 each | 0 | 0 | 0-950 |
+| arima | 200 | 0 | 6 | 19 |
+| sarimax | 200 | 0 | 10 | 3 |
+| formula | 3000 | 0 | 0 | 288 |
+
+The single failure left: GLM gaussian / inverse-power link / HC2 (seed 302, index 423), n = 36,
+near-collinear design: bse differs by 4.9e-3 although the design condition number is 71 (the near
+collinear column is 3e-6 from a combination of the others). Not analysed further.

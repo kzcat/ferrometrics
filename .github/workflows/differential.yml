@@ -1,0 +1,68 @@
+name: Differential tests
+
+# Randomized comparison with statsmodels (tools/differential, tests/differential.rs).
+# Nightly and on demand only: it is deliberately NOT part of the pull request checks.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Seed (default: date-based, YYYYMMDD)"
+        required: false
+        default: ""
+      cases:
+        description: "Cases per model"
+        required: false
+        default: "400"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v5
+      - name: Pick the seed
+        id: seed
+        run: |
+          if [ -n "${{ github.event.inputs.seed }}" ]; then
+            echo "seed=${{ github.event.inputs.seed }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "seed=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "cases=${{ github.event.inputs.cases || '400' }}" >> "$GITHUB_OUTPUT"
+      - name: Generate statsmodels reference data
+        run: |
+          uv run tools/differential/gen.py \
+            --seed "${{ steps.seed.outputs.seed }}" \
+            --cases "${{ steps.seed.outputs.cases }}" \
+            --out "$RUNNER_TEMP/diff"
+      - name: Compare ferrometrics with statsmodels
+        env:
+          FERROMETRICS_DIFF_DIR: ${{ runner.temp }}/diff
+          FERROMETRICS_DIFF_REPORT: ${{ runner.temp }}/diff-report/report.txt
+        run: |
+          mkdir -p "$RUNNER_TEMP/diff-report"
+          cargo test --release --test differential -- --nocapture
+      - name: Upload the mismatch report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: differential-report-${{ steps.seed.outputs.seed }}
+          path: ${{ runner.temp }}/diff-report/
+          if-no-files-found: ignore
+      - name: Upload the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: differential-inputs-${{ steps.seed.outputs.seed }}
+          path: ${{ runner.temp }}/diff/
+          retention-days: 7

@@ -1,0 +1,209 @@
+//! GLM (all families and links, offset, exposure, weights, scale, HC/HAC).
+
+use ferrometrics::Error;
+use ferrometrics::genmod::{CovType, Family, FitOptions, Glm, HacKernel, Link, Scale};
+use serde_json::Value;
+
+use super::common::{Case, Handler, Out, clamp_tol, cond_tol, cond2_tol, max_abs, parse_f64};
+
+pub const HANDLERS: &[(&str, Handler)] = &[("glm", glm)];
+
+fn link_of(spec: &Value) -> Link {
+    match spec["name"].as_str().unwrap() {
+        "identity" => Link::Identity,
+        "log" => Link::Log,
+        "logit" => Link::Logit,
+        "probit" => Link::Probit,
+        "inverse_power" => Link::InversePower,
+        "sqrt" => Link::Sqrt,
+        "inverse_squared" => Link::InverseSquared,
+        "logc" => Link::LogC,
+        "cauchy" => Link::Cauchy,
+        "cloglog" => Link::CLogLog,
+        "loglog" => Link::LogLog,
+        "power" => Link::Power(parse_f64(&spec["power"])),
+        "nbinom" => Link::NegativeBinomial(parse_f64(&spec["alpha"])),
+        other => panic!("unknown link {other}"),
+    }
+}
+
+fn family_of(spec: &Value) -> Family {
+    match spec["name"].as_str().unwrap() {
+        "gaussian" => Family::Gaussian,
+        "binomial" => Family::Binomial,
+        "poisson" => Family::Poisson,
+        "gamma" => Family::Gamma,
+        "inversegaussian" => Family::InverseGaussian,
+        "negativebinomial" => Family::negative_binomial(parse_f64(&spec["alpha"])),
+        "tweedie" => Family::Tweedie {
+            var_power: parse_f64(&spec["var_power"]),
+            eql: spec["eql"].as_bool().unwrap_or(false),
+        },
+        other => panic!("unknown family {other}"),
+    }
+}
+
+fn cov_of(c: &Case) -> CovType {
+    match c.str("cov_type") {
+        "nonrobust" => CovType::NonRobust,
+        "HC0" => CovType::Hc0,
+        "HC1" => CovType::Hc1,
+        "HC2" => CovType::Hc2,
+        "HC3" => CovType::Hc3,
+        "HAC" => {
+            let kw = c.get("cov_kwds");
+            CovType::Hac {
+                maxlags: kw["maxlags"].as_u64().unwrap() as usize,
+                use_correction: kw["use_correction"].as_bool().unwrap_or(false),
+                kernel: match kw["kernel"].as_str() {
+                    Some("uniform") => HacKernel::Uniform,
+                    _ => HacKernel::Bartlett,
+                },
+            }
+        }
+        other => panic!("unknown cov_type {other}"),
+    }
+}
+
+fn scale_of(c: &Case) -> Scale {
+    match c.get("scale") {
+        Value::Null => Scale::Default,
+        Value::String(s) if s == "X2" => Scale::X2,
+        Value::String(s) if s == "dev" => Scale::Dev,
+        v => Scale::Fixed(parse_f64(v)),
+    }
+}
+
+fn glm(c: &Case) -> Result<Out, Error> {
+    let x = c.matrix("x");
+    let family = family_of(c.get("family"));
+    let mut model = if c.has("successes") {
+        Glm::binomial_counts(&c.dvec("successes"), &c.dvec("failures"), x)?
+    } else {
+        Glm::new(c.dvec("y"), x, family)?
+    };
+    if c.has("link") {
+        model = model.link(link_of(c.get("link")))?;
+    }
+    if c.has("offset") {
+        model = model.offset(c.dvec("offset"))?;
+    }
+    if c.has("exposure") {
+        model = model.exposure(&c.dvec("exposure"))?;
+    }
+    if c.has("freq_weights") {
+        model = model.freq_weights(c.dvec("freq_weights"))?;
+    }
+    if c.has("var_weights") {
+        model = model.var_weights(c.dvec("var_weights"))?;
+    }
+    let opts = FitOptions::new().cov_type(cov_of(c)).scale(scale_of(c));
+    let res = model.fit_with(&opts)?;
+    let cond = c.meta_f64("cond").unwrap_or(1.0);
+    // IRLS stops when the deviance changes by less than 1e-8. If the two implementations stop
+    // one iteration apart (rounding decides which side of the threshold they are on), their
+    // parameters differ by the error of the earlier iterate, up to ~1e-4 (the deviance is
+    // quadratic around the optimum, so a change of 1e-8 means a parameter error up to about
+    // sqrt(1e-8)). More than one iteration apart is a real difference.
+    let sm_iter = c
+        .expected
+        .as_ref()
+        .and_then(|e| e["iterations"].as_str())
+        .and_then(|s| s.parse::<f64>().ok());
+    let one_apart = sm_iter.is_some_and(|k| (k - res.iterations as f64).abs() == 1.0);
+    // IRLS stops when the deviance changes by less than 1e-8; the contraction rate near the optimum
+    // is close to 1 for non-canonical links, so two implementations that stop at the same iteration
+    // can still differ by ~1e-7 in the parameters (observed: 1e-7 in params, 1.4e-5 in a t statistic
+    // near 0, NB with the sqrt link, cond 3.7) because their iterates differ in the last bits.
+    let base = if one_apart { 1e-4 } else { 1e-6 };
+    let tol = clamp_tol(cond_tol(cond).max(base));
+    // The sandwich uses the inverse of the observed Hessian: statsmodels (and so the
+    // reference) loses `cond^2 * eps` digits there, like the HAC covariance of OLS.
+    let robust = cov_of(c) != CovType::NonRobust;
+    let tol_cov = if robust {
+        // IRLS adds its own noise to the `cond^2 * eps` of the Hessian inverse: allow ten times
+        // the factor used for OLS (largest observed ratio of the difference to cond^2: 1e-14).
+        clamp_tol((10.0 * cond2_tol(cond)).max(base))
+    } else {
+        tol
+    };
+    // A sandwich estimated with four or fewer residual degrees of freedom is dominated by single
+    // observations (leverages near 1); observed 20% differences at n = 6, p = 2, so skip it.
+    let tol_cov = if robust && res.df_resid <= 4.0 {
+        f64::INFINITY
+    } else {
+        tol_cov
+    };
+    // p-values in the tail: d ln p / d t = -t, so a relative error in t becomes `t^2` times that in p.
+    let tmax = max_abs(res.tvalues.as_slice());
+    let tol_p = clamp_tol(tol_cov * (1.0 + tmax * tmax));
+    // Tweedie 1 < p < 2 without `eql`: statsmodels evaluates the log-likelihood series with
+    // `scipy.special.wright_bessel`, whose accuracy limits it to 1e-6 (see
+    // tests/parity_genmod_glm_families.rs, WRIGHT_BESSEL_LLF_TOL).
+    let wright = matches!(family, Family::Tweedie { var_power, eql: false } if var_power > 1.0 && var_power < 2.0);
+    let tol_llf = if wright { tol.max(1e-6) } else { tol };
+    let (lo, hi) = res.conf_int(c.f64("alpha"))?;
+    let ci_abs: Vec<f64> = res
+        .params
+        .iter()
+        .zip(res.bse.iter())
+        .map(|(b, se)| tol_cov * (b.abs() + 2.0 * se.abs()))
+        .collect();
+    let pmax = max_abs(res.params.as_slice());
+    let mut o = Out::new();
+    // The stopping rule (deviance change < 1e-8, absolute) limits the absolute accuracy of
+    // coefficients that are close to zero.
+    o.push_abs(
+        "params",
+        res.params.iter().copied(),
+        tol,
+        (tol * pmax).max(1e-8),
+    )
+    .push("bse", res.bse.iter().copied(), tol_cov)
+    .push("tvalues", res.tvalues.iter().copied(), tol_cov)
+    // t = b / se with b only accurate to 1e-8 absolute (see params).
+    .with_abs_each(
+        res.bse
+            .iter()
+            .map(|se| if *se > 0.0 { 1e-8 / se } else { 0.0 })
+            .collect(),
+    )
+    .push_abs("pvalues", res.pvalues.iter().copied(), tol_p, 1e-12)
+    .push("conf_int_lower", lo.iter().copied(), tol_cov)
+    .with_abs_each(ci_abs.clone())
+    .push("conf_int_upper", hi.iter().copied(), tol_cov)
+    .with_abs_each(ci_abs)
+    .matrix("cov_params", &res.cov_params, tol_cov)
+    .push("fittedvalues", res.fittedvalues.iter().copied(), tol);
+    for (name, v) in [
+        ("llf", res.llf),
+        ("llnull", res.llnull),
+        ("aic", res.aic),
+        ("bic", res.bic),
+        ("bic_llf", res.bic_llf),
+        ("bic_deviance", res.bic_deviance),
+        ("deviance", res.deviance),
+        ("null_deviance", res.null_deviance),
+        ("pearson_chi2", res.pearson_chi2),
+        ("scale", res.scale),
+    ] {
+        // Likelihoods are sums of terms of either sign: floor at the size of the null model's.
+        let t = if matches!(name, "llf" | "llnull" | "aic" | "bic_llf") {
+            tol_llf
+        } else {
+            tol
+        };
+        o.push_abs(name, [v], t, t * (res.llnull.abs() + res.llf.abs()));
+    }
+    o.scalar("df_model", res.df_model, 0.0)
+        .scalar("df_resid", res.df_resid, 0.0)
+        .scalar("nobs", res.nobs, 1e-12)
+        .scalar("converged", f64::from(u8::from(res.converged)), 0.0)
+        .push_abs("iterations", [res.iterations as f64], 0.0, 1.0);
+    let e = c.expected.as_ref().unwrap_or(&Value::Null);
+    o.notes.push(format!(
+        "rust converged={} iterations={}; statsmodels converged={} iterations={}",
+        res.converged, res.iterations, e["converged"], e["iterations"]
+    ));
+    Ok(o)
+}

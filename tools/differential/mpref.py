@@ -1,0 +1,95 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["mpmath", "numpy"]
+# ///
+"""High-precision reference for linear-regression cases (OLS/WLS/GLS, full-rank designs).
+
+Used to decide who is right when ferrometrics and statsmodels disagree on an
+ill-conditioned design:
+
+    uv run tools/differential/mpref.py <dir>/ols.jsonl <line-number>
+
+Prints params / bse (for the case's cov_type) at 60 digits next to statsmodels'
+recorded values. Not part of the nightly run.
+"""
+import json
+import sys
+
+import mpmath as mp
+
+mp.mp.dps = 60
+
+
+def M(rows):
+    return mp.matrix([[mp.mpf(v) for v in r] for r in rows])
+
+
+def main(path, line):
+    with open(path) as fh:
+        for i, l in enumerate(fh, 1):
+            if i == line:
+                c = json.loads(l)
+                break
+    inp, ex = c["input"], c["expected"]
+    X = M(inp["x"])
+    y = mp.matrix([mp.mpf(v) for v in inp["y"]])
+    n, k = X.rows, X.cols
+    model = c["kind"].split("-")[0]
+    if model == "wls":
+        sw = [mp.sqrt(mp.mpf(w)) for w in inp["weights"]]
+        X = mp.matrix([[X[i, j] * sw[i] for j in range(k)] for i in range(n)])
+        y = mp.matrix([y[i] * sw[i] for i in range(n)])
+    elif model == "gls":
+        S = M(inp["sigma"])
+        L = mp.cholesky(S)
+        Li = L ** -1
+        X, y = Li * X, Li * y
+    XtXi = (X.T * X) ** -1
+    beta = XtXi * (X.T * y)
+    e = y - X * beta
+    ct = inp["cov_type"]
+    if ct == "nonrobust":
+        scale = sum(v * v for v in e) / (n - k)
+        cov = XtXi * scale
+    else:
+        H = [sum(X[i, j] * (XtXi * X[i, :].T)[j] for j in range(k)) for i in range(n)]
+        if ct.startswith("hc"):
+            p = int(ct[2])
+            w = [e[i] ** 2 / (1 if p < 2 else (1 - H[i]) ** (p - 1)) * (mp.mpf(n) / (n - k) if p == 1 else 1) for i in range(n)]
+            if p == 2:
+                w = [e[i] ** 2 / (1 - H[i]) for i in range(n)]
+            if p == 3:
+                w = [e[i] ** 2 / (1 - H[i]) ** 2 for i in range(n)]
+            if p == 0:
+                w = [e[i] ** 2 for i in range(n)]
+            if p == 1:
+                w = [e[i] ** 2 * mp.mpf(n) / (n - k) for i in range(n)]
+            S = X.T * mp.diag(w) * X
+        else:
+            L_ = int(inp["maxlags"])
+            xu = mp.matrix([[X[i, j] * e[i] for j in range(k)] for i in range(n)])
+            S = xu.T * xu
+            for lag in range(1, min(L_, n - 1) + 1):
+                wt = 1 - mp.mpf(lag) / (L_ + 1)
+                G = xu[lag:, :].T * xu[: n - lag, :]
+                S += wt * (G + G.T)
+            if inp["use_correction"]:
+                S *= mp.mpf(n) / (n - k)
+        cov = XtXi * S * XtXi
+    # robust F test of all slopes (only when there is an explicit constant column or none)
+    const_idx = [j for j in range(k) if all(X[i, j] == X[0, j] for i in range(n)) and X[0, j] != 0] if model == "ols" else []
+    idx = [j for j in range(k) if j not in const_idx[:1]]
+    if idx and ct != "nonrobust":
+        b = mp.matrix([beta[j] for j in idx])
+        V = mp.matrix([[cov[i, j] for j in idx] for i in idx])
+        F = (b.T * (V ** -1) * b)[0] / len(idx)
+        print("fvalue", mp.nstr(F, 15), ex["fvalue"], "(slopes only; valid for OLS with explicit constant or no constant)")
+    print("param  truth | statsmodels | rust(see report)")
+    for j in range(k):
+        print(j, "params", mp.nstr(beta[j], 15), ex["params"][j] if isinstance(ex["params"], list) else ex["params"])
+    for j in range(k):
+        print(j, "bse   ", mp.nstr(mp.sqrt(cov[j, j]), 15), ex["bse"][j])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], int(sys.argv[2]))

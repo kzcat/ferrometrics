@@ -1,0 +1,423 @@
+//! Time series: acf, pacf, adfuller, kpss, Ljung-Box, AutoReg.
+
+use ferrometrics::Error;
+use ferrometrics::tsa::{
+    AcfOptions, AdfRegression, AutoLag, AutoReg, KpssLags, KpssRegression, LjungBoxLags,
+    PacfMethod, Trend, acf, acorr_ljungbox, adfuller, kpss, pacf,
+};
+use serde_json::Value;
+
+use super::common::{Case, Handler, Out, TOL, clamp_tol, max_abs};
+
+pub const HANDLERS: &[(&str, Handler)] = &[
+    ("acf", acf_h),
+    ("pacf", pacf_h),
+    ("adfuller", adf_h),
+    ("kpss", kpss_h),
+    ("ljungbox", lb_h),
+    ("autoreg", ar_h),
+    ("arima", ss_h),
+    ("sarimax", ss_h),
+];
+
+/// Autocovariances and everything computed from them take the mean out first: the error of a
+/// series with a large mean relative to its spread grows like `eps * (mean / sd)^2`.
+fn series_tol(x: &[f64]) -> f64 {
+    let n = x.len() as f64;
+    let mean = x.iter().sum::<f64>() / n;
+    let sd = (x.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
+    if sd > 0.0 {
+        (TOL * (1.0 + (mean / sd).powi(2))).min(0.5)
+    } else {
+        TOL
+    }
+}
+
+fn opt_usize(c: &Case, k: &str) -> Option<usize> {
+    c.opt_usize(k)
+}
+
+fn acf_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let tol = clamp_tol(series_tol(&x));
+    let mut opts = AcfOptions::new()
+        .adjusted(c.bool("adjusted"))
+        .bartlett_confint(c.bool("bartlett_confint"));
+    opts.nlags = opt_usize(c, "nlags");
+    opts.alpha = c.opt_f64("alpha");
+    let r = acf(&x, &opts)?;
+    let mut o = Out::new();
+    o.push("acf", r.acf.iter().copied(), tol);
+    if let Some(ci) = &r.confint {
+        o.push("ci_lower", ci.iter().map(|p| p.0), tol);
+        o.push("ci_upper", ci.iter().map(|p| p.1), tol);
+    }
+    Ok(o)
+}
+
+fn pacf_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let method = match c.str("method") {
+        "ywadjusted" => PacfMethod::YwAdjusted,
+        "ywm" => PacfMethod::YwMle,
+        "ols" => PacfMethod::Ols,
+        "ols-inefficient" => PacfMethod::OlsInefficient,
+        "ols-adjusted" => PacfMethod::OlsAdjusted,
+        m => panic!("method {m}"),
+    };
+    let r = pacf(&x, opt_usize(c, "nlags"), method, c.opt_f64("alpha"))?;
+    // OLS-based methods solve a regression per lag: condition numbers of lagged designs
+    // amplify the difference; Yule-Walker ones are closed-form recursions.
+    let tol = clamp_tol(
+        series_tol(&x)
+            * if c.str("method").starts_with("ols") {
+                10.0
+            } else {
+                1.0
+            },
+    );
+    let mut o = Out::new();
+    o.push("pacf", r.pacf.iter().copied(), tol);
+    if let Some(ci) = &r.confint {
+        o.push("ci_lower", ci.iter().map(|p| p.0), tol);
+        o.push("ci_upper", ci.iter().map(|p| p.1), tol);
+    }
+    Ok(o)
+}
+
+fn adf_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let reg = match c.str("regression") {
+        "n" => AdfRegression::N,
+        "c" => AdfRegression::C,
+        "ct" => AdfRegression::Ct,
+        _ => AdfRegression::Ctt,
+    };
+    let autolag = match c.get("autolag").as_str() {
+        None => None,
+        Some("AIC") => Some(AutoLag::Aic),
+        Some("BIC") => Some(AutoLag::Bic),
+        Some(_) => Some(AutoLag::TStat),
+    };
+    let r = adfuller(&x, opt_usize(c, "maxlag"), reg, autolag)?;
+    let tol = clamp_tol(series_tol(&x) * 10.0);
+    let mut o = Out::new();
+    // The p-value is a smooth function of the statistic with slope up to ~1.
+    o.scalar("adfstat", r.adfstat, tol)
+        .push_abs("pvalue", [r.pvalue], tol, 1e-12)
+        .scalar("usedlag", r.usedlag as f64, 0.0)
+        .scalar("nobs", r.nobs as f64, 0.0)
+        .push("crit", r.critical_values.iter().copied(), TOL);
+    if let Some(ic) = r.icbest {
+        o.scalar("icbest", ic, tol);
+    }
+    Ok(o)
+}
+
+fn kpss_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let reg = if c.str("regression") == "c" {
+        KpssRegression::C
+    } else {
+        KpssRegression::Ct
+    };
+    let nl = match c.get("nlags") {
+        Value::String(s) if s == "auto" => KpssLags::Auto,
+        Value::String(s) if s == "legacy" => KpssLags::Legacy,
+        v => KpssLags::Fixed(v.as_u64().unwrap() as usize),
+    };
+    let r = kpss(&x, reg, nl)?;
+    let tol = clamp_tol(series_tol(&x) * 10.0);
+    let mut o = Out::new();
+    o.scalar("stat", r.stat, tol)
+        .push_abs("pvalue", [r.pvalue], tol, 1e-12)
+        .scalar("lags", r.lags as f64, 0.0)
+        .push("crit", r.crit.iter().copied(), TOL);
+    Ok(o)
+}
+
+fn lb_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let lags = match c.str("mode") {
+        "default" => LjungBoxLags::Default,
+        "int" => LjungBoxLags::UpTo(c.usize("lags")),
+        "list" => LjungBoxLags::List(
+            c.get("lags")
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as usize)
+                .collect(),
+        ),
+        "period" => LjungBoxLags::Period(c.usize("period")),
+        _ => LjungBoxLags::Auto,
+    };
+    let r = acorr_ljungbox(&x, &lags, c.bool("boxpierce"), c.usize("model_df"))?;
+    let tol = clamp_tol(series_tol(&x) * 10.0);
+    let mut o = Out::new();
+    o.push("lags", r.lags.iter().map(|l| *l as f64), 0.0).push(
+        "lb_stat",
+        r.lb_stat.iter().copied(),
+        tol,
+    );
+    let pmax = max_abs(&r.lb_stat);
+    o.push_abs(
+        "lb_pvalue",
+        r.lb_pvalue.iter().copied(),
+        clamp_tol(tol * (1.0 + pmax)),
+        1e-300,
+    );
+    if let (Some(s), Some(p)) = (&r.bp_stat, &r.bp_pvalue) {
+        o.push("bp_stat", s.iter().copied(), tol);
+        o.push_abs(
+            "bp_pvalue",
+            p.iter().copied(),
+            clamp_tol(tol * (1.0 + pmax)),
+            1e-300,
+        );
+    }
+    Ok(o)
+}
+
+fn ar_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let trend = match c.str("trend") {
+        "n" => Trend::N,
+        "c" => Trend::C,
+        "t" => Trend::T,
+        _ => Trend::Ct,
+    };
+    let mut model = match c.get("lags") {
+        Value::Array(a) => {
+            let lags: Vec<usize> = a.iter().map(|v| v.as_u64().unwrap() as usize).collect();
+            AutoReg::with_lags(&x, &lags, trend)?
+        }
+        v => AutoReg::new(&x, v.as_u64().unwrap() as usize, trend)?,
+    };
+    if let Some(h) = opt_usize(c, "hold_back") {
+        model = model.hold_back(h)?;
+    }
+    let r = model.fit()?;
+    let steps = c.usize("steps");
+    let tol = clamp_tol(series_tol(&x) * 10.0);
+    let (lo, hi) = r.conf_int(0.05)?;
+    let pmax = max_abs(r.params.as_slice());
+    let ymax = max_abs(&x);
+    let mut o = Out::new();
+    o.push_abs("params", r.params.iter().copied(), tol, tol * pmax)
+        .push("bse", r.bse.iter().copied(), tol)
+        .push_abs(
+            "pvalues",
+            r.pvalues.iter().copied(),
+            clamp_tol(tol * 100.0),
+            1e-12,
+        )
+        .push("conf_int_lower", lo.iter().copied(), tol)
+        .with_abs_each(
+            r.params
+                .iter()
+                .zip(r.bse.iter())
+                .map(|(b, s)| tol * (b.abs() + 2.0 * s))
+                .collect(),
+        )
+        .push("conf_int_upper", hi.iter().copied(), tol)
+        .with_abs_each(
+            r.params
+                .iter()
+                .zip(r.bse.iter())
+                .map(|(b, s)| tol * (b.abs() + 2.0 * s))
+                .collect(),
+        )
+        .scalar("llf", r.llf, tol)
+        .scalar("aic", r.aic, tol)
+        .scalar("bic", r.bic, tol)
+        .scalar("hqic", r.hqic, tol)
+        .scalar("sigma2", r.sigma2, tol)
+        .scalar("nobs", r.nobs as f64, 0.0)
+        .scalar("df_model", r.df_model as f64, 0.0)
+        .scalar("df_resid", r.df_resid as f64, 0.0)
+        // fitted and predicted values are accurate relative to the size of the series
+        .push_abs(
+            "fittedvalues",
+            r.fittedvalues.iter().copied(),
+            tol,
+            tol * ymax,
+        )
+        .push_abs(
+            "forecast",
+            r.forecast(steps)?.iter().copied(),
+            tol,
+            tol * ymax,
+        )
+        .push_abs(
+            "predict",
+            r.predict(0, x.len() + steps - 1)?.iter().copied(),
+            tol,
+            tol * ymax,
+        );
+    Ok(o)
+}
+
+// ------------------------------------------------------------------ ARIMA / SARIMAX
+
+use ferrometrics::tsa::{Arima, Sarimax, SarimaxResults};
+
+fn sm_trend(s: &str) -> Trend {
+    match s {
+        "n" => Trend::N,
+        "c" => Trend::C,
+        "t" => Trend::T,
+        _ => Trend::Ct,
+    }
+}
+
+/// Per-observation values in models with more than one diffuse state (seasonal differencing or
+/// d >= 2): the approximate diffuse prior (variance 1e6) makes the early filter steps
+/// ill-conditioned, and any two float64 implementations differ there by rounding alone
+/// (see `DIFFUSE_OBS_ABS` in tests/parity_tsa_arima.rs, checked against mpmath).
+const DIFFUSE_OBS_ABS: f64 = 1e-6;
+/// Strict layer: same likelihood, same parameters, so only rounding differs.
+const STRICT: f64 = 1e-7;
+/// Log-likelihood of Rust's own fit may be below the better statsmodels fit by this much
+/// (relative): the optimizers stop at slightly different points of a flat likelihood.
+///
+/// Not 1e-6 as in `parity_tsa_arima.rs`, which has hand-picked well-behaved series: on random
+/// short series (n < 100, MA(2) with d = 2, ARMA(2,2)) L-BFGS-B ends on a different point of a
+/// ridge or in a different local maximum. Observed gaps to statsmodels' fit: 1.1e-3 (SARIMAX
+/// (0,2,2), n = 61, -476.39 vs -475.84) and 1.1e-2 (ARIMA(1,1,2), n = 44, -69.50 vs -68.76) in
+/// 2 of 400 cases. That is an open optimizer weakness (see tools/differential/findings), not a
+/// likelihood discrepancy: layer 1 evaluates the same likelihood at statsmodels' parameters.
+/// This bound only catches fits that are far off.
+const E2E_LLF: f64 = 2e-2;
+/// Against the tight fit: see `llf_gap_tight` in `ss_h`.
+const E2E_TIGHT: f64 = E2E_LLF;
+
+fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
+    let x = c.vec("x");
+    let o = c.vec("order");
+    let so = c.vec("seasonal_order");
+    let order = (o[0] as usize, o[1] as usize, o[2] as usize);
+    let sorder = (
+        so[0] as usize,
+        so[1] as usize,
+        so[2] as usize,
+        so[3] as usize,
+    );
+    let exog = c.has("exog").then(|| c.matrix("exog"));
+    let trend = c.get("trend").as_str().map(sm_trend);
+    let conc = c.bool("concentrate_scale");
+    if c.str("cls") == "ARIMA" {
+        let mut m = Arima::new(&x, order, sorder, trend)?.concentrate_scale(conc);
+        if let Some(e) = &exog {
+            m = m.with_exog(e)?;
+        }
+        Ok(m.model().clone())
+    } else {
+        let mut m = Sarimax::new(&x, order, sorder, trend.unwrap_or(Trend::N))?
+            .concentrate_scale(conc)
+            .enforce_stationarity(c.bool("enforce"))
+            .enforce_invertibility(c.bool("enforce"));
+        if let Some(e) = &exog {
+            m = m.with_exog(e)?;
+        }
+        Ok(m)
+    }
+}
+
+fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error> {
+    let burn = c.meta["burn"].as_u64().unwrap_or(0);
+    let integrated = c.meta["integration"].as_u64().unwrap_or(0) > 0;
+    let obs_abs = if burn > 1 || integrated {
+        DIFFUSE_OBS_ABS
+    } else {
+        1e-10
+    };
+    let tol = STRICT;
+    // OPG standard errors: the cross-product of numerical scores is inverted, so a nearly
+    // unidentified model (ARMA roots that almost cancel: standard errors far above 1) amplifies the
+    // scores' error by about bse^2. statsmodels' own scores are only accurate to ~1e-5 relative
+    // (see PVALUE_TOL in tests/parity_tsa_arima.rs). At parameters that are not a maximum of the
+    // likelihood (statsmodels' default fit stopped early) the OPG is not a Hessian estimate at all
+    // and agrees only loosely.
+    let bse_max = r.bse.iter().fold(0.0_f64, |m, b| m.max(b.abs()));
+    let stopped_early =
+        c.f64("sm_best_llf") - c.f64("sm_default_llf") > 1e-6 * c.f64("sm_best_llf").abs();
+    // A standard error below 5e-3 for an ARMA coefficient means a likelihood so sharply peaked that
+    // the AR polynomial sits on the edge of the stationary region, where the filter is
+    // ill-conditioned (observed: bse 1e-3, statsmodels and ferrometrics 5e-3 apart).
+    let bse_min = r.bse.iter().fold(f64::INFINITY, |m, b| m.min(b.abs()));
+    let bse_tol = clamp_tol(if stopped_early || bse_min < 5e-3 {
+        1e-2
+    } else {
+        3e-5 * (1.0 + bse_max * bse_max)
+    });
+    o.scalar("llf", r.llf, tol)
+        .scalar("aic", r.aic, tol)
+        .scalar("bic", r.bic, tol)
+        .scalar("hqic", r.hqic, tol)
+        .scalar("nobs_effective", r.nobs_effective as f64, 0.0)
+        .push_abs("bse", r.bse.iter().copied(), bse_tol, 1e-10)
+        .push_abs("resid", r.resid.iter().copied(), tol, obs_abs);
+    let steps = c.usize("steps");
+    let fc = if c.has("exog_future") {
+        r.get_forecast_exog(steps, &c.matrix("exog_future"))?
+    } else {
+        r.get_forecast(steps)?
+    };
+    let (lo, hi) = fc.conf_int(0.05)?;
+    o.push_abs(
+        "forecast_mean",
+        fc.predicted_mean.iter().copied(),
+        tol,
+        1e-10,
+    )
+    .push_abs("forecast_var", fc.var_pred_mean.iter().copied(), tol, 1e-10)
+    .push_abs("forecast_lower", lo.iter().copied(), tol, 1e-10)
+    .push_abs("forecast_upper", hi.iter().copied(), tol, 1e-10);
+    Ok(())
+}
+
+fn ss_h(c: &Case) -> Result<Out, Error> {
+    let m = sarimax_model(c)?;
+    let mut o = Out::new();
+    if !c.has("sm_params") {
+        // statsmodels could not fit: all we can ask is that the model builds and fits or errs
+        m.fit()?;
+        return Ok(o);
+    }
+    let params = c.vec("sm_params");
+    // Layer 1, strict: everything evaluated at statsmodels' own parameters.
+    let r = m.results_at(&params)?;
+    results_fields(c, &r, &mut o)?;
+    o.push_abs(
+        "loglikeobs",
+        m.loglikeobs(&params)?.iter().copied(),
+        STRICT,
+        if c.meta["burn"].as_u64().unwrap_or(0) > 1
+            || c.meta["integration"].as_u64().unwrap_or(0) > 0
+        {
+            DIFFUSE_OBS_ABS
+        } else {
+            1e-10
+        },
+    );
+    // Layer 2, loose: our own fit must reach a log-likelihood at least as high as statsmodels'
+    // default fit (the thing it is compared with), up to E2E_LLF, and not be catastrophically
+    // below the tight complex-step fit (E2E_TIGHT: statsmodels' own default fit is up to that far
+    // from it on flat likelihoods). Parameters are not compared: a flat likelihood ridge makes
+    // them differ while the likelihood agrees.
+    let fit = m.fit()?;
+    let gap = |reference: f64| ((reference - fit.llf) / reference.abs().max(1.0)).max(0.0);
+    o.push_abs("llf_gap", [gap(c.f64("sm_default_llf"))], 0.0, E2E_LLF);
+    if !c.meta_bool("sm_tight_inconsistent") {
+        o.push_abs("llf_gap_tight", [gap(c.f64("sm_best_llf"))], 0.0, E2E_TIGHT);
+    }
+    o.notes.push(format!(
+        "rust fit llf {} converged {}; statsmodels default llf {} tight llf {}",
+        fit.llf,
+        fit.converged,
+        c.f64("sm_default_llf"),
+        c.f64("sm_best_llf")
+    ));
+    Ok(o)
+}

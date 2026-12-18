@@ -1,0 +1,315 @@
+"""GLM: every family and link, offset, exposure, freq/var weights, scale options, HC/HAC."""
+import numpy as np
+import statsmodels.api as sm
+
+from common import Skip, collect_fields, design_info, draw_n, make_design, run_sm
+from models.regression import draw_p
+
+F = sm.families
+L = F.links
+
+LINK_CLASSES = {
+    "identity": L.Identity, "log": L.Log, "logit": L.Logit, "probit": L.Probit,
+    "inverse_power": L.InversePower, "sqrt": L.Sqrt, "inverse_squared": L.InverseSquared,
+    "logc": L.LogC, "cauchy": L.Cauchy, "cloglog": L.CLogLog, "loglog": L.LogLog,
+}
+
+# links allowed per family, as in statsmodels (`family.links`)
+POWER_CLASS = ["log", "identity", "sqrt", "inverse_power", "inverse_squared", "power"]
+ALLOWED = {
+    "gaussian": ["identity", "log", "inverse_power"],
+    "gamma": ["inverse_power", "log", "identity"],
+    "binomial": ["logit", "probit", "cauchy", "log", "logc", "cloglog", "loglog", "identity"],
+    "poisson": ["log", "identity", "sqrt"],
+    "inversegaussian": ["inverse_squared", "inverse_power", "identity", "log"],
+    "negativebinomial": ["log", "cloglog", "nbinom"] + POWER_CLASS,
+    "tweedie": POWER_CLASS,
+}
+DEFAULT_LINK = {"gaussian": "identity", "gamma": "inverse_power", "binomial": "logit", "poisson": "log",
+                "inversegaussian": "inverse_squared", "negativebinomial": "log", "tweedie": "log"}
+
+
+def make_link(spec):
+    if spec["name"] == "power":
+        return L.Power(spec["power"])
+    if spec["name"] == "nbinom":
+        return L.NegativeBinomial(spec["alpha"])
+    return LINK_CLASSES[spec["name"]]()
+
+
+def make_family(spec, link):
+    lk = make_link(link) if link else None
+    n = spec["name"]
+    if n == "gaussian":
+        return F.Gaussian(lk)
+    if n == "binomial":
+        return F.Binomial(lk)
+    if n == "poisson":
+        return F.Poisson(lk)
+    if n == "gamma":
+        return F.Gamma(lk)
+    if n == "inversegaussian":
+        return F.InverseGaussian(lk)
+    if n == "negativebinomial":
+        return F.NegativeBinomial(lk, alpha=spec["alpha"])
+    return F.Tweedie(lk, var_power=spec["var_power"], eql=spec.get("eql", False))
+
+
+def draw_spec(rng):
+    name = str(rng.choice(list(ALLOWED), p=[0.12, 0.14, 0.2, 0.18, 0.08, 0.14, 0.14]))
+    fam = {"name": name}
+    if name == "negativebinomial":
+        fam["alpha"] = float(rng.choice([0.1, 0.5, 1.0, 1.7, 10 ** rng.uniform(-2, 1)]))
+    if name == "tweedie":
+        fam["var_power"] = float(rng.choice([1.0, 1.2, 1.5, 1.8, 2.0, 2.5, 3.0, rng.uniform(1.05, 1.95), 0.0]))
+        fam["eql"] = bool(rng.random() < 0.25 and 1.0 <= fam["var_power"] <= 2.0)
+    link = None
+    if rng.random() < 0.6:
+        lname = str(rng.choice(ALLOWED[name]))
+        link = {"name": lname}
+        if lname == "power":
+            link["power"] = float(rng.choice([0.3, 0.5, 2.0, -0.5, -1.0, rng.uniform(0.1, 1.5)]))
+        if lname == "nbinom":
+            link["alpha"] = float(fam.get("alpha", 1.0) if rng.random() < 0.7 else rng.uniform(0.1, 2))
+    return fam, link
+
+
+def eta_center(link_name, link, rng):
+    """(eta0, relative) for a target mean mu0 > 0 under the link; relative=True scales the spread."""
+    mu0 = float(10 ** rng.uniform(-0.5, 1.5))
+    obj = make_link(link)
+    if link["name"] in ("logit", "probit", "cauchy", "cloglog", "loglog", "logc"):
+        mu0 = float(rng.uniform(0.15, 0.85))
+    eta0 = float(obj(mu0))
+    rel = link["name"] in ("identity", "inverse_power", "inverse_squared", "sqrt", "power")
+    return mu0, eta0, rel
+
+
+def draw_response(rng, fam, mu, n):
+    name = fam["name"]
+    if name == "gaussian":
+        return mu + float(10 ** rng.uniform(-1, 0.5)) * np.maximum(np.abs(mu), 1e-3).mean() * rng.normal(size=n)
+    if name == "binomial":
+        return (rng.random(n) < np.clip(mu, 0, 1)).astype(float)
+    if name == "poisson":
+        return rng.poisson(np.clip(mu, 0, 1e6)).astype(float)
+    if name == "gamma":
+        shape = float(10 ** rng.uniform(-0.3, 1.3))
+        return rng.gamma(shape, mu / shape)
+    if name == "inversegaussian":
+        return rng.wald(mu, float(10 ** rng.uniform(0, 1.2)))
+    if name == "negativebinomial":
+        a = fam["alpha"]
+        return rng.negative_binomial(1 / a, 1 / (1 + a * mu)).astype(float)
+    p, phi = fam["var_power"], float(10 ** rng.uniform(-0.5, 0.5))
+    if p == 1.0:
+        return rng.poisson(mu).astype(float)
+    if 1.0 < p < 2.0:
+        lam = mu ** (2 - p) / (phi * (2 - p))
+        alpha = (2 - p) / (p - 1)
+        gam = phi * (p - 1) * mu ** (p - 1)
+        k = rng.poisson(lam)
+        y = np.zeros(n)
+        pos = k > 0
+        y[pos] = rng.gamma(k[pos] * alpha, gam[pos])
+        return y
+    if p >= 2.0:
+        return rng.gamma(3.0, mu / 3.0)
+    return mu + 0.3 * np.abs(mu) * rng.normal(size=n)
+
+
+def build_glm(rng, index):
+    fam, link = draw_spec(rng)
+    p = min(draw_p(rng), 8)
+    n = draw_n(rng, p, hi=1500)
+    scales = str(rng.choice(["unit", "mixed", "extreme"], p=[0.6, 0.3, 0.1]))
+    X, tags = make_design(rng, n, p, scales=scales)
+    lname = (link or {"name": DEFAULT_LINK[fam["name"]]})["name"]
+    lspec = link or {"name": DEFAULT_LINK[fam["name"]]}
+    mu0, eta0, rel = eta_center(lname, lspec, rng)
+    beta = rng.normal(size=X.shape[1])
+    z = X @ beta
+    z = (z - z.mean()) / (z.std() or 1.0)
+    z = np.clip(z, -3, 3)
+    spread = float(rng.uniform(0.05, 0.8))
+    eta = eta0 * (1 + 0.5 * spread * z) if rel and eta0 != 0 else eta0 + spread * z
+    offset = None
+    if rng.random() < 0.25:
+        offset = rng.normal(scale=0.3, size=n)
+        eta = eta + offset * (abs(eta0) if rel else 1.0)
+        offset = offset * (abs(eta0) if rel else 1.0)
+    exposure = None
+    if lname == "log" and offset is None and rng.random() < 0.3:
+        exposure = 10 ** rng.uniform(-1, 1, size=n)
+        eta = eta + np.log(exposure)
+    with np.errstate(all="ignore"):
+        mu = make_link(lspec).inverse(eta)
+    if not np.all(np.isfinite(mu)):
+        raise Skip
+    name = fam["name"]
+    if name in ("poisson", "gamma", "inversegaussian", "negativebinomial", "tweedie") and np.any(mu <= 0):
+        raise Skip
+    if name == "binomial" and (np.any(mu < 0) or np.any(mu > 1)):
+        raise Skip
+    y = draw_response(rng, fam, mu, n)
+    counts = None
+    if name == "binomial" and rng.random() < 0.4:
+        m = rng.integers(1, 40, size=n)
+        succ = rng.binomial(m, np.clip(mu, 0, 1)).astype(float)
+        counts = (succ, m - succ)
+    bad_y = False
+    if rng.random() < 0.04:
+        bad_y = True
+        y = y.copy()
+        y[int(rng.integers(0, n))] = float(rng.choice([-1.0, 2.0, 0.0]))
+    freq = var = None
+    if rng.random() < 0.25:
+        freq = np.round(rng.uniform(0, 5, size=n)) + (rng.random(n) < 0.5) if rng.random() < 0.5 else 10 ** rng.uniform(-1, 1, size=n)
+        freq = np.maximum(freq, 0.0)
+    if rng.random() < 0.25 and counts is None:
+        var = 10 ** rng.uniform(-1.5, 1.5, size=n)
+    scale = [None, None, "X2", "dev", float(10 ** rng.uniform(-1, 1))][int(rng.integers(0, 5))]
+    cov = str(rng.choice(["nonrobust", "HC0", "HC1", "HC2", "HC3", "HAC"], p=[0.4, 0.12, 0.08, 0.08, 0.08, 0.24]))
+    cov_kwds = {}
+    if cov == "HAC":
+        cov_kwds = {"maxlags": int(rng.integers(0, min(n, 8) + 1)), "use_correction": bool(rng.random() < 0.5)}
+        if rng.random() < 0.3:
+            cov_kwds["kernel"] = "uniform"
+    inp = {"x": X, "family": fam, "link": link, "scale": scale, "cov_type": cov, "cov_kwds": cov_kwds, "alpha": 0.05}
+    if counts is not None:
+        inp["successes"], inp["failures"] = counts
+    else:
+        inp["y"] = y
+    for k, v in (("offset", offset), ("exposure", exposure), ("freq_weights", freq), ("var_weights", var)):
+        if v is not None:
+            inp[k] = v
+
+    def go():
+        endog = np.column_stack(counts) if counts is not None else y
+        kw = {k: inp[k] for k in ("offset", "exposure", "freq_weights", "var_weights") if k in inp}
+        m = sm.GLM(endog, X, family=make_family(fam, link), **kw)
+        fit_kw = {"cov_type": cov}
+        if cov == "HAC":
+            hk = {"maxlags": cov_kwds["maxlags"], "use_correction": cov_kwds["use_correction"]}
+            if cov_kwds.get("kernel") == "uniform":
+                hk["kernel"] = "uniform"
+            fit_kw["cov_kwds"] = hk
+        if scale is not None:
+            fit_kw["scale"] = scale
+        res = m.fit(**fit_kw)
+        ci = lambda: np.asarray(res.conf_int(0.05))  # noqa: E731
+        fields, errs = collect_fields({
+            "params": lambda: res.params, "bse": lambda: res.bse, "tvalues": lambda: res.tvalues,
+            "pvalues": lambda: res.pvalues, "conf_int_lower": lambda: ci()[:, 0],
+            "conf_int_upper": lambda: ci()[:, 1], "cov_params": lambda: res.cov_params(),
+            "fittedvalues": lambda: res.fittedvalues, "llf": lambda: res.llf, "llnull": lambda: res.llnull,
+            "aic": lambda: res.aic, "bic": lambda: res.bic, "bic_llf": lambda: res.bic_llf,
+            "bic_deviance": lambda: res.bic_deviance, "deviance": lambda: res.deviance,
+            "null_deviance": lambda: res.null_deviance, "pearson_chi2": lambda: res.pearson_chi2,
+            "scale": lambda: res.scale, "df_model": lambda: res.df_model, "df_resid": lambda: res.df_resid,
+            "nobs": lambda: res.nobs, "converged": lambda: float(res.converged),
+            "iterations": lambda: float(res.fit_history["iteration"]),
+        })
+        hist = [np.asarray(h, float) for h in res.fit_history["params"][2:]]
+        dev_hist = [float(d) for d in res.fit_history["deviance"][2:]]
+        holder["dev_increases"] = sum(1 for a, b in zip(dev_hist, dev_hist[1:]) if b > 1.5 * a + 1e-9)
+        holder["n_iter"] = len(dev_hist)
+        holder["path_max"] = max((float(np.max(np.abs(h))) for h in hist if h.size), default=0.0)
+        errors.update(errs)
+        return fields
+
+    errors, holder = {}, {}
+    expected, err = run_sm(go)
+    info = design_info(X)
+    meta = {"n": n, "p": X.shape[1], "cond": info["cond"], "rank": info["rank"], "gray": info["gray"],
+            "link": lname, "family": name, "bad_y": bad_y, "scales": scales, **tags}
+    if expected is not None and not float(expected["converged"]):
+        meta["not_converged"] = True
+    if expected is not None and fam["name"] == "tweedie":
+        # statsmodels' Tweedie log-likelihood is an infinite series that overflows to +-inf
+        # for some data; ferrometrics returns the converged value. Not comparable: drop the fields.
+        if any(not np.isfinite(float(expected[k])) for k in ("llf", "llnull")):
+            for k in ("llf", "llnull", "aic", "bic_llf"):
+                expected.pop(k, None)
+            meta["tweedie_llf_dropped"] = True
+    if errors:
+        meta["sm_field_errors"] = errors
+    if expected is not None and float(np.max(np.abs(expected["params"]))) > 1e8:
+        meta["gray"] = True  # diverging coefficients (separation / degenerate fit): nothing to compare
+        meta["diverged"] = True
+    if expected is not None and holder.get("path_max", 0.0) > 1e6 * (1.0 + float(np.max(np.abs(expected["params"])))):
+        # the IRLS path left the neighbourhood of the solution (a weight went to zero at the
+        # boundary): after that the iterates are chaotic and differ in the last bits
+        meta["gray"] = True
+        meta["chaotic_path"] = True
+    if holder.get("dev_increases", 0) >= 3 and holder.get("n_iter", 0) >= 12:
+        # an oscillating IRLS path (non-canonical link far from the solution) amplifies rounding
+        # differences exponentially; whether and when it settles is not comparable
+        meta["gray"] = True
+        meta["oscillating_path"] = True
+    if expected is not None and np.any(np.abs(np.asarray(expected["tvalues"])) > 1e12):
+        meta["gray"] = True  # a coefficient with rounding-noise standard error (perfect fit)
+    if expected is not None and ("offset" in inp or "exposure" in inp) and np.isfinite(float(expected["null_deviance"])):
+        # the null model with an offset is fitted by IRLS too; keep its deviance only if it is the optimum
+        from scipy.optimize import minimize_scalar
+        off = inp.get("offset", 0.0) + (np.log(inp["exposure"]) if "exposure" in inp else 0.0)
+        vw_ = inp.get("var_weights", np.ones(n))
+        fw_ = inp.get("freq_weights", np.ones(n))
+        fam_obj = make_family(fam, link)
+
+        def dev_at(b):
+            with np.errstate(all="ignore"):
+                mu0 = fam_obj.link.inverse(b + off)
+                return fam_obj.deviance(y if counts is None else counts[0] / (counts[0] + counts[1]), mu0,
+                                        var_weights=vw_, freq_weights=fw_, scale=1.0)
+        try:
+            c0 = float(fam_obj.link(np.mean(y)))
+            best = minimize_scalar(dev_at, bracket=(c0 - 1.0, c0 + 1.0), tol=1e-13).fun
+        except Exception:  # noqa: BLE001
+            best = float("nan")
+        if not np.isfinite(best) or abs(float(expected["null_deviance"]) - best) > 1e-6 * (1 + abs(best)):
+            for k in ("null_deviance", "llnull", "aic", "bic_llf"):
+                expected.pop(k, None)
+            meta["null_model_unconverged"] = True
+    if bad_y and expected is not None:
+        meta["err_ok"] = ("Rust validates the response against the support of the family "
+                          "(documented on Glm::new); statsmodels accepts it for this family")
+    if meta.get("not_converged"):
+        meta["gray"] = True  # the answer depends on where the iteration was stopped
+    if cov != "nonrobust" and any(k in inp and np.any(inp[k] == 0) for k in ("freq_weights", "var_weights")):
+        # documented: Rust leaves zero-weight rows out of the robust sums, statsmodels returns NaN
+        meta["gray"] = True
+        meta["zero_weight_robust"] = True
+    if expected is not None:
+        mu_hat = np.asarray(expected["fittedvalues"])
+        ref = float(np.mean(np.abs(y))) if counts is None else 1.0
+        lo = mu_hat.min() / (ref or 1.0) if fam["name"] != "gaussian" else 1.0
+        if name == "binomial":
+            lo = min(mu_hat.min(), 1 - mu_hat.max())
+        if lo < 1e-5:
+            meta["gray"] = True  # fit on the boundary of the mean's domain (separation / mu -> 0)
+            meta["boundary"] = True
+    if info["rank"] < X.shape[1]:
+        # IRLS on a rank-deficient design: the pinv / lstsq cut-offs (statsmodels uses
+        # lstsq(rcond=-1) for the step and pinv(X'X) for the covariance) decide on rounding noise
+        meta["gray"] = True
+        meta["rank_deficient"] = True
+    if cov == "HAC" and cov_kwds.get("kernel") == "uniform" and cov_kwds["maxlags"] > 2:
+        # the uniform kernel is not positive semi-definite: a wide window gives variances that are
+        # differences of large terms (negative ones are an error in ferrometrics, NaN in statsmodels)
+        meta["gray"] = True
+        meta["uniform_wide_window"] = True
+    if info["cond"] > 3e4:
+        meta["gray"] = True  # IRLS on a design this ill-conditioned: both sides are rounding noise
+    if expected is not None and cov != "nonrobust" and not np.all(np.isfinite(np.asarray(expected["bse"], float))):
+        meta["gray"] = True  # statsmodels' robust covariance is NaN (negative variance): degenerate sample
+        meta["sm_nan_bse"] = True
+    if tags.get("collinear") == "fp":
+        meta["gray"] = True  # rank of a design that is collinear up to rounding noise is arbitrary
+    if cov != "nonrobust" and info["rank"] < X.shape[1]:
+        meta["err_ok"] = ("robust covariance of a rank-deficient design: statsmodels inverts the singular "
+                          "Hessian with numpy.linalg.inv and returns arbitrary values")
+    return {"kind": f"{name}-{lname}-{cov}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
+
+
+MODELS = {"glm": build_glm}
