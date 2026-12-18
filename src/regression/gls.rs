@@ -1,7 +1,7 @@
 use nalgebra::{DMatrix, DVector};
 
 use crate::error::{Error, Result};
-use crate::tools::k_constant;
+use crate::tools::{ModelNames, k_constant};
 
 use super::linear_model::{CovType, RegressionResults, Spec, fit_whitened};
 use super::ols::check_inputs;
@@ -14,8 +14,8 @@ const SYMMETRY_RTOL: f64 = 1e-8;
 ///
 /// `sigma` is the full `nobs x nobs` covariance matrix of the errors (up to
 /// scale), not a vector of variances; use [`super::Wls`] for the diagonal case.
-/// The model has no `with_names`: the results carry the default names
-/// (`y`, `const`, `x1`, ...).
+/// Results carry the default names (`y`, `const`, `x1`, ...) unless set
+/// with [`Gls::with_names`].
 ///
 /// # Examples
 ///
@@ -45,6 +45,7 @@ pub struct Gls {
     y: DVector<f64>,
     x: DMatrix<f64>,
     sigma: DMatrix<f64>,
+    names: ModelNames,
 }
 
 /// Fitted GLS model. It has the same fields as [`super::OlsResults`].
@@ -90,7 +91,25 @@ impl Gls {
                 "sigma must be positive definite (Cholesky factorization failed)".into(),
             ));
         }
-        Ok(Self { y, x, sigma })
+        let names = ModelNames::default_for(&x);
+        Ok(Self { y, x, sigma, names })
+    }
+
+    /// Name the response and the columns of the design matrix, like the
+    /// `endog_names` / `exog_names` statsmodels derives from a formula.
+    /// The names are carried by the fitted results and used by `summary()`.
+    pub fn with_names(
+        mut self,
+        endog_name: impl Into<String>,
+        exog_names: Vec<String>,
+    ) -> Result<Self> {
+        self.names = ModelNames::checked(endog_name, exog_names, &self.x)?;
+        Ok(self)
+    }
+
+    /// Names of the response and of the design matrix columns.
+    pub fn names(&self) -> &ModelNames {
+        &self.names
     }
 
     /// Fit by least squares on the whitened data. As in statsmodels, with the
@@ -121,7 +140,7 @@ impl Gls {
         } else {
             0.0
         };
-        fit_whitened(Spec {
+        let mut res = fit_whitened(Spec {
             model: "GLS",
             y: &self.y,
             x: &self.x,
@@ -129,7 +148,10 @@ impl Gls {
             wx,
             centered_tss,
             llf_adjust: -0.5 * log_det_sigma,
-        })
+        })?;
+        res.endog_name.clone_from(&self.names.endog);
+        res.exog_names.clone_from(&self.names.exog);
+        Ok(res)
     }
 
     /// Fit with a robust covariance, like `fit(cov_type=...)` in statsmodels.

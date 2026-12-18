@@ -163,3 +163,10 @@ pub mod tsa;
 mod validate;
 
 pub use error::{Error, Result};
+
+/// The `nalgebra` version whose `DMatrix` / `DVector` the API takes and returns.
+/// Use `ferrometrics::nalgebra` to avoid a version mismatch.
+pub use nalgebra;
+/// The `polars` version accepted by the formula API (feature `polars`).
+#[cfg(feature = "polars")]
+pub use polars;

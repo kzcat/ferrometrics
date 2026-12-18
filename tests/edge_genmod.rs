@@ -723,8 +723,8 @@ fn every_family_and_link_on_awkward_data() {
                         assert_finite(&r, &format!("{family:?} {link:?} {yname} {opts:?}"));
                         let _ = r.summary();
                         let _ = r.conf_int(0.05).unwrap();
-                        let _ = r.pseudo_rsquared("cs").unwrap();
-                        let _ = r.pseudo_rsquared("mcf").unwrap();
+                        let _ = r.pseudo_rsquared(ferrometrics::genmod::PseudoRSquared::CoxSnell);
+                        let _ = r.pseudo_rsquared(ferrometrics::genmod::PseudoRSquared::McFadden);
                     }
                 }
             }
@@ -752,7 +752,6 @@ fn conf_int_validates_alpha() {
         assert!(r.conf_int(alpha).is_err(), "{alpha}");
     }
     assert!(r.conf_int(0.05).is_ok());
-    assert!(r.pseudo_rsquared("nope").is_err());
 }
 
 /// The result fields are public: inconsistent edits give an error or text, no panic.

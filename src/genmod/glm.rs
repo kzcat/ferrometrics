@@ -862,16 +862,14 @@ impl GlmResults {
     }
 
     /// Pseudo R-squared, `pseudo_rsquared(kind)` in statsmodels: Cox-Snell
-    /// (`"cs"`, the default there) or McFadden (`"mcf"`). NaN where `llf` is NaN
-    /// (see [`GlmResults::llf`]); any other `kind` is an error.
-    ///
-    /// The kind is passed as a string, as in statsmodels; there is no `cs` default
-    /// here, so name it explicitly.
+    /// ([`PseudoRSquared::CoxSnell`], `"cs"`, the default there) or McFadden
+    /// ([`PseudoRSquared::McFadden`], `"mcf"`). NaN where `llf` is NaN
+    /// (see [`GlmResults::llf`]).
     ///
     /// # Examples
     ///
     /// ```
-    /// use ferrometrics::genmod::{Family, Glm};
+    /// use ferrometrics::genmod::{Family, Glm, PseudoRSquared};
     /// use ferrometrics::tools::add_constant;
     /// use nalgebra::{DMatrix, DVector};
     ///
@@ -880,19 +878,26 @@ impl GlmResults {
     /// let y = DVector::from_vec(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
     /// let res = Glm::new(y, add_constant(&x), Family::Binomial)?.fit()?;
     /// // Python: res.pseudo_rsquared(kind="cs"), which the summary prints as 0.3063
-    /// assert!((res.pseudo_rsquared("cs")? - 0.3063).abs() < 1e-4);
-    /// assert!(res.pseudo_rsquared("mcf")? > 0.0);
-    /// assert!(res.pseudo_rsquared("other").is_err());
+    /// assert!((res.pseudo_rsquared(PseudoRSquared::CoxSnell) - 0.3063).abs() < 1e-4);
+    /// assert!(res.pseudo_rsquared(PseudoRSquared::McFadden) > 0.0);
     /// # Ok(())
     /// # }
     /// ```
-    pub fn pseudo_rsquared(&self, kind: &str) -> Result<f64> {
+    pub fn pseudo_rsquared(&self, kind: PseudoRSquared) -> f64 {
         match kind {
-            "cs" => Ok(1.0 - ((self.llnull - self.llf) * (2.0 / self.nobs)).exp()),
-            "mcf" => Ok(1.0 - self.llf / self.llnull),
-            other => Err(Error::InvalidInput(format!(
-                "pseudo R-squared kind must be 'cs' or 'mcf', got {other}"
-            ))),
+            PseudoRSquared::CoxSnell => 1.0 - ((self.llnull - self.llf) * (2.0 / self.nobs)).exp(),
+            PseudoRSquared::McFadden => 1.0 - self.llf / self.llnull,
         }
     }
+}
+
+/// Kind of pseudo R-squared for [`GlmResults::pseudo_rsquared`]
+/// (the `kind` argument of statsmodels' `pseudo_rsquared`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PseudoRSquared {
+    /// `kind="cs"`: Cox-Snell, `1 - exp((llnull - llf) * 2 / nobs)`.
+    CoxSnell,
+    /// `kind="mcf"`: McFadden, `1 - llf / llnull`.
+    McFadden,
 }

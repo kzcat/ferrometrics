@@ -50,4 +50,4 @@ mod summary;
 
 pub use cov::{CovType, HacKernel};
 pub use families::{Family, Link};
-pub use glm::{FitOptions, Glm, GlmResults, Scale};
+pub use glm::{FitOptions, Glm, GlmResults, PseudoRSquared, Scale};
