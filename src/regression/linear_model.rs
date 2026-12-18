@@ -168,7 +168,7 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
         llf_adjust,
     } = spec;
     let n = wx.nrows();
-    let svd = wx.clone().svd(true, true);
+    let svd = crate::linalg::svd(&wx);
     let max_sv = svd.singular_values.max();
     // numpy.linalg.pinv default: rcond = 1e-15, relative to the largest singular value.
     let tol = 1e-15 * max_sv;

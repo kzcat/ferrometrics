@@ -24,7 +24,7 @@ fn matrix_rank_finite(x: &DMatrix<f64>) -> usize {
     if x.nrows() == 0 || x.ncols() == 0 {
         return 0;
     }
-    let sv = x.clone().svd(false, false).singular_values;
+    let sv = crate::linalg::svd(x).singular_values;
     let tol = sv.max() * x.nrows().max(x.ncols()) as f64 * f64::EPSILON;
     sv.iter().filter(|s| **s > tol).count()
 }

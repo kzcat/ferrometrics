@@ -41,8 +41,6 @@ pub(crate) fn check_alpha(alpha: f64) -> Result<()> {
 }
 
 /// Every value of `values` is finite.
-// Used by the module workers of the hardening pass; the allow is removed after they land.
-#[allow(dead_code)]
 pub(crate) fn check_finite(name: &str, values: &[f64]) -> Result<()> {
     match values.iter().position(|v| !v.is_finite()) {
         None => Ok(()),
@@ -54,8 +52,6 @@ pub(crate) fn check_finite(name: &str, values: &[f64]) -> Result<()> {
 }
 
 /// A scalar parameter is finite and strictly positive.
-// Used by the module workers of the hardening pass; the allow is removed after they land.
-#[allow(dead_code)]
 pub(crate) fn check_positive(name: &str, value: f64) -> Result<()> {
     if value.is_finite() && value > 0.0 {
         Ok(())

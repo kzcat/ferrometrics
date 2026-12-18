@@ -34,6 +34,19 @@ uv run tools/gen_fixtures.py   # regenerate fixtures (needs uv)
 cargo test
 ```
 
+Invalid input never panics: every public function returns `Err` for empty
+data, mismatched shapes, out-of-domain arguments (for example `alpha` outside
+(0, 1), non-positive variances or weights) and degenerate fits, instead of
+returning NaN or infinite statistics. `tests/edge_*.rs` checks this. Where the
+library deliberately differs from statsmodels (for example it rejects zero WLS
+weights, for which statsmodels returns `llf = -inf`), the doc comment says so.
+
+## Requirements
+
+- Rust 1.90 or newer (default features). The optional `polars` feature follows
+  the MSRV of polars itself.
+- Feature `polars`: accept `polars::prelude::DataFrame` in the formula API.
+
 ## Roadmap
 
 | Phase | statsmodels module | Scope |

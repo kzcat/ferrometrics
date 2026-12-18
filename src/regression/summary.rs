@@ -172,7 +172,7 @@ impl RegressionResults {
         } else {
             ChiSquared::new(2.0).map_or(f64::NAN, |c| c.sf(jb))
         };
-        let sv = self.wexog.clone().svd(false, false).singular_values;
+        let sv = crate::linalg::svd(&self.wexog).singular_values;
         Diagnostics {
             durbin_watson: dw,
             jarque_bera: jb,

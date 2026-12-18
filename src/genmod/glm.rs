@@ -370,7 +370,7 @@ impl Glm {
         if let Scale::Fixed(s) = opts.scale {
             crate::validate::check_positive("scale", s)?;
         }
-        let svd = self.x.clone().svd(false, false);
+        let svd = crate::linalg::svd(&self.x);
         let max_sv = svd.singular_values.max();
         // numpy.linalg.matrix_rank: tol = S.max() * max(M, N) * eps.
         let rank_tol = max_sv * self.x.nrows().max(self.x.ncols()) as f64 * f64::EPSILON;
@@ -692,7 +692,7 @@ impl Glm {
                     "non-finite weights in IRLS; the model may be misspecified".into(),
                 ));
             }
-            let svd = xw.svd(true, true);
+            let svd = crate::linalg::svd(&xw);
             let tol = PINV_RCOND * svd.singular_values.max();
             let pinv = svd
                 .pseudo_inverse(tol)
