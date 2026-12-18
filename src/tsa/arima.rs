@@ -34,7 +34,7 @@ impl Arima {
         seasonal_order: (usize, usize, usize, usize),
         trend: Option<Trend>,
     ) -> Result<Self> {
-        let integration = order.1 + seasonal_order.1;
+        let integration = order.1.saturating_add(seasonal_order.1);
         let trend = trend.unwrap_or(if integration == 0 { Trend::C } else { Trend::N });
         let lowest = match trend {
             Trend::N => None,

@@ -4,11 +4,18 @@
 use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ContinuousCDF, Normal};
 
+use super::stattools::checked_ols;
 use crate::error::{Error, Result};
-use crate::regression::Ols;
+use crate::validate::check_alpha;
+
+/// Longest forecast horizon accepted by the forecasting functions of this
+/// module and of [`Sarimax`](super::Sarimax). It only bounds memory use for
+/// absurd requests (for example `usize::MAX` steps).
+pub(crate) const MAX_FORECAST_STEPS: usize = 1_000_000;
 
 /// Deterministic trend in an [`AutoReg`] model (`trend` argument).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Trend {
     /// `"n"`: no deterministic term.
     N,
@@ -62,7 +69,12 @@ pub struct AutoReg {
 ///
 /// As in statsmodels' default (`use_t=False`), `bse` uses `sigma2 = ssr / nobs`
 /// and `pvalues` come from the standard normal distribution.
+///
+/// Every field is finite: a fit that would produce a non-finite statistic
+/// (for example `llf = +inf` for a series the model reproduces exactly) is
+/// rejected with an error instead.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AutoRegResults {
     /// Estimated coefficients: trend terms first, then the AR lags.
     pub params: DVector<f64>,
@@ -101,6 +113,12 @@ pub struct AutoRegResults {
 impl AutoReg {
     /// Model with lags `1..=lags`, like `AutoReg(endog, lags, trend)`.
     pub fn new(endog: &[f64], lags: usize, trend: Trend) -> Result<Self> {
+        if lags >= endog.len() {
+            return Err(Error::InsufficientObservations {
+                nobs: endog.len(),
+                rank: lags.saturating_add(1),
+            });
+        }
         let lag_list: Vec<usize> = (1..=lags).collect();
         Self::with_lags(endog, &lag_list, trend)
     }
@@ -177,8 +195,25 @@ impl AutoReg {
 
     /// Fit by OLS. Standard errors and p-values follow statsmodels' default
     /// `fit()` (`cov_type="nonrobust"`, `use_t=False`).
+    ///
+    /// Errors when the design is rank deficient, and when the residual sum
+    /// of squares is zero up to rounding (the model reproduces the series
+    /// exactly, e.g. a constant series): statsmodels reports
+    /// `llf = +inf` and `NaN` standard errors there.
     pub fn fit(&self) -> Result<AutoRegResults> {
-        let ols = Ols::new(self.y.clone(), self.x.clone())?.fit()?;
+        // A collinear design (for example a constant series with a constant
+        // term) has no unique solution; statsmodels falls back to the
+        // pseudo-inverse and reports `llf = +inf` or meaningless inference.
+        let sv = self.x.clone().svd(false, false).singular_values;
+        let rank = sv.iter().filter(|&&v| v > 1e-12 * sv.max()).count();
+        if rank < self.x.ncols() {
+            return Err(Error::InvalidInput(
+                "the design matrix is rank deficient (for example a constant series \
+                 with a constant term)"
+                    .into(),
+            ));
+        }
+        let ols = checked_ols(self.y.clone(), self.x.clone(), "AutoReg")?;
         let nobs = self.y.len();
         let nf = nobs as f64;
         let df_model = self.x.ncols();
@@ -195,7 +230,7 @@ impl AutoReg {
             .map(|z| 2.0 * norm.cdf(-z.abs()));
         let llf = -(nf / 2.0) * ((2.0 * std::f64::consts::PI).ln() + (ssr / nf).ln() + 1.0);
         let k = (df_model + 1) as f64;
-        Ok(AutoRegResults {
+        let res = AutoRegResults {
             params: ols.params,
             bse,
             pvalues,
@@ -214,18 +249,34 @@ impl AutoReg {
             lags: self.lags.clone(),
             trend: self.trend,
             hold_back: self.hold_back,
-        })
+        };
+        let all_finite = res
+            .params
+            .iter()
+            .chain(&res.bse)
+            .chain(&res.pvalues)
+            .chain(&res.resid)
+            .chain(&res.fittedvalues)
+            .chain(&res.normalized_cov_params)
+            .chain([&res.sigma2, &res.llf, &res.aic, &res.bic, &res.hqic])
+            .all(|v| v.is_finite());
+        if !all_finite {
+            return Err(Error::NonFinite);
+        }
+        Ok(res)
     }
 }
 
 impl AutoRegResults {
     /// Normal-theory confidence intervals `params +- z * bse`, as
-    /// `conf_int(alpha)` does when `use_t=False`. Returns `(lower, upper)`.
-    pub fn conf_int(&self, alpha: f64) -> (DVector<f64>, DVector<f64>) {
+    /// `conf_int(alpha)` does when `use_t=False`. Returns `(lower, upper)`;
+    /// `alpha` must lie strictly between 0 and 1.
+    pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
+        check_alpha(alpha)?;
         let norm = Normal::new(0.0, 1.0).expect("standard normal");
         let q = norm.inverse_cdf(1.0 - alpha / 2.0);
         let half = &self.bse * q;
-        (&self.params - &half, &self.params + &half)
+        Ok((&self.params - &half, &self.params + &half))
     }
 
     /// In-sample predictions and out-of-sample forecasts for the zero-based
@@ -234,12 +285,18 @@ impl AutoRegResults {
     ///
     /// In-sample positions use the observed lags (one-step-ahead); positions
     /// before `hold_back` are `NaN`. Positions at or after the sample end are
-    /// forecasts that feed earlier forecasts back in.
+    /// forecasts that feed earlier forecasts back in. `end` may be at most
+    /// 1,000,000 positions past the sample.
     pub fn predict(&self, start: usize, end: usize) -> Result<Vec<f64>> {
         if end < start {
             return Err(Error::InvalidInput("end must be >= start".into()));
         }
         let n = self.endog.len();
+        if end >= n.saturating_add(MAX_FORECAST_STEPS) {
+            return Err(Error::InvalidInput(format!(
+                "end ({end}) is more than {MAX_FORECAST_STEPS} positions past the sample"
+            )));
+        }
         let mut series = self.endog.clone();
         let mut out = Vec::with_capacity(end - start + 1);
         for t in 0..=end {
@@ -266,10 +323,13 @@ impl AutoRegResults {
     }
 
     /// Out-of-sample forecasts for `steps` periods after the sample,
-    /// like `AutoRegResults.forecast(steps)`.
+    /// like `AutoRegResults.forecast(steps)`. `steps` must be between 1 and
+    /// 1,000,000.
     pub fn forecast(&self, steps: usize) -> Result<Vec<f64>> {
-        if steps == 0 {
-            return Ok(Vec::new());
+        if steps == 0 || steps > MAX_FORECAST_STEPS {
+            return Err(Error::InvalidInput(format!(
+                "steps must be between 1 and {MAX_FORECAST_STEPS}, got {steps}"
+            )));
         }
         let n = self.endog.len();
         self.predict(n, n + steps - 1)

@@ -172,12 +172,12 @@ fn mackinnon_surfaces_match_statsmodels() {
         for (s, want) in c.stats.iter().zip(&c.pvalues) {
             close(
                 &format!("{} p({s})", c.regression),
-                mackinnonp(*s, reg),
+                mackinnonp(*s, reg).unwrap(),
                 *want,
             );
         }
         for cc in &c.crits {
-            let got = mackinnoncrit(reg, cc.nobs.unwrap_or(f64::INFINITY));
+            let got = mackinnoncrit(reg, cc.nobs.unwrap_or(f64::INFINITY)).unwrap();
             for (j, (g, w)) in got.iter().zip(&cc.crit).enumerate() {
                 close(
                     &format!("{} crit nobs={:?} [{j}]", c.regression, cc.nobs),

@@ -6,7 +6,8 @@ use statrs::distribution::{ContinuousCDF, Normal};
 
 use super::adfvalues::{AdfRegression, mackinnoncrit, mackinnonp};
 use crate::error::{Error, Result};
-use crate::regression::Ols;
+use crate::regression::{Ols, OlsResults};
+use crate::validate::check_alpha;
 
 fn std_normal() -> Normal {
     Normal::new(0.0, 1.0).expect("standard normal")
@@ -17,6 +18,30 @@ fn check_finite(x: &[f64]) -> Result<()> {
         return Err(Error::NonFinite);
     }
     Ok(())
+}
+
+/// Reject a series whose values are all equal: the sample variance is zero
+/// and every correlation-based statistic is 0/0. (statsmodels returns NaN
+/// with a warning; this crate returns an error instead.)
+pub(crate) fn check_not_constant(x: &[f64], what: &str) -> Result<()> {
+    if x.windows(2).all(|w| w[0] == w[1]) {
+        return Err(Error::InvalidInput(format!(
+            "{what}: the series is constant (zero variance)"
+        )));
+    }
+    Ok(())
+}
+
+/// A statistic computed from valid-looking input came out non-finite (for
+/// example because of overflow or a perfect fit).
+fn check_result(what: &str, values: &[f64]) -> Result<()> {
+    if values.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(Error::InvalidInput(format!(
+            "{what} is not finite: the series is degenerate or overflowed"
+        )))
+    }
 }
 
 /// Least-squares solution like `numpy.linalg.lstsq(rcond=None)`.
@@ -41,12 +66,42 @@ fn lstsq(x: &DMatrix<f64>, y: &DVector<f64>) -> Result<DVector<f64>> {
     svd.solve(y, tol).map_err(|e| Error::LinAlg(e.to_string()))
 }
 
+/// OLS fit that refuses an exact fit.
+///
+/// When the regression reproduces `y` up to rounding (`ssr` below about
+/// `(eps * |y|)^2`), the t-statistics are 0/0 and `Ols` would hand back
+/// NaN or meaningless values; the callers' statistics are undefined there.
+pub(crate) fn checked_ols(y: DVector<f64>, x: DMatrix<f64>, what: &str) -> Result<OlsResults> {
+    let yy = y.norm_squared();
+    let beta = lstsq(&x, &y)?;
+    let ssr = (&y - &x * beta).norm_squared();
+    if !ssr.is_finite() || ssr <= 1e-24 * yy {
+        return Err(Error::InvalidInput(format!(
+            "{what}: the regression fits the data exactly (or overflowed), so the \
+             statistic is undefined"
+        )));
+    }
+    Ols::new(y, x)?.fit()
+}
+
 // ---------------------------------------------------------------------------
 // acf
 // ---------------------------------------------------------------------------
 
 /// Options for [`acf`]; `Default` matches the statsmodels defaults.
+///
+/// The struct is `#[non_exhaustive]` so options can be added without a
+/// breaking change; build it with [`AcfOptions::new`] and the chained setters
+/// (struct literals are not available outside this crate).
+///
+/// ```
+/// use ferrometrics::tsa::AcfOptions;
+///
+/// let opts = AcfOptions::new().nlags(5).alpha(0.05).adjusted(true);
+/// assert_eq!(opts.nlags, Some(5));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct AcfOptions {
     /// Use denominators `n - k` instead of `n` for the autocovariances.
     pub adjusted: bool,
@@ -56,6 +111,37 @@ pub struct AcfOptions {
     pub alpha: Option<f64>,
     /// Use Bartlett's formula for the standard errors (otherwise `1/sqrt(nobs)`).
     pub bartlett_confint: bool,
+}
+
+impl AcfOptions {
+    /// The statsmodels defaults (same as `AcfOptions::default()`).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Use denominators `n - k` instead of `n` for the autocovariances.
+    pub fn adjusted(mut self, adjusted: bool) -> Self {
+        self.adjusted = adjusted;
+        self
+    }
+
+    /// Number of lags (must be smaller than the number of observations).
+    pub fn nlags(mut self, nlags: usize) -> Self {
+        self.nlags = Some(nlags);
+        self
+    }
+
+    /// Also compute `(1 - alpha)` confidence intervals (`0 < alpha < 1`).
+    pub fn alpha(mut self, alpha: f64) -> Self {
+        self.alpha = Some(alpha);
+        self
+    }
+
+    /// Use Bartlett's formula for the confidence interval widths.
+    pub fn bartlett_confint(mut self, bartlett: bool) -> Self {
+        self.bartlett_confint = bartlett;
+        self
+    }
 }
 
 impl Default for AcfOptions {
@@ -71,6 +157,7 @@ impl Default for AcfOptions {
 
 /// Result of [`acf`].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AcfResult {
     /// Autocorrelations for lags `0..=nlags`.
     pub acf: Vec<f64>,
@@ -98,12 +185,20 @@ fn acovf(x: &[f64], adjusted: bool, nlag: usize) -> Vec<f64> {
 
 /// Sample autocorrelation function, like `statsmodels.tsa.stattools.acf`
 /// (the FFT and direct estimators agree up to rounding, so the direct one is used).
+///
+/// Errors: fewer than two observations, NaN or infinite values, a constant
+/// series (statsmodels returns NaN there), `nlags >= nobs`, or an `alpha`
+/// outside `(0, 1)`. Every returned value is finite.
 pub fn acf(x: &[f64], opts: &AcfOptions) -> Result<AcfResult> {
     check_finite(x)?;
+    if let Some(alpha) = opts.alpha {
+        check_alpha(alpha)?;
+    }
     let nobs = x.len();
     if nobs < 2 {
         return Err(Error::InsufficientObservations { nobs, rank: 2 });
     }
+    check_not_constant(x, "acf")?;
     let nlags = opts
         .nlags
         .unwrap_or_else(|| ((10.0 * (nobs as f64).log10()) as usize).min(nobs - 1));
@@ -115,8 +210,9 @@ pub fn acf(x: &[f64], opts: &AcfOptions) -> Result<AcfResult> {
     }
     let avf = acovf(x, opts.adjusted, nlags);
     let acf: Vec<f64> = avf.iter().map(|v| v / avf[0]).collect();
+    check_result("acf", &acf)?;
 
-    let confint = opts.alpha.map(|alpha| {
+    let confint: Option<Vec<(f64, f64)>> = opts.alpha.map(|alpha| {
         let n = nobs as f64;
         let mut var = vec![1.0 / n; nlags + 1];
         if opts.bartlett_confint {
@@ -137,6 +233,10 @@ pub fn acf(x: &[f64], opts: &AcfOptions) -> Result<AcfResult> {
             })
             .collect()
     });
+    if let Some(ci) = &confint {
+        let flat: Vec<f64> = ci.iter().flat_map(|&(a, b)| [a, b]).collect();
+        check_result("acf confint", &flat)?;
+    }
     Ok(AcfResult { acf, confint })
 }
 
@@ -146,6 +246,7 @@ pub fn acf(x: &[f64], opts: &AcfOptions) -> Result<AcfResult> {
 
 /// Estimation method for [`pacf`] (`method` argument in statsmodels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum PacfMethod {
     /// `"ywadjusted"` / `"yw"`: Yule-Walker with `n - k` autocovariance
     /// denominators. The default in statsmodels 0.14.
@@ -163,6 +264,7 @@ pub enum PacfMethod {
 
 /// Result of [`pacf`].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PacfResult {
     /// Partial autocorrelations for lags `0..=nlags`.
     pub pacf: Vec<f64>,
@@ -238,6 +340,10 @@ fn pacf_ols(x: &[f64], nlags: usize, efficient: bool, adjusted: bool) -> Result<
 ///
 /// `nlags = None` uses `min(int(10 * log10(nobs)), nobs / 2 - 1)` (at least 1).
 /// `alpha = Some(a)` adds `(1 - a)` confidence bands based on `1 / sqrt(nobs)`.
+///
+/// Errors: fewer than four observations, NaN or infinite values, a constant
+/// series (statsmodels returns NaN there), `nlags` above half the sample
+/// size, or an `alpha` outside `(0, 1)`. Every returned value is finite.
 pub fn pacf(
     x: &[f64],
     nlags: Option<usize>,
@@ -245,10 +351,14 @@ pub fn pacf(
     alpha: Option<f64>,
 ) -> Result<PacfResult> {
     check_finite(x)?;
+    if let Some(alpha) = alpha {
+        check_alpha(alpha)?;
+    }
     let nobs = x.len();
     if nobs < 4 {
         return Err(Error::InsufficientObservations { nobs, rank: 4 });
     }
+    check_not_constant(x, "pacf")?;
     let half = nobs / 2;
     let nlags = nlags
         .unwrap_or_else(|| ((10.0 * (nobs as f64).log10()) as usize).min(half.saturating_sub(1)))
@@ -266,13 +376,18 @@ pub fn pacf(
         PacfMethod::OlsInefficient => pacf_ols(x, nlags, false, false)?,
         PacfMethod::OlsAdjusted => pacf_ols(x, nlags, true, true)?,
     };
-    let confint = alpha.map(|alpha| {
+    check_result("pacf", &pacf)?;
+    let confint: Option<Vec<(f64, f64)>> = alpha.map(|alpha| {
         let w = std_normal().inverse_cdf(1.0 - alpha / 2.0) / (nobs as f64).sqrt();
         pacf.iter()
             .enumerate()
             .map(|(k, p)| if k == 0 { (*p, *p) } else { (p - w, p + w) })
             .collect()
     });
+    if let Some(ci) = &confint {
+        let flat: Vec<f64> = ci.iter().flat_map(|&(a, b)| [a, b]).collect();
+        check_result("pacf confint", &flat)?;
+    }
     Ok(PacfResult { pacf, confint })
 }
 
@@ -282,6 +397,7 @@ pub fn pacf(
 
 /// Lag-length selection for [`adfuller`] (`autolag` argument).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AutoLag {
     /// Minimise the AIC over `0..=maxlag` (statsmodels default).
     #[default]
@@ -294,6 +410,7 @@ pub enum AutoLag {
 
 /// Result of [`adfuller`].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AdfResult {
     /// The test statistic (t-ratio of the lagged level).
     pub adfstat: f64,
@@ -342,6 +459,11 @@ fn adf_design(
 ///
 /// `maxlag = None` uses `ceil(12 * (nobs / 100)^(1/4))`, capped as in
 /// statsmodels. With `autolag = None` the regression uses exactly `maxlag` lags.
+///
+/// Errors: NaN or infinite values, a constant or too short series, `maxlag`
+/// above `nobs / 2 - 1 - ntrend`, and degenerate regressions (a perfect fit
+/// or zero residual degrees of freedom, where the statsmodels statistic is
+/// NaN or infinite). The returned statistics are always finite.
 pub fn adfuller(
     x: &[f64],
     maxlag: Option<usize>,
@@ -371,7 +493,7 @@ pub fn adfuller(
             }
             m as usize
         }
-        Some(m) if m as isize > cap => {
+        Some(m) if cap < 0 || m > cap as usize => {
             return Err(Error::InvalidInput(
                 "maxlag must be less than (nobs/2 - 1 - ntrend) where ntrend is the number \
                  of included deterministic regressors"
@@ -393,7 +515,7 @@ pub fn adfuller(
                 AutoLag::Aic | AutoLag::Bic => {
                     for lag in 0..=maxlag {
                         let xs = full.columns(0, ntr + 1 + lag).into_owned();
-                        let res = Ols::new(y.clone(), xs)?.fit()?;
+                        let res = checked_ols(y.clone(), xs, "adfuller")?;
                         let ic = if method == AutoLag::Aic {
                             res.aic
                         } else {
@@ -409,7 +531,7 @@ pub fn adfuller(
                     let stop = 1.644_853_626_951_472_2;
                     for lag in (0..=maxlag).rev() {
                         let xs = full.columns(0, ntr + 1 + lag).into_owned();
-                        let res = Ols::new(y.clone(), xs)?.fit()?;
+                        let res = checked_ols(y.clone(), xs, "adfuller")?;
                         let t = res.tvalues[ntr + lag].abs();
                         best = Some((t, lag));
                         if t >= stop {
@@ -427,14 +549,18 @@ pub fn adfuller(
     // Final regression uses every observation available for `usedlag`.
     let (y, design) = adf_design(x, usedlag, regression, usedlag);
     let nobs = y.len();
-    let res = Ols::new(y, design)?.fit()?;
+    let res = checked_ols(y, design, "adfuller")?;
     let adfstat = res.tvalues[regression.ntrend()];
+    check_result("adfuller statistic", &[adfstat])?;
+    if let Some(ic) = icbest {
+        check_result("adfuller information criterion", &[ic])?;
+    }
     Ok(AdfResult {
         adfstat,
-        pvalue: mackinnonp(adfstat, regression),
+        pvalue: mackinnonp(adfstat, regression)?,
         usedlag,
         nobs,
-        critical_values: mackinnoncrit(regression, nobs as f64),
+        critical_values: mackinnoncrit(regression, nobs as f64)?,
         icbest,
     })
 }
@@ -445,6 +571,7 @@ pub fn adfuller(
 
 /// Null hypothesis of [`kpss`]: stationarity around a level or a linear trend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum KpssRegression {
     /// `"c"`: level stationarity (default).
     #[default]
@@ -455,6 +582,7 @@ pub enum KpssRegression {
 
 /// Bandwidth choice for [`kpss`] (`nlags` argument).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum KpssLags {
     /// `"auto"`: Hobijn, Franses and Ooms (1998) data-dependent bandwidth (default).
     #[default]
@@ -467,6 +595,7 @@ pub enum KpssLags {
 
 /// Result of [`kpss`].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct KpssResult {
     /// The KPSS test statistic.
     pub stat: f64,
@@ -531,17 +660,22 @@ fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
 ///
 /// The null hypothesis is that the series is stationary around a level
 /// (`C`) or a deterministic trend (`Ct`).
+///
+/// Errors: NaN or infinite values, fewer than two observations (three for
+/// `Ct`), `Fixed(l)` with `l >= nobs`, and degenerate series (constant, or
+/// perfectly explained by the trend) whose statistic would be NaN.
 pub fn kpss(x: &[f64], regression: KpssRegression, nlags: KpssLags) -> Result<KpssResult> {
     check_finite(x)?;
     let nobs = x.len();
     if nobs < 2 {
         return Err(Error::InsufficientObservations { nobs, rank: 2 });
     }
+    check_not_constant(x, "kpss")?;
     let (resids, crit): (Vec<f64>, [f64; 4]) = match regression {
         KpssRegression::Ct => {
             let design =
                 DMatrix::from_fn(nobs, 2, |i, j| if j == 0 { 1.0 } else { (i + 1) as f64 });
-            let res = Ols::new(DVector::from_column_slice(x), design)?.fit()?;
+            let res = checked_ols(DVector::from_column_slice(x), design, "kpss")?;
             (
                 res.resid.iter().copied().collect(),
                 [0.119, 0.146, 0.176, 0.216],
@@ -579,6 +713,7 @@ pub fn kpss(x: &[f64], regression: KpssRegression, nlags: KpssLags) -> Result<Kp
         .sum::<f64>()
         / (nobs as f64).powi(2);
     let stat = eta / sigma_est_kpss(&resids, lags);
+    check_result("kpss statistic", &[stat])?;
     let pvalue = interp(stat, &crit, &[0.10, 0.05, 0.025, 0.01]);
     Ok(KpssResult {
         stat,
