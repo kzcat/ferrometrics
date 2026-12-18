@@ -1,6 +1,6 @@
 //! Linear-algebra helpers shared by the models.
 
-use nalgebra::{DMatrix, Dyn, SVD};
+use nalgebra::{DMatrix, DVector, Dyn, SVD};
 
 /// Singular value decomposition that is accurate for rank-deficient matrices.
 ///
@@ -10,11 +10,11 @@ use nalgebra::{DMatrix, Dyn, SVD};
 /// and `U S V'` misses the input by 3.0. Regressions built on it then return
 /// wrong coefficients without any error.
 ///
-/// This function does what LAPACK's `gesvd` does for tall matrices: a
-/// column-pivoted QR decomposition `X = Q R` first, then the SVD of the small
-/// square factor `R`, so `X = (Q U_r) S V_r'`. Wide matrices are handled through
-/// the transpose. The result is a regular `nalgebra::SVD` with `u` and `v_t`
-/// set, so `rank`, `pseudo_inverse` and `solve` work as usual.
+/// This function uses a one-sided Jacobi SVD, which is accurate to working
+/// precision for the singular values of a tall matrix, including the zero ones of
+/// an exactly rank-deficient matrix. Wide matrices are handled through the
+/// transpose. The result is a regular `nalgebra::SVD` with `u` and `v_t` set, so
+/// `rank`, `pseudo_inverse` and `solve` work as usual.
 pub(crate) fn svd(x: &DMatrix<f64>) -> SVD<f64, Dyn, Dyn> {
     let (n, p) = x.shape();
     if n == 0 || p == 0 {
@@ -28,17 +28,73 @@ pub(crate) fn svd(x: &DMatrix<f64>) -> SVD<f64, Dyn, Dyn> {
             singular_values: t.singular_values,
         };
     }
-    let qr = x.clone().col_piv_qr();
-    let q = qr.q();
-    let mut r = qr.r();
-    // `col_piv_qr` factors X P = Q R; undo the permutation so that X = Q R.
-    qr.p().inv_permute_columns(&mut r);
-    let inner = r.svd(true, true);
+    // nalgebra's own SVD is not accurate enough: for a whitened GLS design with condition
+    // number 500 its `U S V'` misses the matrix by 2e-7 (relative), and QR-first variants
+    // carry `sqrt(n) * eps` of rounding noise into the smallest singular value, so an
+    // exactly rank-deficient design (`[1, c]` with a constant `c`, n = 351) got a "singular
+    // value" of 1.7e-15 (relative) and was treated as full rank with coefficients of 1e8.
+    // One-sided Jacobi on the columns of `X` has an error of order `eps` per column.
+    let (u, singular_values, v) = jacobi_svd(x);
     SVD {
-        u: inner.u.map(|u| q * u),
-        v_t: inner.v_t,
-        singular_values: inner.singular_values,
+        u: Some(u),
+        v_t: Some(v.transpose()),
+        singular_values,
     }
+}
+
+/// One-sided (Hestenes) Jacobi SVD of an `n x p` matrix with `n >= p`: `a = U diag(s) V'`,
+/// returned as `(U, s, V)` with `s` sorted in decreasing order. Columns of `U`
+/// that belong to a zero singular value are zero.
+fn jacobi_svd(a: &DMatrix<f64>) -> (DMatrix<f64>, DVector<f64>, DMatrix<f64>) {
+    let n = a.ncols();
+    let mut w = a.clone();
+    let mut v = DMatrix::<f64>::identity(n, n);
+    for _sweep in 0..60 {
+        let mut rotated = false;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let (mut alpha, mut beta, mut gamma) = (0.0, 0.0, 0.0);
+                for k in 0..w.nrows() {
+                    let (x, y) = (w[(k, i)], w[(k, j)]);
+                    alpha += x * x;
+                    beta += y * y;
+                    gamma += x * y;
+                }
+                if gamma == 0.0 || gamma.abs() <= f64::EPSILON * (alpha * beta).sqrt() {
+                    continue;
+                }
+                rotated = true;
+                let zeta = (beta - alpha) / (2.0 * gamma);
+                let t = zeta.signum() / (zeta.abs() + (1.0 + zeta * zeta).sqrt());
+                let c = 1.0 / (1.0 + t * t).sqrt();
+                let s = c * t;
+                for m in [&mut w, &mut v] {
+                    for k in 0..m.nrows() {
+                        let (x, y) = (m[(k, i)], m[(k, j)]);
+                        m[(k, i)] = c * x - s * y;
+                        m[(k, j)] = s * x + c * y;
+                    }
+                }
+            }
+        }
+        if !rotated {
+            break;
+        }
+    }
+    let norms: Vec<f64> = (0..n).map(|j| w.column(j).norm()).collect();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&x, &y| norms[y].total_cmp(&norms[x]));
+    let mut u = DMatrix::zeros(w.nrows(), n);
+    let mut v_sorted = DMatrix::zeros(n, n);
+    let mut s = DVector::zeros(n);
+    for (new, &old) in order.iter().enumerate() {
+        s[new] = norms[old];
+        if norms[old] > 0.0 {
+            u.set_column(new, &(w.column(old) / norms[old]));
+        }
+        v_sorted.set_column(new, &v.column(old));
+    }
+    (u, s, v_sorted)
 }
 
 #[cfg(test)]

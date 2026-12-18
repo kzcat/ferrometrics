@@ -531,7 +531,14 @@ pub fn adfuller(
                     let stop = 1.644_853_626_951_472_2;
                     for lag in (0..=maxlag).rev() {
                         let xs = full.columns(0, ntr + 1 + lag).into_owned();
-                        let res = checked_ols(y.clone(), xs, "adfuller")?;
+                        // A candidate that fits exactly has no usable t statistic (NaN in
+                        // statsmodels, which is never "significant" and so moves on to the
+                        // next smaller lag).
+                        let res = match checked_ols(y.clone(), xs, "adfuller") {
+                            Ok(res) => res,
+                            Err(Error::InvalidInput(_)) => continue,
+                            Err(e) => return Err(e),
+                        };
                         let t = res.tvalues[ntr + lag].abs();
                         best = Some((t, lag));
                         if t >= stop {
@@ -540,7 +547,12 @@ pub fn adfuller(
                     }
                 }
             }
-            let (ic, lag) = best.expect("at least one lag evaluated");
+            let Some((ic, lag)) = best else {
+                return Err(Error::InvalidInput(
+                    "adfuller: every candidate lag fits the data exactly, so none has a t statistic"
+                        .into(),
+                ));
+            };
             icbest = Some(ic);
             lag
         }

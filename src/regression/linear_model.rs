@@ -423,11 +423,27 @@ impl RegressionResults {
         }
         let b = DVector::from_iterator(q, idx.iter().map(|&i| self.params[i]));
         let v = DMatrix::from_fn(q, q, |i, j| self.cov_params[(idx[i], idx[j])]);
-        let Some(v_inv) = v.try_inverse() else {
+        if v.iter().any(|e| !e.is_finite()) {
             return Ok((f64::NAN, f64::NAN));
-        };
-        let f = b.dot(&(v_inv * &b)) / q as f64;
-        let dist = FisherSnedecor::new(q as f64, self.df_resid).map_err(la)?;
+        }
+        // Like `wald_test`: `pinv` of the covariance of the restrictions, and the
+        // number of restrictions is lowered to its rank when it is singular (a
+        // rank-deficient design gives a singular covariance; inverting it would
+        // return garbage).
+        let svd = crate::linalg::svd(&v);
+        let smax = svd.singular_values.max();
+        let rank_tol = smax * q as f64 * f64::EPSILON;
+        let rank = svd
+            .singular_values
+            .iter()
+            .filter(|s| **s > rank_tol)
+            .count();
+        if rank == 0 {
+            return Ok((f64::NAN, f64::NAN));
+        }
+        let v_pinv = svd.pseudo_inverse(1e-15 * smax).map_err(la)?;
+        let f = b.dot(&(v_pinv * &b)) / rank as f64;
+        let dist = FisherSnedecor::new(rank as f64, self.df_resid).map_err(la)?;
         Ok((f, f_sf(&dist, f)))
     }
 }
