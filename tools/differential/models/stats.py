@@ -1,0 +1,252 @@
+"""Statistical tests: heteroskedasticity, Durbin-Watson, normality, VIF, t/z tests, ANOVA."""
+import numpy as np
+import pandas as pd
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from statsmodels.stats import diagnostic as dg
+from statsmodels.stats import stattools as st
+from statsmodels.stats import weightstats as ws
+from statsmodels.stats.anova import anova_lm
+from statsmodels.stats.outliers_influence import variance_inflation_factor
+
+from common import Skip, collect_fields, design_info, draw_column, draw_n, make_design, run_sm
+from models.regression import draw_p
+
+ALTS = ["two-sided", "larger", "smaller"]
+
+
+def draw_sample(rng, n):
+    kind = str(rng.choice(["normal", "t3", "lognormal", "uniform", "int", "cauchy", "constant", "offset"],
+                          p=[0.35, 0.12, 0.1, 0.1, 0.1, 0.03, 0.03, 0.17]))
+    if kind == "constant":
+        x = np.full(n, float(rng.normal()))
+    elif kind == "offset":
+        x = 1e6 + rng.normal(size=n)  # large mean, small spread: stresses one-pass formulas
+    else:
+        x = draw_column(rng, n, {"normal": "normal", "t3": "t3", "lognormal": "lognormal", "uniform": "uniform",
+                                 "int": "int", "cauchy": "cauchy"}[kind])
+    if rng.random() < 0.3:
+        x = x * 10.0 ** rng.uniform(-6, 6)
+    return x
+
+
+def draw_resid_n(rng, lo=1):
+    return draw_n(rng, 0, lo_extra=lo, hi=2000)
+
+
+def fields(**getters):
+    f, errs = collect_fields(getters)
+    return f, errs
+
+
+def build_simple(rng, index, which):
+    """Single-vector statistics."""
+    n = draw_resid_n(rng, 1)
+    x = draw_sample(rng, n)
+    inp = {"x": x}
+
+    def go():
+        if which == "durbin_watson":
+            return {"dw": np.asarray(st.durbin_watson(x))}
+        if which == "jarque_bera":
+            jb, p, s, k = st.jarque_bera(x)
+            return {"jb": np.asarray(jb), "pvalue": np.asarray(p), "skew": np.asarray(s), "kurtosis": np.asarray(k)}
+        if which == "omni_normtest":
+            k2, p = st.omni_normtest(x)
+            return {"statistic": np.asarray(k2), "pvalue": np.asarray(p)}
+        raise ValueError(which)
+
+    expected, err = run_sm(go)
+    divergence = None
+    gray = bool(np.ptp(x) == 0)  # a constant series: moments are rounding noise (documented NaN in Rust)
+    if which == "durbin_watson" and n < 2:
+        divergence = "durbin_watson rejects fewer than 2 residuals (documented)"
+    return {"kind": which, "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "gray": gray}, "divergence": divergence}
+
+
+def build_ttest(rng, index):
+    n1, n2 = draw_resid_n(rng, 2), draw_resid_n(rng, 2)
+    n1, n2 = min(n1, 800), min(n2, 800)
+    x1, x2 = draw_sample(rng, n1), draw_sample(rng, n2)
+    if rng.random() < 0.5:
+        x2 = x2 * float(10.0 ** rng.uniform(-1, 1))
+    alt = str(rng.choice(ALTS))
+    usevar = str(rng.choice(["pooled", "unequal"]))
+    value = float(rng.choice([0.0, 0.0, float(rng.normal())]))
+    inp = {"x1": x1, "x2": x2, "alternative": alt, "usevar": usevar, "value": value}
+
+    def go():
+        t, p, df = ws.ttest_ind(x1, x2, alternative=alt, usevar=usevar, value=value)
+        return {"statistic": np.asarray(t), "pvalue": np.asarray(p), "df": np.asarray(df)}
+
+    expected, err = run_sm(go)
+    return {"kind": f"ttest_ind-{usevar}-{alt}", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n1": n1, "n2": n2}}
+
+
+def build_ztest(rng, index):
+    n1 = min(draw_resid_n(rng, 1), 800)
+    two = rng.random() < 0.5
+    x1 = draw_sample(rng, n1)
+    x2 = draw_sample(rng, min(draw_resid_n(rng, 1), 800)) if two else None
+    alt = str(rng.choice(ALTS))
+    usevar = str(rng.choice(["pooled", "unequal"]))
+    value = float(rng.choice([0.0, 0.0, float(rng.normal())]))
+    ddof = float(rng.choice([1.0, 1.0, 0.0, 2.0]))
+    inp = {"x1": x1, "value": value, "alternative": alt, "usevar": usevar, "ddof": ddof}
+    if two:
+        inp["x2"] = x2
+
+    def go():
+        z, p = ws.ztest(x1, x2, value=value, alternative=alt, usevar=usevar, ddof=ddof)
+        return {"statistic": np.asarray(z), "pvalue": np.asarray(p)}
+
+    expected, err = run_sm(go)
+    n2 = len(x2) if two else 0
+    no_dof = ((not two and ddof >= n1) or (two and usevar == "pooled" and 2 * ddof >= n1 + n2)
+              or (two and usevar == "unequal" and (ddof >= n1 or ddof >= n2)))
+    divergence = "ztest rejects a ddof that leaves no degrees of freedom (documented)" if no_dof else None
+    return {"kind": f"ztest-{'two' if two else 'one'}-{usevar}-{alt}", "input": inp, "expected": expected,
+            "sm_error": err, "meta": {"n1": n1}, "divergence": divergence}
+
+
+def design_for_tests(rng, with_const=True, n_hi=1500):
+    p = max(2, draw_p(rng))
+    n = draw_n(rng, p, hi=n_hi)
+    X, tags = make_design(rng, n, p, const="explicit" if with_const else None,
+                          collinear=str(rng.choice(["none", "none", "none", "near", "dup", "int"])),
+                          scales=str(rng.choice(["unit", "mixed"], p=[0.7, 0.3])))
+    return n, X, tags
+
+
+def build_het(rng, index, which):
+    n, X, tags = design_for_tests(rng)
+    k = X.shape[1]
+    hetero = rng.random() < 0.5
+    sd = 0.2 + np.abs(X[:, -1]) / (np.abs(X[:, -1]).max() or 1.0) if hetero else np.ones(n)
+    kind = str(rng.choice(["normal", "t3", "normal"]))
+    e = (rng.normal(size=n) if kind == "normal" else rng.standard_t(3, size=n)) * sd
+    if rng.random() < 0.3:
+        e = e * 10.0 ** rng.uniform(-4, 4)
+    robust = bool(rng.random() < 0.5)
+    inp = {"resid": e, "exog": X, "robust": robust}
+
+    def go():
+        if which == "het_breuschpagan":
+            lm, lmp, f, fp = dg.het_breuschpagan(e, X, robust=robust)
+        else:
+            lm, lmp, f, fp = dg.het_white(e, X)
+        return {"lm": np.asarray(lm), "lm_pvalue": np.asarray(lmp), "fvalue": np.asarray(f), "f_pvalue": np.asarray(fp)}
+
+    expected, err = run_sm(go)
+    info = design_info(X)
+    meta = {"n": n, "p": k, "cond": info["cond"], "rank": info["rank"], "gray": info["gray"], **tags}
+    if which == "het_white":
+        # the auxiliary design has the squares and cross products: k (k + 1) / 2 columns, more than
+        # nobs means a rank-deficient auxiliary regression whose statistics are not meaningful
+        meta["gray"] = bool(meta["gray"] or info["rank"] < k or k * (k + 1) // 2 >= n)
+    return {"kind": f"{which}-{'robust' if robust else 'classic'}", "input": inp, "expected": expected,
+            "sm_error": err, "meta": meta}
+
+
+def build_vif(rng, index):
+    n, X, tags = design_for_tests(rng, n_hi=600)
+    k = X.shape[1]
+    idx = int(rng.integers(0, k))
+    inp = {"exog": X, "exog_idx": idx}
+
+    def go():
+        return {"vif": np.asarray(variance_inflation_factor(X, idx))}
+
+    expected, err = run_sm(go)
+    info = design_info(X)
+    return {"kind": "vif", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "p": k, "cond": info["cond"], "rank": info["rank"],
+                     "gray": bool(info["gray"] or info["rank"] < k), **tags}}
+
+
+def build_anova(rng, index):
+    n = int(draw_n(rng, 4, hi=600))
+    la, lb = int(rng.integers(2, 5)), int(rng.integers(2, 4))
+    df = pd.DataFrame({
+        "a": rng.choice([f"a{i}" for i in range(la)], size=n),
+        "b": rng.choice([f"b{i}" for i in range(lb)], size=n),
+        "x": rng.normal(size=n) * 10.0 ** rng.uniform(-1, 2),
+        "z": rng.normal(size=n),
+    })
+    unbalanced = rng.random() < 0.5
+    if unbalanced:
+        keep = rng.random(n) < 0.8
+        df = df[keep].reset_index(drop=True)
+    n = len(df)
+    if n < 6:
+        raise Skip
+    sum_coding = rng.random() < 0.5
+    ca = "C(a, Sum)" if sum_coding else "C(a)"
+    cb = "C(b, Sum)" if sum_coding else "C(b)"
+    formula = str(rng.choice([f"y ~ {ca} + {cb}", f"y ~ {ca} * {cb}", f"y ~ {ca} + x", f"y ~ {ca} + {cb} + x + z",
+                              f"y ~ {ca} * {cb} + x", f"y ~ x + z", f"y ~ {ca}"]))
+    beta = rng.normal(size=4)
+    eff = {a: float(rng.normal()) for a in df["a"].unique()}
+    df["y"] = df["a"].map(eff) + beta[0] * df["x"] + beta[1] * df["z"] + rng.normal(size=n) * float(10.0 ** rng.uniform(-1, 1))
+    typ = int(rng.choice([1, 2, 3]))
+    robust = [None, None, "hc0", "hc1", "hc2", "hc3"][int(rng.integers(0, 6))] if typ != 1 else None
+
+    def go():
+        res = smf.ols(formula, df).fit()
+        di = res.model.data.design_info
+        terms, intercept = [], None
+        for t in di.terms:
+            sl = di.slice(t)
+            entry = {"name": t.name(), "columns": list(range(sl.start, sl.stop)), "factors": [f.name() for f in t.factors]}
+            if t.name() == "Intercept":
+                intercept = entry
+            else:
+                terms.append(entry)
+        tab = anova_lm(res, typ=typ, robust=robust) if robust else anova_lm(res, typ=typ)
+        names = ([intercept["name"]] if (typ == 3 and intercept) else []) + [t["name"] for t in terms] + ["Residual"]
+        rows = []
+        for nm in names:
+            rows.append([float(tab.loc[nm, "df"]), float(tab.loc[nm, "sum_sq"]),
+                         float(tab.loc[nm, "F"]), float(tab.loc[nm, "PR(>F)"])])
+        holder["terms"], holder["intercept"], holder["x"], holder["y"] = terms, intercept, np.asarray(res.model.exog), np.asarray(res.model.endog)
+        holder["names"] = names
+        return {"table": np.asarray(rows)}
+
+    holder = {}
+    expected, err = run_sm(go)
+    if err is not None or not holder:
+        return {"kind": f"anova{typ}", "input": {"formula": formula, "typ": typ}, "expected": None, "sm_error": err,
+                "meta": {"n": n, "gray": True}}
+    X = holder["x"]
+    info = design_info(X)
+    inp = {"x": X, "y": holder["y"], "terms": holder["terms"], "intercept": holder["intercept"], "typ": typ,
+           "robust": robust, "names": holder["names"], "formula": formula}
+    meta = {"n": n, "p": X.shape[1], "cond": info["cond"], "rank": info["rank"], "gray": info["gray"],
+            "formula": formula, "unbalanced": unbalanced}
+    if robust:
+        Q, R = np.linalg.qr(X)
+        keep = np.abs(np.diag(R)) > 1e-12 * np.abs(R).max()
+        h = np.sum(Q[:, keep] ** 2, axis=1)
+        meta["max_leverage"] = float(h.max())
+        if h.max() > 1 - 1e-6:
+            meta["gray"] = True  # leverage 1: rounding-noise residual, HC2/HC3 infinite in theory
+            meta["leverage1"] = True
+    if n - X.shape[1] <= 2 and (robust or typ != 1):
+        meta["gray"] = True  # one or two residual degrees of freedom: leverages near 1, F tests on the edge
+    return {"kind": f"anova{typ}" + (f"-{robust}" if robust else ""), "input": inp, "expected": expected,
+            "sm_error": err, "meta": meta}
+
+
+MODELS = {
+    "durbin_watson": lambda rng, i: build_simple(rng, i, "durbin_watson"),
+    "jarque_bera": lambda rng, i: build_simple(rng, i, "jarque_bera"),
+    "omni_normtest": lambda rng, i: build_simple(rng, i, "omni_normtest"),
+    "ttest_ind": build_ttest,
+    "ztest": build_ztest,
+    "het_breuschpagan": lambda rng, i: build_het(rng, i, "het_breuschpagan"),
+    "het_white": lambda rng, i: build_het(rng, i, "het_white"),
+    "vif": build_vif,
+    "anova": build_anova,
+}

@@ -424,7 +424,10 @@ impl Glm {
     /// * a variance of the covariance matrix is negative (statsmodels returns NaN
     ///   standard errors; this happens with the uniform HAC kernel and a window
     ///   close to `nobs`);
-    /// * a coefficient, covariance or fitted value is not finite.
+    /// * a coefficient, covariance or fitted value is not finite;
+    /// * a robust covariance is requested for a rank-deficient design (singular
+    ///   Hessian; statsmodels inverts it with `numpy.linalg.inv` and returns
+    ///   arbitrary numbers).
     ///
     /// For the robust covariance types observations with a zero weight are left
     /// out of the sums (statsmodels returns NaN, see [`CovType`]).
@@ -472,6 +475,13 @@ impl Glm {
         let rank = svd.rank(rank_tol);
         if n <= rank {
             return Err(Error::InsufficientObservations { nobs: n, rank });
+        }
+        if rank < self.x.ncols() && opts.cov_type != CovType::NonRobust {
+            return Err(Error::LinAlg(format!(
+                "a robust covariance needs a full-rank design, but the design matrix has rank \
+                 {rank} for {} columns (its Hessian is singular)",
+                self.x.ncols()
+            )));
         }
         let wnobs = self.freq_weights.sum();
         let iw = self.iweights();
@@ -746,7 +756,10 @@ impl Glm {
                 mu = lin_pred.map(|e| self.link.inverse(e));
             }
         }
-        let mut scale = self.checked_scale(&mu, df_resid, scale_type, strict)?;
+        // Intermediate scale estimates may be nonsense (a non-canonical link can send an
+        // iterate outside the mean's domain, statsmodels carries on and converges): only
+        // the scale of the final iterate is checked.
+        let mut scale = self.estimate_scale(&mu, df_resid, scale_type);
         let dev0 = self.scaled_deviance(&mu, scale);
         if dev0.is_nan() {
             return Err(Error::InvalidInput(
@@ -800,7 +813,7 @@ impl Glm {
             // statsmodels records the deviance with the scale of the previous
             // iterate and only then re-estimates the scale.
             let dev = self.scaled_deviance(&mu, scale);
-            scale = self.checked_scale(&mu, df_resid, scale_type, strict)?;
+            scale = self.estimate_scale(&mu, df_resid, scale_type);
             let done = (dev - dev_prev).abs() <= TOL;
             dev_prev = dev;
             if done {
@@ -809,6 +822,7 @@ impl Glm {
             }
         }
 
+        let scale = self.checked_scale(&mu, df_resid, scale_type, strict)?;
         Ok(IrlsFit {
             params,
             normalized_cov_params,

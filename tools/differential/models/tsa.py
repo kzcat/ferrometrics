@@ -1,0 +1,327 @@
+"""Time series: acf, pacf, adfuller, kpss, Ljung-Box, AutoReg (ARIMA/SARIMAX in tsa_ss.py)."""
+import numpy as np
+from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.tsa.ar_model import AutoReg
+from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
+
+from common import collect_fields, draw_n, run_sm
+
+
+def draw_series(rng, n, kind=None):
+    """AR / MA / random walk / trend+seasonal / constant / heavy-tailed series with random scale."""
+    kind = kind or str(rng.choice(["ar", "ar_near_unit", "ma", "rw", "trend", "seasonal", "white", "const", "heavy", "outlier"],
+                                  p=[0.22, 0.1, 0.1, 0.12, 0.08, 0.08, 0.1, 0.03, 0.09, 0.08]))
+    e = rng.normal(size=n + 50)
+    if kind in ("ar", "ar_near_unit"):
+        phi = float(rng.uniform(-0.9, 0.9)) if kind == "ar" else float(rng.uniform(0.95, 0.999))
+        x = np.zeros(n + 50)
+        for t in range(1, n + 50):
+            x[t] = phi * x[t - 1] + e[t]
+        x = x[50:]
+    elif kind == "ma":
+        th = float(rng.uniform(-0.9, 0.9))
+        x = (e[1:] + th * e[:-1])[-n:]
+    elif kind == "rw":
+        x = np.cumsum(e[-n:])
+    elif kind == "trend":
+        x = float(rng.normal()) * np.arange(n) / max(n, 1) * 10 + e[-n:]
+    elif kind == "seasonal":
+        per = int(rng.integers(2, 13))
+        x = 2 * np.sin(2 * np.pi * np.arange(n) / per) + e[-n:]
+    elif kind == "white":
+        x = e[-n:]
+    elif kind == "const":
+        x = np.full(n, float(rng.normal()))
+    elif kind == "heavy":
+        x = rng.standard_t(2.5, size=n)
+    else:
+        x = e[-n:].copy()
+        x[rng.integers(0, n, size=max(1, n // 30))] += 20.0
+    if rng.random() < 0.3:
+        x = x * 10.0 ** rng.uniform(-4, 4)
+    if rng.random() < 0.2:
+        x = x + 10.0 ** rng.uniform(0, 5) * (1 if rng.random() < 0.5 else -1)
+    return np.asarray(x, float), kind
+
+
+CONST_DIVERGENCE = "the function rejects a constant series (zero variance), documented; statsmodels returns rounding noise"
+
+
+def const_div(x):
+    return CONST_DIVERGENCE if np.ptp(x) == 0 else None
+
+
+def tsa_n(rng, lo=1, hi=1200):
+    return draw_n(rng, 0, lo_extra=lo, hi=hi)
+
+
+def build_acf(rng, index):
+    n = tsa_n(rng, 2)
+    x, kind = draw_series(rng, n)
+    adjusted = bool(rng.random() < 0.4)
+    nlags = int(rng.integers(0, max(1, min(n - 1, 40)) + 1)) if rng.random() < 0.8 else None
+    alpha = [None, 0.05, 0.1][int(rng.integers(0, 3))]
+    bartlett = bool(rng.random() < 0.7)
+    inp = {"x": x, "adjusted": adjusted, "nlags": nlags, "alpha": alpha, "bartlett_confint": bartlett}
+
+    def go():
+        kw = {"adjusted": adjusted, "fft": False}
+        if nlags is not None:
+            kw["nlags"] = nlags
+        if alpha is not None:
+            r, ci = acf(x, alpha=alpha, bartlett_confint=bartlett, **kw)
+            return {"acf": r, "ci_lower": ci[:, 0], "ci_upper": ci[:, 1]}
+        return {"acf": acf(x, **kw)}
+
+    expected, err = run_sm(go)
+    return {"kind": f"acf-{kind}", "input": inp, "expected": expected, "sm_error": err, "meta": {"n": n, "series": kind},
+            "divergence": const_div(x)}
+
+
+PACF_METHODS = ["ywadjusted", "ywmle", "ols", "ols-inefficient", "ols-adjusted", "yw", "ywm", "ld", "ldadjusted", "ldb"]
+RUST_PACF = ["ywadjusted", "ywm", "ols", "ols-inefficient", "ols-adjusted"]
+
+
+def build_pacf(rng, index):
+    n = tsa_n(rng, 4)
+    x, kind = draw_series(rng, n)
+    method = str(rng.choice(RUST_PACF))
+    nlags = int(rng.integers(1, max(2, min(n // 2 - 1, 30)) + 1)) if rng.random() < 0.85 else None
+    alpha = [None, 0.05][int(rng.integers(0, 2))]
+    inp = {"x": x, "nlags": nlags, "method": method, "alpha": alpha}
+
+    def go():
+        kw = {"method": method}
+        if nlags is not None:
+            kw["nlags"] = nlags
+        if alpha is not None:
+            r, ci = pacf(x, alpha=alpha, **kw)
+            return {"pacf": r, "ci_lower": ci[:, 0], "ci_upper": ci[:, 1]}
+        return {"pacf": pacf(x, **kw)}
+
+    expected, err = run_sm(go)
+    return {"kind": f"pacf-{method}", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "series": kind, "nlags": nlags}, "divergence": const_div(x)}
+
+
+def build_adf(rng, index):
+    n = tsa_n(rng, 8, 900)
+    x, kind = draw_series(rng, n)
+    reg = str(rng.choice(["c", "ct", "ctt", "n"]))
+    autolag = [None, "AIC", "BIC", "t-stat"][int(rng.integers(0, 4))]
+    maxlag = int(rng.integers(0, 13)) if rng.random() < 0.6 else None
+    if autolag is None and maxlag is None and rng.random() < 0.7:
+        maxlag = int(rng.integers(0, 8))
+    inp = {"x": x, "regression": reg, "autolag": autolag, "maxlag": maxlag}
+
+    def go():
+        r = adfuller(x, maxlag=maxlag, regression=reg, autolag=autolag)
+        out = {"adfstat": np.asarray(r[0]), "pvalue": np.asarray(r[1]), "usedlag": np.asarray(float(r[2])),
+               "nobs": np.asarray(float(r[3])), "crit": np.array([r[4]["1%"], r[4]["5%"], r[4]["10%"]])}
+        if autolag:
+            out["icbest"] = np.asarray(r[5])
+        return out
+
+    expected, err = run_sm(go)
+    meta = {"n": n, "series": kind, "autolag": autolag}
+    if expected is not None:
+        ntrend = {"n": 0, "c": 1, "ct": 2, "ctt": 3}[reg]
+        if float(expected["nobs"]) - (float(expected["usedlag"]) + 1 + ntrend) <= 0:
+            meta["err_ok"] = "the regression fits the data exactly (no residual degrees of freedom): ferrometrics reports an error, documented"
+    return {"kind": f"adf-{reg}-{autolag}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
+
+
+def build_kpss(rng, index):
+    n = tsa_n(rng, 4, 900)
+    x, kind = draw_series(rng, n)
+    reg = str(rng.choice(["c", "ct"]))
+    nl = ["auto", "legacy", int(rng.integers(0, min(n, 20)))][int(rng.integers(0, 3))]
+    inp = {"x": x, "regression": reg, "nlags": nl}
+
+    def go():
+        stat, p, lags, crit = kpss(x, regression=reg, nlags=nl)
+        return {"stat": np.asarray(stat), "pvalue": np.asarray(p), "lags": np.asarray(float(lags)),
+                "crit": np.array([crit["10%"], crit["5%"], crit["2.5%"], crit["1%"]])}
+
+    expected, err = run_sm(go)
+    return {"kind": f"kpss-{reg}", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "series": kind}, "divergence": const_div(x)}
+
+
+def build_ljungbox(rng, index):
+    n = tsa_n(rng, 3, 1000)
+    x, kind = draw_series(rng, n)
+    mode = str(rng.choice(["default", "int", "list", "period", "auto"]))
+    boxpierce = bool(rng.random() < 0.5)
+    model_df = int(rng.integers(0, 4)) if rng.random() < 0.3 else 0
+    lags = period = None
+    auto = False
+    if mode == "int":
+        lags = int(rng.integers(1, max(2, min(n - 1, 30)) + 1))
+    elif mode == "list":
+        lags = sorted({int(v) for v in rng.integers(1, max(2, min(n - 1, 30)) + 1, size=int(rng.integers(1, 5)))})
+    elif mode == "period":
+        period = int(rng.integers(1, 13))
+    elif mode == "auto":
+        auto = True
+    inp = {"x": x, "mode": mode, "lags": lags, "period": period, "boxpierce": boxpierce, "model_df": model_df}
+
+    def go():
+        df = acorr_ljungbox(x, lags=lags, boxpierce=boxpierce, model_df=model_df, period=period, auto_lag=auto)
+        out = {"lags": np.asarray(df.index, float), "lb_stat": df["lb_stat"].to_numpy(), "lb_pvalue": df["lb_pvalue"].to_numpy()}
+        if boxpierce:
+            out["bp_stat"], out["bp_pvalue"] = df["bp_stat"].to_numpy(), df["bp_pvalue"].to_numpy()
+        return out
+
+    expected, err = run_sm(go)
+    return {"kind": f"ljungbox-{mode}", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "series": kind}, "divergence": const_div(x)}
+
+
+def build_autoreg(rng, index):
+    n = tsa_n(rng, 3, 800)
+    x, kind = draw_series(rng, n)
+    trend = str(rng.choice(["n", "c", "t", "ct"]))
+    if rng.random() < 0.65:
+        lags = int(rng.integers(0, 7))
+    else:
+        lags = sorted({int(v) for v in rng.integers(1, 9, size=int(rng.integers(1, 4)))})
+    hold_back = int(rng.integers(0, 10)) if rng.random() < 0.2 else None
+    steps = int(rng.integers(1, 12))
+    inp = {"x": x, "lags": lags, "trend": trend, "hold_back": hold_back, "steps": steps}
+
+    def go():
+        m = AutoReg(x, lags, trend=trend, hold_back=hold_back)
+        res = m.fit()
+        ci = np.asarray(res.conf_int(0.05))
+        fields, errs = collect_fields({
+            "params": lambda: res.params, "bse": lambda: res.bse, "pvalues": lambda: res.pvalues,
+            "conf_int_lower": lambda: ci[:, 0], "conf_int_upper": lambda: ci[:, 1],
+            "llf": lambda: res.llf, "aic": lambda: res.aic, "bic": lambda: res.bic, "hqic": lambda: res.hqic,
+            "sigma2": lambda: res.sigma2, "nobs": lambda: float(res.nobs), "df_model": lambda: float(res.df_model),
+            "df_resid": lambda: float(res.df_resid), "fittedvalues": lambda: res.fittedvalues,
+            "forecast": lambda: res.forecast(steps),
+            "predict": lambda: m.predict(res.params, start=0, end=len(x) + steps - 1),
+        })
+        holder["errs"] = errs
+        return fields
+
+    holder = {}
+    expected, err = run_sm(go)
+    meta = {"n": n, "series": kind}
+    if np.ptp(x) == 0:
+        meta["err_ok"] = "a constant series is fitted exactly: ferrometrics reports an error (documented)"
+    if holder.get("errs"):
+        meta["sm_field_errors"] = holder["errs"]
+    return {"kind": f"autoreg-{trend}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
+
+
+MODELS = {
+    "acf": build_acf, "pacf": build_pacf, "adfuller": build_adf, "kpss": build_kpss,
+    "ljungbox": build_ljungbox, "autoreg": build_autoreg,
+}
+
+
+# ------------------------------------------------------------------ ARIMA / SARIMAX
+def build_sarimax(rng, index, cls):
+    from statsmodels.tsa.arima.model import ARIMA
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    seasonal = rng.random() < 0.3
+    d = int(rng.choice([0, 0, 1, 1, 2], p=[0.3, 0.2, 0.25, 0.15, 0.1]))
+    order = (int(rng.integers(0, 3)), d, int(rng.integers(0, 3)))
+    if order[0] + order[2] == 0 and rng.random() < 0.7:
+        order = (1, d, 0)
+    sorder = (0, 0, 0, 0)
+    if seasonal:
+        s = int(rng.choice([2, 3, 4, 6, 12]))
+        sorder = (int(rng.integers(0, 2)), int(rng.choice([0, 0, 1])), int(rng.integers(0, 2)), s)
+        if sorder[0] + sorder[2] + sorder[1] == 0:
+            sorder = (1, 0, 0, s)
+    n_lo = 30 + 4 * (order[0] + order[2] + sorder[0] * sorder[3] + sorder[2] * sorder[3] + 5 * sorder[1] * sorder[3] // 2)
+    n = int(min(260, max(n_lo, tsa_n(rng, n_lo, 260))))
+    x, kind = draw_series(rng, n)
+    if kind == "const":
+        x = x + rng.normal(size=n) * 1e-3
+    integ = d + sorder[1]
+    trend = [None, "n", "c", "t", "ct"][int(rng.integers(0, 5))]
+    if cls == "ARIMA" and integ > 0 and trend in ("c", "ct") and rng.random() < 0.9:
+        trend = [None, "n", "t"][int(rng.integers(0, 3))]  # invalid in statsmodels: keep a few to test the Err
+    if cls == "SARIMAX" and trend is None:
+        trend = "n"
+    k_exog = int(rng.integers(1, 3)) if rng.random() < 0.25 else 0
+    exog = rng.normal(size=(n, k_exog)) if k_exog else None
+    steps = int(rng.integers(1, 13))
+    exog_future = rng.normal(size=(steps, k_exog)) if k_exog else None
+    missing = bool(rng.random() < 0.15)
+    if missing:
+        x = x.copy()
+        x[rng.choice(np.arange(5, n), size=max(1, n // 25), replace=False)] = np.nan
+    conc = bool(rng.random() < 0.15)
+    enforce = bool(rng.random() < 0.85)
+    inp = {"x": x, "cls": cls, "order": list(order), "seasonal_order": list(sorder), "trend": trend,
+           "exog": exog, "exog_future": exog_future, "steps": steps, "concentrate_scale": conc, "enforce": enforce}
+
+    def mk():
+        if cls == "ARIMA":
+            return ARIMA(x, exog=exog, order=order, seasonal_order=sorder, trend=trend, concentrate_scale=conc)
+        return SARIMAX(x, exog=exog, order=order, seasonal_order=sorder, trend=trend, concentrate_scale=conc,
+                       enforce_stationarity=enforce, enforce_invertibility=enforce)
+
+    holder = {}
+
+    def go():
+        model = mk()
+        res = model.fit(**({} if cls == "ARIMA" else {"disp": 0}))
+        kw = dict(maxiter=2000, factr=10, pgtol=1e-10, optim_score="approx", optim_complex_step=True)
+        try:
+            tight = model.fit(method_kwargs=kw) if cls == "ARIMA" else model.fit(disp=0, **kw)
+            llf_tight = float(tight.llf)
+        except Exception:  # noqa: BLE001
+            llf_tight = float("-inf")
+        best = max(float(res.llf), llf_tight)
+        fc = res.get_forecast(steps, exog=exog_future)
+        ci = np.asarray(fc.conf_int(alpha=0.05))
+        fields, errs = collect_fields({
+            "llf": lambda: res.llf, "aic": lambda: res.aic, "bic": lambda: res.bic, "hqic": lambda: res.hqic,
+            "bse": lambda: res.bse, "loglikeobs": lambda: model.loglikeobs(res.params),
+            "nobs_effective": lambda: float(res.nobs_effective), "resid": lambda: res.resid,
+            "forecast_mean": lambda: fc.predicted_mean, "forecast_var": lambda: fc.var_pred_mean,
+            "forecast_lower": lambda: ci[:, 0], "forecast_upper": lambda: ci[:, 1],
+            "llf_gap": lambda: 0.0, "llf_gap_tight": lambda: 0.0,
+        })
+        holder.update(params=np.asarray(res.params), names=list(model.param_names), best=best, default=float(res.llf),
+                      converged=bool(res.mle_retvals["converged"]), errs=errs,
+                      burn=int(model.loglikelihood_burn))
+        return fields
+
+    expected, err = run_sm(go)
+    meta = {"n": n, "series": kind, "missing": missing, "integration": integ}
+    if expected is not None:
+        inp["sm_params"] = holder["params"]
+        inp["sm_best_llf"] = holder["best"]
+        inp["sm_default_llf"] = holder["default"]
+        meta["sm_converged"] = holder["converged"]
+        meta["burn"] = holder["burn"]
+        inp["param_names"] = holder["names"]
+        if holder["errs"]:
+            meta["sm_field_errors"] = holder["errs"]
+        if not holder["converged"]:
+            meta["gray"] = True  # statsmodels' own fit did not converge: its optimum is not a reference
+        if holder["burn"] > 1 or missing:
+            meta["diffuse_or_missing"] = True
+        names = holder["names"]
+        sigma2 = float(holder["params"][names.index("sigma2")]) if "sigma2" in names else 1.0
+        if integ > 0 and sigma2 < 1e-3:
+            # approximate diffuse prior: variance 1e6 against an innovation variance this small
+            # costs eps * 1e6 / sigma2 > 1e-7 of relative accuracy in the first filter steps, in any
+            # float64 implementation (see DIFFUSE_OBS_ABS in tests/parity_tsa_arima.rs)
+            meta["gray"] = True
+            meta["diffuse_ill_conditioned"] = True
+        if float(holder["best"]) - float(holder["default"]) > 0.01 * abs(float(holder["default"])):
+            meta["sm_tight_inconsistent"] = True  # the tight refit left the basin of the default fit
+    return {"kind": f"{cls.lower()}-{order}x{sorder}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
+
+
+MODELS["arima"] = lambda rng, i: build_sarimax(rng, i, "ARIMA")
+MODELS["sarimax"] = lambda rng, i: build_sarimax(rng, i, "SARIMAX")

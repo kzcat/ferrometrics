@@ -56,6 +56,12 @@ pub fn variance_inflation_factor(exog: &DMatrix<f64>, exog_idx: usize) -> Result
             "exog needs at least two columns".into(),
         ));
     }
+    if exog.nrows() <= exog.ncols() {
+        return Err(Error::InsufficientObservations {
+            nobs: exog.nrows(),
+            rank: exog.ncols(),
+        });
+    }
     let x_i = exog.column(exog_idx).into_owned();
     let x_noti = exog.clone().remove_column(exog_idx);
     let r2 = Ols::new(x_i, x_noti)?.fit()?.rsquared;

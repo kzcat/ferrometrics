@@ -1,0 +1,261 @@
+//! Diagnostics and tests: Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF,
+//! t and z tests, ANOVA.
+
+use ferrometrics::Error;
+use ferrometrics::regression::CovType;
+use ferrometrics::stats::Alternative;
+use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm, anova_lm_robust};
+use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
+use ferrometrics::stats::outliers_influence::variance_inflation_factor;
+use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
+use ferrometrics::stats::weightstats::{UseVar, ttest_ind, ztest};
+use serde_json::Value;
+
+use super::common::{Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, max_abs};
+
+pub const HANDLERS: &[(&str, Handler)] = &[
+    ("durbin_watson", dw),
+    ("jarque_bera", jb),
+    ("omni_normtest", omni),
+    ("ttest_ind", ttest),
+    ("ztest", ztest_h),
+    ("het_breuschpagan", bp),
+    ("het_white", white),
+    ("vif", vif),
+    ("anova", anova),
+];
+
+/// Quantities computed from sums of squares about the mean: the relative error of a
+/// one-pass formula grows like `eps * (mean / sd)^2`, so for data with a large mean the
+/// two implementations are only comparable to `TOL * (1 + (|mean| / sd)^2)`.
+fn centering_tol(x: &[f64]) -> f64 {
+    let n = x.len() as f64;
+    let mean = x.iter().sum::<f64>() / n;
+    let sd = (x.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
+    if sd > 0.0 {
+        (TOL * (1.0 + (mean / sd).powi(2))).min(0.5)
+    } else {
+        TOL
+    }
+}
+
+fn dw(c: &Case) -> Result<Out, Error> {
+    let x = c.dvec("x");
+    let tol = centering_tol(x.as_slice()).max(TOL);
+    let mut o = Out::new();
+    o.scalar("dw", durbin_watson(&x)?, tol);
+    Ok(o)
+}
+
+fn jb(c: &Case) -> Result<Out, Error> {
+    let x = c.dvec("x");
+    let tol = clamp_tol(centering_tol(x.as_slice()).max(TOL) * 10.0);
+    let r = jarque_bera(&x)?;
+    let mut o = Out::new();
+    // The p-value of a chi-squared with 2 df is exp(-jb / 2): relative error * (1 + jb / 2).
+    o.scalar("jb", r.jb, tol)
+        .push_abs(
+            "pvalue",
+            [r.pvalue],
+            clamp_tol(tol * (1.0 + r.jb / 2.0)),
+            1e-300,
+        )
+        .scalar("skew", r.skew, tol)
+        .scalar("kurtosis", r.kurtosis, tol);
+    Ok(o)
+}
+
+fn omni(c: &Case) -> Result<Out, Error> {
+    let x = c.dvec("x");
+    let tol = clamp_tol(centering_tol(x.as_slice()).max(TOL) * 10.0);
+    let (k2, p) = omni_normtest(&x)?;
+    let mut o = Out::new();
+    o.scalar("statistic", k2, tol).push_abs(
+        "pvalue",
+        [p],
+        clamp_tol(tol * (1.0 + k2.abs() / 2.0)),
+        1e-300,
+    );
+    Ok(o)
+}
+
+fn alt(c: &Case) -> Alternative {
+    match c.str("alternative") {
+        "two-sided" => Alternative::TwoSided,
+        "larger" => Alternative::Larger,
+        "smaller" => Alternative::Smaller,
+        o => panic!("alternative {o}"),
+    }
+}
+
+fn usevar(c: &Case) -> UseVar {
+    match c.str("usevar") {
+        "pooled" => UseVar::Pooled,
+        _ => UseVar::Unequal,
+    }
+}
+
+fn ttest(c: &Case) -> Result<Out, Error> {
+    let (x1, x2) = (c.dvec("x1"), c.dvec("x2"));
+    let tol = clamp_tol(
+        centering_tol(x1.as_slice())
+            .max(centering_tol(x2.as_slice()))
+            .max(TOL),
+    );
+    let r = ttest_ind(&x1, &x2, alt(c), usevar(c), c.f64("value"))?;
+    let mut o = Out::new();
+    o.scalar("statistic", r.statistic, tol)
+        .push_abs(
+            "pvalue",
+            [r.pvalue],
+            clamp_tol(tol * (1.0 + r.statistic * r.statistic)),
+            1e-300,
+        )
+        .scalar("df", r.df, tol);
+    Ok(o)
+}
+
+fn ztest_h(c: &Case) -> Result<Out, Error> {
+    let x1 = c.dvec("x1");
+    let x2 = c.has("x2").then(|| c.dvec("x2"));
+    let mut tol = centering_tol(x1.as_slice());
+    if let Some(x2) = &x2 {
+        tol = tol.max(centering_tol(x2.as_slice()));
+    }
+    let tol = clamp_tol(tol.max(TOL));
+    let r = ztest(
+        &x1,
+        x2.as_ref(),
+        c.f64("value"),
+        alt(c),
+        usevar(c),
+        c.f64("ddof"),
+    )?;
+    let mut o = Out::new();
+    o.scalar("statistic", r.statistic, tol).push_abs(
+        "pvalue",
+        [r.pvalue],
+        clamp_tol(tol * (1.0 + r.statistic * r.statistic)),
+        1e-300,
+    );
+    Ok(o)
+}
+
+fn het(c: &Case, white: bool) -> Result<Out, Error> {
+    let (e, x) = (c.dvec("resid"), c.matrix("exog"));
+    let cond = c.meta_f64("cond").unwrap_or(1.0);
+    // The auxiliary regression of White's test has the squares and cross products of the columns:
+    // its condition number is about cond^2.
+    let tol = clamp_tol(if white {
+        cond2_tol(cond * cond)
+    } else {
+        cond2_tol(cond)
+    });
+    let r = if white {
+        het_white(&e, &x)?
+    } else {
+        het_breuschpagan(&e, &x, c.bool("robust"))?
+    };
+    let mut o = Out::new();
+    o.scalar("lm", r.lm, tol)
+        .push_abs(
+            "lm_pvalue",
+            [r.lm_pvalue],
+            clamp_tol(tol * (1.0 + r.lm)),
+            1e-300,
+        )
+        .scalar("fvalue", r.fvalue, tol)
+        .push_abs(
+            "f_pvalue",
+            [r.f_pvalue],
+            clamp_tol(tol * (1.0 + r.fvalue)),
+            1e-300,
+        );
+    Ok(o)
+}
+
+fn bp(c: &Case) -> Result<Out, Error> {
+    het(c, false)
+}
+fn white(c: &Case) -> Result<Out, Error> {
+    het(c, true)
+}
+
+fn vif(c: &Case) -> Result<Out, Error> {
+    let x = c.matrix("exog");
+    let cond = c.meta_f64("cond").unwrap_or(1.0);
+    // 1 / (1 - R^2): the error of R^2 is amplified by VIF itself.
+    let v = variance_inflation_factor(&x, c.usize("exog_idx"))?;
+    let tol = clamp_tol(cond_tol(cond) * (1.0 + if v.is_finite() { v } else { 1e8 }));
+    let mut o = Out::new();
+    o.scalar("vif", v, tol);
+    Ok(o)
+}
+
+fn term_of(v: &Value) -> AnovaTerm {
+    let cols: Vec<usize> = v["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_u64().unwrap() as usize)
+        .collect();
+    let factors: Vec<String> = v["factors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap().to_string())
+        .collect();
+    let refs: Vec<&str> = factors.iter().map(String::as_str).collect();
+    AnovaTerm::new(v["name"].as_str().unwrap(), cols, &refs)
+}
+
+fn anova(c: &Case) -> Result<Out, Error> {
+    if !c.has("terms") {
+        // statsmodels could not even build the model (formula / design problem)
+        return Err(Error::InvalidInput("no design".into()));
+    }
+    let (x, y) = (c.matrix("x"), c.dvec("y"));
+    let mut terms: Vec<AnovaTerm> = c
+        .get("terms")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(term_of)
+        .collect();
+    let typ = c.usize("typ");
+    if typ == 3 && c.has("intercept") {
+        terms.insert(0, term_of(c.get("intercept")));
+    }
+    let robust = match c.get("robust").as_str() {
+        Some("hc0") => Some(CovType::Hc0),
+        Some("hc1") => Some(CovType::Hc1),
+        Some("hc2") => Some(CovType::Hc2),
+        Some("hc3") => Some(CovType::Hc3),
+        _ => None,
+    };
+    let at = match typ {
+        1 => AnovaType::I,
+        2 => AnovaType::II,
+        _ => AnovaType::III,
+    };
+    let t = if robust.is_some() {
+        anova_lm_robust(&y, &x, &terms, at, robust)?
+    } else {
+        anova_lm(&y, &x, &terms, at)?
+    };
+    let cond = c.meta_f64("cond").unwrap_or(1.0);
+    let tol = clamp_tol(if robust.is_some() {
+        cond2_tol(cond)
+    } else {
+        cond_tol(cond)
+    });
+    let mut flat = Vec::new();
+    for r in &t.rows {
+        flat.extend([r.df, r.sum_sq, r.f_value, r.pvalue]);
+    }
+    let fmax = max_abs(&flat.iter().skip(2).step_by(4).copied().collect::<Vec<_>>());
+    let _ = fmax;
+    let mut o = Out::new();
+    o.push("table", flat, tol);
+    Ok(o)
+}
