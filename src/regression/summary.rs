@@ -166,7 +166,12 @@ impl RegressionResults {
         let skew = m3 / m2.powf(1.5);
         let kurtosis = m4 / (m2 * m2);
         let jb = n / 6.0 * (skew * skew + (kurtosis - 3.0).powi(2) / 4.0);
-        let jb_p = ChiSquared::new(2.0).map_or(f64::NAN, |c| c.sf(jb));
+        // statrs panics on NaN (constant residuals give NaN skewness); scipy returns NaN.
+        let jb_p = if jb.is_nan() {
+            f64::NAN
+        } else {
+            ChiSquared::new(2.0).map_or(f64::NAN, |c| c.sf(jb))
+        };
         let sv = self.wexog.clone().svd(false, false).singular_values;
         Diagnostics {
             durbin_watson: dw,

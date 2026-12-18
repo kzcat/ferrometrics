@@ -5,9 +5,11 @@ use statrs::distribution::{ContinuousCDF, Normal, StudentsT};
 
 use super::{Alternative, norm_sf, t_sf};
 use crate::error::{Error, Result};
+use crate::validate::check_finite;
 
 /// Variance assumption for two-sample tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum UseVar {
     /// `pooled`: both samples share one variance.
     Pooled,
@@ -17,6 +19,7 @@ pub enum UseVar {
 
 /// Result of [`ttest_ind`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct TTestResult {
     /// t statistic.
     pub statistic: f64,
@@ -28,6 +31,7 @@ pub struct TTestResult {
 
 /// Result of [`ztest`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ZTestResult {
     /// z statistic.
     pub statistic: f64,
@@ -41,14 +45,25 @@ fn sumsquares(x: &DVector<f64>) -> f64 {
     x.iter().map(|v| (v - m).powi(2)).sum()
 }
 
-fn check_len(x: &DVector<f64>, min: usize) -> Result<()> {
+fn check_len(name: &str, x: &DVector<f64>, min: usize) -> Result<()> {
     if x.len() < min {
         return Err(Error::InvalidInput(format!(
-            "need at least {min} observations, got {}",
+            "{name} needs at least {min} observations, got {}",
             x.len()
         )));
     }
-    Ok(())
+    check_finite(name, x.as_slice())
+}
+
+/// A degrees-of-freedom divisor must be strictly positive.
+fn check_dof(dof: f64, what: &str) -> Result<()> {
+    if dof > 0.0 {
+        Ok(())
+    } else {
+        Err(Error::InvalidInput(format!(
+            "ddof is too large: {what} = {dof} must be positive"
+        )))
+    }
 }
 
 fn pvalue_t(stat: f64, df: f64, alt: Alternative) -> Result<f64> {
@@ -73,6 +88,10 @@ fn pvalue_z(stat: f64, alt: Alternative) -> f64 {
 /// like `statsmodels.stats.weightstats.ttest_ind` (unweighted).
 ///
 /// Tests `mean(x1) - mean(x2) = value` against `alternative`.
+///
+/// Each sample needs at least 2 finite observations and `value` must be finite.
+/// If the standard error is zero (both samples constant) the statistic is
+/// undefined and an error is returned, where statsmodels returns NaN or `inf`.
 pub fn ttest_ind(
     x1: &DVector<f64>,
     x2: &DVector<f64>,
@@ -80,8 +99,9 @@ pub fn ttest_ind(
     usevar: UseVar,
     value: f64,
 ) -> Result<TTestResult> {
-    check_len(x1, 2)?;
-    check_len(x2, 2)?;
+    check_len("x1", x1, 2)?;
+    check_len("x2", x2, 2)?;
+    check_finite("value", &[value])?;
     let (n1, n2) = (x1.len() as f64, x2.len() as f64);
     let (ss1, ss2) = (sumsquares(x1), sumsquares(x2));
     let (stdm, df) = match usevar {
@@ -102,6 +122,11 @@ pub fn ttest_ind(
             (semsum.sqrt(), 1.0 / (z1 + z2))
         }
     };
+    if !(stdm > 0.0 && df.is_finite()) {
+        return Err(Error::InvalidInput(
+            "the standard error of the difference is zero (both samples are constant)".into(),
+        ));
+    }
     let statistic = (x1.mean() - x2.mean() - value) / stdm;
     Ok(TTestResult {
         statistic,
@@ -115,6 +140,11 @@ pub fn ttest_ind(
 ///
 /// With `x2 = None` tests `mean(x1) = value`. `ddof` is the delta degrees of
 /// freedom used for the variance (statsmodels default: 1).
+///
+/// Returns an error if a sample is empty or non-finite, `value` or `ddof` is not
+/// finite, `ddof` leaves no degrees of freedom (`ddof >= n` of a sample, or
+/// `2 * ddof >= n1 + n2` for the pooled two-sample test), or the variance of the
+/// mean is zero (constant data). statsmodels returns NaN or `inf` in those cases.
 pub fn ztest(
     x1: &DVector<f64>,
     x2: Option<&DVector<f64>>,
@@ -123,25 +153,40 @@ pub fn ztest(
     usevar: UseVar,
     ddof: f64,
 ) -> Result<ZTestResult> {
-    check_len(x1, 1)?;
+    check_len("x1", x1, 1)?;
+    check_finite("value", &[value])?;
+    check_finite("ddof", &[ddof])?;
     let n1 = x1.len() as f64;
     let x1_mean = x1.mean();
     let x1_var = sumsquares(x1) / n1;
     let (var, x2_mean) = match x2 {
         Some(x2) => {
-            check_len(x2, 1)?;
+            check_len("x2", x2, 1)?;
             let n2 = x2.len() as f64;
             let x2_var = sumsquares(x2) / n2;
             let var = match usevar {
                 UseVar::Pooled => {
+                    check_dof(n1 + n2 - 2.0 * ddof, "n1 + n2 - 2 * ddof")?;
                     (n1 * x1_var + n2 * x2_var) / (n1 + n2 - 2.0 * ddof) * (1.0 / n1 + 1.0 / n2)
                 }
-                UseVar::Unequal => x1_var / (n1 - ddof) + x2_var / (n2 - ddof),
+                UseVar::Unequal => {
+                    check_dof(n1 - ddof, "n1 - ddof")?;
+                    check_dof(n2 - ddof, "n2 - ddof")?;
+                    x1_var / (n1 - ddof) + x2_var / (n2 - ddof)
+                }
             };
             (var, x2.mean())
         }
-        None => (x1_var / (n1 - ddof), 0.0),
+        None => {
+            check_dof(n1 - ddof, "n - ddof")?;
+            (x1_var / (n1 - ddof), 0.0)
+        }
     };
+    if !(var > 0.0 && var.is_finite()) {
+        return Err(Error::InvalidInput(
+            "the variance of the mean is zero (the data are constant)".into(),
+        ));
+    }
     let statistic = (x1_mean - x2_mean - value) / var.sqrt();
     Ok(ZTestResult {
         statistic,

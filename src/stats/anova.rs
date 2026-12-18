@@ -37,6 +37,7 @@ impl AnovaTerm {
 
 /// Type of sums of squares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AnovaType {
     /// Sequential sums of squares, in the order the terms are given.
     I,
@@ -53,6 +54,7 @@ pub enum AnovaType {
 
 /// One row of the ANOVA table.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct AnovaRow {
     /// Term name, or `"Residual"` for the last row.
     pub name: String,
@@ -70,6 +72,7 @@ pub struct AnovaRow {
 
 /// ANOVA table: one row per term followed by the `Residual` row.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct AnovaTable {
     /// Table rows; the last one is the residual.
     pub rows: Vec<AnovaRow>,
@@ -91,6 +94,15 @@ fn ssr_subset(y: &DVector<f64>, x: &DMatrix<f64>, cols: &[usize]) -> Result<f64>
 /// in the model and get no row. Degrees of freedom of a term are its number of
 /// columns, so the design must have full column rank. See [`AnovaType::III`] for
 /// how to get an intercept row.
+///
+/// Returns [`Error::InvalidInput`] if
+/// * a term has no columns, a column index is out of range, or a column belongs
+///   to more than one term;
+/// * `x` is rank deficient. statsmodels reports `df` as the number of columns
+///   even then, and its sums of squares depend on QR round-off, so the table
+///   would be meaningless. Drop the redundant columns first;
+/// * the model fits the data exactly (`ssr = 0`), where the F statistics are
+///   infinite or NaN in statsmodels.
 pub fn anova_lm(
     y: &DVector<f64>,
     x: &DMatrix<f64>,
@@ -103,8 +115,8 @@ pub fn anova_lm(
 /// Like [`anova_lm`] with the `robust` option of statsmodels: the Wald F tests of
 /// type II and III use a heteroskedasticity-robust covariance of the parameters.
 ///
-/// `robust` is `None` (classical covariance) or one of [`CovType::HC0`] to
-/// [`CovType::HC3`] (statsmodels' `robust="hc0"`..`"hc3"`); other values are an
+/// `robust` is `None` (classical covariance) or one of [`CovType::Hc0`] to
+/// [`CovType::Hc3`] (statsmodels' `robust="hc0"`..`"hc3"`); other values are an
 /// error. Type I ignores `robust`, as in statsmodels. Type II with `robust`
 /// builds the same hypotheses as statsmodels (the part of the term orthogonal to
 /// the higher-order terms that contain it, under the robust covariance).
@@ -118,7 +130,7 @@ pub fn anova_lm_robust(
     if let Some(c) = robust
         && !matches!(
             c,
-            CovType::NonRobust | CovType::HC0 | CovType::HC1 | CovType::HC2 | CovType::HC3
+            CovType::NonRobust | CovType::Hc0 | CovType::Hc1 | CovType::Hc2 | CovType::Hc3
         )
     {
         return Err(Error::InvalidInput(format!(
@@ -128,9 +140,16 @@ pub fn anova_lm_robust(
     }
     let robust = robust.filter(|c| *c != CovType::NonRobust);
 
+    crate::validate::check_design(y, x)?;
     let k = x.ncols();
     let mut in_term = vec![false; k];
     for t in terms {
+        if t.columns.is_empty() {
+            return Err(Error::InvalidInput(format!(
+                "term {} has no columns",
+                t.name
+            )));
+        }
         for &c in &t.columns {
             if c >= k {
                 return Err(Error::InvalidInput(format!(
@@ -148,8 +167,22 @@ pub fn anova_lm_robust(
     }
     let base: Vec<usize> = (0..k).filter(|c| !in_term[*c]).collect();
 
+    let rank = crate::tools::matrix_rank(x)?;
+    if rank < k {
+        return Err(Error::InvalidInput(format!(
+            "the design matrix is rank deficient (rank {rank} for {k} columns); \
+             remove the redundant columns before computing an ANOVA table"
+        )));
+    }
     let full = Ols::new(y.clone(), x.clone())?.fit()?;
     let resid_scale = full.ssr / full.df_resid;
+    if resid_scale <= 0.0 {
+        return Err(Error::InvalidInput(
+            "the model fits the data exactly (zero residual sum of squares), \
+             so the F statistics are undefined"
+                .into(),
+        ));
+    }
 
     // (df, sum_sq, f_value) per term.
     let mut stats: Vec<(f64, f64, f64)> = Vec::with_capacity(terms.len());
@@ -300,6 +333,7 @@ fn type2_hypothesis(
 
 /// One row of the model-comparison table of [`anova_lm_models`].
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ModelComparisonRow {
     /// Residual degrees of freedom of the model (`df_resid`).
     pub df_resid: f64,
@@ -318,6 +352,7 @@ pub struct ModelComparisonRow {
 
 /// Table of nested-model F tests, one row per model.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ModelComparisonTable {
     /// Rows in the order of the models.
     pub rows: Vec<ModelComparisonRow>,
@@ -329,7 +364,13 @@ pub struct ModelComparisonTable {
 /// previous model with `F = ss_diff / df_diff / scale`. `scale` defaults to the
 /// `scale` of the last (largest) model; statsmodels also treats 0 as unset.
 /// As in statsmodels, the p-value uses the `df_resid` of the row's own model as
-/// denominator degrees of freedom, and is NaN when `df_diff <= 0`.
+/// denominator degrees of freedom.
+///
+/// Returns [`Error::InvalidInput`] if no model is given, the models have
+/// different `nobs`, `scale` (or the default scale) is not finite and positive,
+/// or `df_resid` does not strictly decrease from one model to the next. For
+/// the last case statsmodels returns an infinite or NaN F statistic and a NaN
+/// p-value.
 pub fn anova_lm_models(
     models: &[&RegressionResults],
     scale: Option<f64>,
@@ -338,6 +379,13 @@ pub fn anova_lm_models(
         return Err(Error::InvalidInput("no models to compare".into()));
     };
     let scale = scale.filter(|s| *s != 0.0).unwrap_or(last.scale);
+    crate::validate::check_positive("scale", scale)?;
+    if let Some(m) = models.iter().find(|m| m.nobs != last.nobs) {
+        return Err(Error::InvalidInput(format!(
+            "models must be fitted to the same data: nobs {} vs {}",
+            m.nobs, last.nobs
+        )));
+    }
     let mut rows: Vec<ModelComparisonRow> = Vec::with_capacity(models.len());
     for (i, m) in models.iter().enumerate() {
         let mut row = ModelComparisonRow {
@@ -351,9 +399,18 @@ pub fn anova_lm_models(
         if i > 0 {
             let prev = &rows[i - 1];
             row.df_diff = prev.df_resid - m.df_resid;
+            if row.df_diff <= 0.0 {
+                return Err(Error::InvalidInput(format!(
+                    "model {i} must have fewer residual degrees of freedom than model {} \
+                     (list the models from smallest to largest), got {} and {}",
+                    i - 1,
+                    m.df_resid,
+                    prev.df_resid
+                )));
+            }
             row.ss_diff = prev.ssr - m.ssr;
             row.f_value = row.ss_diff / row.df_diff / scale;
-            row.pvalue = if row.f_value.is_nan() || row.df_diff <= 0.0 || m.df_resid <= 0.0 {
+            row.pvalue = if row.f_value.is_nan() || m.df_resid <= 0.0 {
                 f64::NAN
             } else {
                 f_sf(row.f_value, row.df_diff, m.df_resid)?

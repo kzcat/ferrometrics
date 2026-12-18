@@ -9,7 +9,18 @@ pub fn add_constant(x: &DMatrix<f64>) -> DMatrix<f64> {
 
 /// Matrix rank by singular values, like `numpy.linalg.matrix_rank`: singular
 /// values at or below `S.max() * max(nrows, ncols) * f64::EPSILON` count as zero.
-pub fn matrix_rank(x: &DMatrix<f64>) -> usize {
+///
+/// An empty matrix has rank 0. Returns [`crate::Error::NonFinite`] if `x`
+/// contains NaN or infinite values (numpy fails to compute the SVD there).
+pub fn matrix_rank(x: &DMatrix<f64>) -> crate::Result<usize> {
+    if x.iter().any(|v| !v.is_finite()) {
+        return Err(crate::Error::NonFinite);
+    }
+    Ok(matrix_rank_finite(x))
+}
+
+/// [`matrix_rank`] for a matrix already known to be finite.
+fn matrix_rank_finite(x: &DMatrix<f64>) -> usize {
     if x.nrows() == 0 || x.ncols() == 0 {
         return 0;
     }
@@ -69,7 +80,7 @@ pub(crate) fn detect_constant(x: &DMatrix<f64>) -> ConstantInfo {
     }
     let augmented = x.clone().insert_column(0, 1.0);
     ConstantInfo {
-        k_constant: usize::from(matrix_rank(x) == matrix_rank(&augmented)),
+        k_constant: usize::from(matrix_rank_finite(x) == matrix_rank_finite(&augmented)),
         const_idx: None,
     }
 }
@@ -84,6 +95,7 @@ pub(crate) fn k_constant(x: &DMatrix<f64>) -> usize {
 /// Variable names of a fitted model, as used by statsmodels for `endog_names`
 /// and `exog_names`. Formula interfaces fill them from the formula.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ModelNames {
     /// Name of the response variable.
     pub endog: String,

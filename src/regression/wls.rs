@@ -9,6 +9,11 @@ use super::ols::check_inputs;
 /// Weighted least squares, mirroring `statsmodels.api.WLS(y, X, weights=w)`.
 ///
 /// `weights` are proportional to the inverse variance of each observation.
+///
+/// Divergence from statsmodels: [`Wls::new`] requires strictly positive weights.
+/// statsmodels accepts zero weights, but then `llf` (and `aic`/`bic`) is `-inf`
+/// and `df_resid` still counts the zero-weight rows. Drop those rows before
+/// building the model instead.
 #[derive(Debug, Clone)]
 pub struct Wls {
     y: DVector<f64>,
@@ -21,7 +26,13 @@ pub struct Wls {
 pub type WlsResults = RegressionResults;
 
 impl Wls {
-    /// Create a WLS model. `weights` must be finite and non-negative, one per observation.
+    /// Create a WLS model. `weights` must be finite and strictly positive, one per
+    /// observation.
+    ///
+    /// Divergence from statsmodels: zero weights are rejected with
+    /// [`Error::InvalidInput`]. statsmodels accepts them (giving `llf = -inf`, and
+    /// a division by zero when all weights are zero), and negative weights fail
+    /// inside its SVD. Drop the rows with zero weight to get the intended fit.
     pub fn new(y: DVector<f64>, x: DMatrix<f64>, weights: DVector<f64>) -> Result<Self> {
         check_inputs(&y, &x)?;
         if weights.len() != y.len() {
@@ -31,10 +42,13 @@ impl Wls {
                 y.len()
             )));
         }
-        if weights.iter().any(|w| !w.is_finite() || *w < 0.0) {
-            return Err(Error::InvalidInput(
-                "weights must be finite and non-negative".into(),
-            ));
+        crate::validate::check_finite("weights", weights.as_slice())?;
+        if let Some(i) = weights.iter().position(|w| *w <= 0.0) {
+            return Err(Error::InvalidInput(format!(
+                "weights must be strictly positive, but weights[{i}] = {}; \
+                 drop the rows with zero weight before fitting",
+                weights[i]
+            )));
         }
         let names = ModelNames::default_for(&x);
         Ok(Self {
