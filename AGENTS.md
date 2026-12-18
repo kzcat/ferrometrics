@@ -8,6 +8,9 @@ ferrometrics reimplements Python statsmodels in pure Rust. Numbers must match st
    yielding `(name, dict)` pairs built by running real statsmodels.
    Use deterministic data: statsmodels built-in datasets or `np.random.default_rng(<seed>)`.
 2. Generate: `uv run tools/gen_fixtures.py <module>` writes `tests/fixtures/<name>.json`.
+   The Python environment is pinned (`tools/pinned_env.py`, script metadata and `.lock`
+   files); never generate with other versions. Changing a pin is its own change: update
+   both generators and their lock files, regenerate everything, and review the diff.
    Commit the JSON files.
 3. Add `tests/parity_<area>_<topic>.rs` comparing Rust output to the fixtures.
    Default tolerance: relative 1e-7. Iterative estimators (IRLS, MLE, ARIMA) may use

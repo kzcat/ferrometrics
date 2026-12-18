@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "tweedie",
   "var_power": 1.5
@@ -1274,7 +1282,7 @@
  "pseudo_rsquared_cs": 0.18973841729320218,
  "converged": true,
  "iterations": 9,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:                 Tweedie   Df Model:                            2\nLink Function:                    Log   Scale:                          1.0159\nMethod:                          IRLS   Log-Likelihood:                -333.90\nDate:                Thu, 17 Dec 2026   Deviance:                       256.98\nTime:                        16:30:36   Pearson chi2:                     200.\nNo. Iterations:                     9   Pseudo R-squ. (CS):             0.1897\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.3932      0.065      6.057      0.000       0.266       0.520\nx1             0.3878      0.065      5.997      0.000       0.261       0.515\nx2            -0.1918      0.059     -3.258      0.001      -0.307      -0.076\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:                 Tweedie   Df Model:                            2\nLink Function:                    Log   Scale:                          1.0159\nMethod:                          IRLS   Log-Likelihood:                -333.90\nDate:                Thu, 01 Jan 1970   Deviance:                       256.98\nTime:                        00:00:00   Pearson chi2:                     200.\nNo. Iterations:                     9   Pseudo R-squ. (CS):             0.1897\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.3932      0.065      6.057      0.000       0.266       0.520\nx1             0.3878      0.065      5.997      0.000       0.261       0.515\nx2            -0.1918      0.059     -3.258      0.001      -0.307      -0.076\n==============================================================================",
  "y": [
   0.8727379148666679,
   0.9315372908609936,

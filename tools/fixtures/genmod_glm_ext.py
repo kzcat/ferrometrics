@@ -7,10 +7,20 @@ reads them all. NaN values (e.g. the Tweedie llf for var_power outside [1, 2])
 are written as null.
 """
 import math
+import re
 import warnings
 
 import numpy as np
 import statsmodels.api as sm
+
+
+def stable_summary(res):
+    """`summary().as_text()` with the run's date and time replaced by fixed
+    values of the same width, so that regenerating a fixture changes nothing
+    unless a number changes."""
+    text = res.summary().as_text()
+    text = re.sub(r"(Date:\s+)\w{3}, \d{2} \w{3} \d{4}", r"\g<1>Thu, 01 Jan 1970", text)
+    return re.sub(r"(Time:\s+)\d{2}:\d{2}:\d{2}", r"\g<1>00:00:00", text)
 
 F = sm.families
 L = F.links
@@ -132,7 +142,7 @@ def case(name, y, X, fam, offset=None, exposure=None, freq_weights=None,
         "pseudo_rsquared_cs": float(res.pseudo_rsquared("cs")),
         "converged": bool(res.converged),
         "iterations": int(res.fit_history["iteration"]),
-        "summary": res.summary().as_text(),
+        "summary": stable_summary(res),
     }
     if y.ndim == 2:
         out["successes"] = y[:, 0]

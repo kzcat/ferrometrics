@@ -25,6 +25,11 @@ cargo test                              # unit, parity, edge and doc tests
 uv run tools/gen_fixtures.py <module>   # regenerate fixtures for tools/fixtures/<module>.py
 ```
 
+The generators pin Python and every numeric package (`tools/pinned_env.py`) and refuse
+to run with other versions, because statsmodels' results depend on numpy and SciPy.
+The crate's tests need `tests/fixtures/`, which is only in the repository, so run
+`cargo test` from a clone rather than from the crates.io package.
+
 ## Adding or changing a feature
 
 1. Write a fixture module `tools/fixtures/<area>_<topic>.py` that runs real

@@ -318,9 +318,10 @@ impl BinaryModel {
     fn fit(&self) -> Result<BinaryResults> {
         let (n, k) = self.x.shape();
         let nobs = n as f64;
-        let svd = crate::linalg::svd(&self.x);
+        let svd = crate::linalg::svd(&self.x)?;
         // numpy.linalg.matrix_rank tolerance.
         let rank_tol = svd.singular_values.max() * n.max(k) as f64 * f64::EPSILON;
+        crate::linalg::check_scale(&svd.singular_values, rank_tol, "design matrix")?;
         let rank = svd.rank(rank_tol);
         if n <= rank {
             return Err(Error::InsufficientObservations { nobs: n, rank });

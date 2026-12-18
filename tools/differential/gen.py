@@ -1,6 +1,12 @@
 # /// script
-# requires-python = ">=3.10"
-# dependencies = ["statsmodels==0.14.*", "numpy", "pandas", "scipy", "patsy"]
+# requires-python = "==3.11.*"
+# dependencies = [
+#     "statsmodels==0.14.6",
+#     "numpy==2.4.6",
+#     "scipy==1.17.1",
+#     "pandas==3.1.2",
+#     "patsy==1.0.3",
+# ]
 # ///
 """Randomized differential-testing input generator (see README.md).
 
@@ -20,13 +26,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "models"))
+sys.path.insert(0, str(HERE.parent))
 
-import statsmodels  # noqa: E402
+import pinned_env  # noqa: E402
 
 from common import Skip, case_rng, enc, nonfinite_fields  # noqa: E402
 
 AREAS = ["regression", "genmod", "discrete", "stats", "tsa", "formula"]
 MAX_REDRAWS = 20
+ENV = pinned_env.check()
 
 
 def load_models():
@@ -89,7 +97,8 @@ def main(argv=None):
                     n_nonfinite += 1
                 line = {
                     "model": name, "seed": args.seed, "index": i,
-                    "statsmodels": statsmodels.__version__,
+                    "statsmodels": ENV["statsmodels"],
+                    "environment": ENV,
                     "kind": case.get("kind", ""), "input": case["input"],
                     "expected": case.get("expected"), "sm_error": case.get("sm_error"),
                     "divergence": case.get("divergence"), "meta": case.get("meta", {}),

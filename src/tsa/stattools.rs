@@ -61,7 +61,7 @@ fn lstsq(x: &DMatrix<f64>, y: &DVector<f64>) -> Result<DVector<f64>> {
             return Ok(sol);
         }
     }
-    let svd = crate::linalg::svd(x);
+    let svd = crate::linalg::svd(x)?;
     let tol = rcond * svd.singular_values.max();
     svd.solve(y, tol).map_err(|e| Error::LinAlg(e.to_string()))
 }

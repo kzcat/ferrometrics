@@ -25,8 +25,26 @@ pub struct HetTestResult {
     pub f_pvalue: f64,
 }
 
-/// The statistics are finite; otherwise the auxiliary regression is degenerate.
-fn finite_result(r: HetTestResult, name: &str) -> Result<HetTestResult> {
+/// Largest negative LM or F statistic accepted as rounding noise of an
+/// auxiliary R-squared that is zero in exact arithmetic, per observation.
+const NEGATIVE_STAT_TOL: f64 = 1e-9;
+
+/// The statistics are finite and not negative; otherwise the auxiliary
+/// regression is degenerate.
+fn finite_result(r: HetTestResult, name: &str, nobs: usize) -> Result<HetTestResult> {
+    let floor = -NEGATIVE_STAT_TOL * nobs as f64;
+    if r.lm < floor || r.fvalue < floor {
+        // A negative R-squared with a constant in the design means the constant
+        // fell below the pseudo-inverse cut-off, for example when the other
+        // columns are 1e15 times larger. statsmodels returns the negative
+        // statistic; a chi-squared or F statistic cannot be negative.
+        return Err(Error::InvalidInput(format!(
+            "the {name} auxiliary regression gives a negative statistic (LM {}, F {}): the \
+             constant is lost to rounding, usually because the columns of exog differ in \
+             scale by more than about 1e15; rescale them",
+            r.lm, r.fvalue
+        )));
+    }
     if [r.lm, r.lm_pvalue, r.fvalue, r.f_pvalue]
         .iter()
         .all(|v| v.is_finite())
@@ -134,6 +152,7 @@ pub fn het_breuschpagan(
             f_pvalue: res.f_pvalue,
         },
         "Breusch-Pagan",
+        nobs,
     )
 }
 
@@ -194,5 +213,6 @@ pub fn het_white(resid: &DVector<f64>, exog: &DMatrix<f64>) -> Result<HetTestRes
             f_pvalue: res.f_pvalue,
         },
         "White",
+        nobs,
     )
 }

@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "poisson",
   "link": {
@@ -278,7 +286,7 @@
  "pseudo_rsquared_cs": 0.3851410014966251,
  "converged": true,
  "iterations": 12,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                   43\nModel:                            GLM   Df Residuals:                      137\nModel Family:                 Poisson   Df Model:                            1\nLink Function:               Identity   Scale:                          1.0872\nMethod:                          IRLS   Log-Likelihood:                -151.54\nDate:                Fri, 18 Dec 2026   Deviance:                       148.95\nTime:                        06:52:04   Pearson chi2:                     115.\nNo. Iterations:                    12   Pseudo R-squ. (CS):             0.3851\nCovariance Type:                  HC1                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nx1             0.6559      0.061     10.676      0.000       0.535       0.776\nx2             1.3554      0.130     10.438      0.000       1.101       1.610\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                   43\nModel:                            GLM   Df Residuals:                      137\nModel Family:                 Poisson   Df Model:                            1\nLink Function:               Identity   Scale:                          1.0872\nMethod:                          IRLS   Log-Likelihood:                -151.54\nDate:                Fri, 18 Dec 2026   Deviance:                       148.95\nTime:                        19:32:52   Pearson chi2:                     115.\nNo. Iterations:                    12   Pseudo R-squ. (CS):             0.3851\nCovariance Type:                  HC1                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nx1             0.6559      0.061     10.676      0.000       0.535       0.776\nx2             1.3554      0.130     10.438      0.000       1.101       1.610\n==============================================================================",
  "y": [
   1.0,
   1.0,

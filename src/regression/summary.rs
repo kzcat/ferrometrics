@@ -199,14 +199,16 @@ impl RegressionResults {
         } else {
             ChiSquared::new(2.0).map_or(f64::NAN, |c| c.sf(jb))
         };
-        let sv = crate::linalg::svd(&self.wexog).singular_values;
+        let condition_number = crate::linalg::svd(&self.wexog).map_or(f64::NAN, |s| {
+            s.singular_values.max() / s.singular_values.min()
+        });
         Diagnostics {
             durbin_watson: dw,
             jarque_bera: jb,
             jarque_bera_pvalue: jb_p,
             skew,
             kurtosis,
-            condition_number: sv.max() / sv.min(),
+            condition_number,
         }
     }
 }

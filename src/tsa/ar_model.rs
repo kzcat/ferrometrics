@@ -249,7 +249,7 @@ impl AutoReg {
         // A collinear design (for example a constant series with a constant
         // term) has no unique solution; statsmodels falls back to the
         // pseudo-inverse and reports `llf = +inf` or meaningless inference.
-        let sv = crate::linalg::svd(&self.x).singular_values;
+        let sv = crate::linalg::svd(&self.x)?.singular_values;
         let rank = sv.iter().filter(|&&v| v > 1e-12 * sv.max()).count();
         if rank < self.x.ncols() {
             return Err(Error::InvalidInput(

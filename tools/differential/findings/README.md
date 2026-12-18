@@ -117,7 +117,56 @@ a lower log-likelihood than statsmodels' fit in 2 of about 400 random cases: SAR
 likelihood has more than one local maximum or a ridge. `E2E_LLF` in `tests/differential/tsa.rs` is
 2e-2 for that reason; tightening it needs a better optimizer start or a multi-start fit.
 
-## Run log (release, statsmodels 0.14.6)
+Seed 20261219 (0.1.1 release run) added ARIMA (0,2,2), n = 61, index 311: statsmodels reached
+-99.01, ferrometrics -102.36, with an MA root at 1.0029, i.e. an estimate on the invertibility
+boundary. Since 0.1.1 the end-to-end layer is not compared when statsmodels' estimate has an AR or
+MA root within 1e-2 of the unit circle (`E2E_BOUNDARY` in `tools/differential/models/tsa.py`); the
+gap is still printed in the case note. This is a known weakness of the optimizer, not a numerical
+mismatch: [issue #18](https://github.com/kzcat/ferrometrics/issues/18).
+
+## (e) Found in the 0.1.1 review
+
+* **Unpinned reference environment.** The generators pinned only `statsmodels==0.14.*`. A review
+  on macOS resolved SciPy 1.18.1, whose `cholesky(lower=True)` there left the upper triangle
+  non-zero for n >= 33, so statsmodels' GLS (2-D sigma) was wrong (50-digit check: ferrometrics
+  -0.18256168748, statsmodels -0.18271346960); regenerated `synthetic_gls_*` fixtures would have
+  been wrong and 123 of 400 GLS cases failed. Not reproduced on Linux (SciPy 1.18.1 with OpenBLAS
+  gives a zero upper triangle). Fix: `tools/pinned_env.py`, exact pins and `uv` lock files for both
+  generators, and the versions recorded in every fixture and case.
+* **Stationary initialization near a unit root (statsmodels inaccurate).** 5 strict-layer
+  ARIMA/SARIMAX mismatches of seed 20261219 all had an AR root with |root| - 1 between 1.7e-10 and
+  4.7e-5. Solving the stationary Lyapunov equation with 60 digits and filtering with that
+  initialization: SARIMAX index 93, llf 80.628924496; statsmodels 80.632066529 (3.9e-5),
+  ferrometrics 80.628910141 (1.8e-7). Index 58: 570.999365056; statsmodels 571.006021294 (1.2e-5),
+  ferrometrics 570.999365386 (5.8e-10). Generator rule: such cases (|root| - 1 < 1e-4) are gray
+  (`STATIONARY_ILL_CONDITIONED`).
+* **OPG standard errors of a nearly singular score cross-product.** Seed 20261220 had two bse
+  mismatches: ARIMA (2,1,1)x(1,0,1,3), index 102, bse 27% apart with a correlation-matrix
+  condition number of 5e7 for statsmodels' OPG covariance, and SARIMAX (2,0,0), index 88, where
+  statsmodels' covariance has a negative variance (bse NaN) and ferrometrics a tiny positive one.
+  Inverting the OPG amplifies the relative score error (about 1.6e-8 for statsmodels, see
+  `PVALUE_TOL` in tests/parity_tsa_arima.rs) by that condition number, so the bse bound is now at
+  least `2e-8 * cond` (`SCORE_REL_ERR` in tests/differential/tsa.rs, condition recorded as
+  `opg_corr_cond`). Above 5% the field is skipped and counted: 65 ARIMA and 69 SARIMAX cases of
+  400 for seed 20261219 (39 and 33 before the rule).
+* **`ztest` / `ttest_ind` with every sample constant.** The exact variance of the mean is 0;
+  numpy's variance leaves rounding noise and statsmodels returned z = 1.9e22 (seed 20261219, index
+  231). ferrometrics now computes an exact 0 for a constant sample and returns `Err` as documented;
+  the generator marks these cases as documented divergences.
+* **`jarque_bera` skewness compared relatively.** The skewness of two observations is 0, so both
+  sides are rounding noise; it now has an absolute floor equal to the relative tolerance.
+* **Overflow (not a harness finding).** Finite inputs near 1e154 overflowed sums of squares in
+  `linalg::svd`, giving NaN singular values and a panic in `SVD::rank`, or `Ok` with all estimates
+  0. Since 0.1.1 the SVD works on an exactly rescaled copy and designs whose singular values leave
+  [1e-150, 1e150] return `Err` (`tests/edge_scale.rs`).
+
+## Run log 0.1.1 (release, pinned environment, Linux)
+
+Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
+het_white 121, glm 88, durbin_watson 33, wls 25, anova 24, arima 16, sarimax 14, vif 14, ols 10,
+gls 7, het_breuschpagan 3, all others 0.
+
+## Run log 0.1.0 (release, statsmodels 0.14.6)
 
 Seeds 301-303, 1000 cases per model and seed (3000 per model); ARIMA and SARIMAX seed 11, 200 cases
 each. `pass` counts everything that did not fail; `gray` is a mismatch on an ill-posed input that
@@ -143,4 +192,5 @@ is printed but does not fail; `smError` is the number of cases where statsmodels
 
 The single failure left: GLM gaussian / inverse-power link / HC2 (seed 302, index 423), n = 36,
 near-collinear design: bse differs by 4.9e-3 although the design condition number is 71 (the near
-collinear column is 3e-6 from a combination of the others). Not analysed further.
+collinear column is 3e-6 from a combination of the others). Not analysed further
+([issue #21](https://github.com/kzcat/ferrometrics/issues/21)).

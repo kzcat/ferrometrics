@@ -4,6 +4,48 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may break the API).
 
+## [0.1.1] - 2026-12-19
+
+### Fixed
+
+- Finite but extreme inputs no longer panic or return wrong results. Values
+  around 1e154 and above overflowed sums of squares in the SVD, which panicked in
+  `SVD::rank` (OLS, WLS, GLS, GLM, Logit, Probit, `het_white`,
+  `het_breuschpagan`) or, in release builds, returned `Ok` with all estimates 0.
+  The SVD now works on an exactly rescaled copy, and designs whose singular
+  values leave [1e-150, 1e150] return `Err` instead of standard errors that
+  overflow or underflow.
+- `het_breuschpagan` and `het_white` return `Err` instead of a negative LM or F
+  statistic when the constant is lost to rounding (columns differing in scale by
+  more than about 1e15).
+- `ztest` and `ttest_ind` treat a constant sample as having exactly zero
+  variance, so the documented `Err` no longer depends on rounding of the mean.
+- `tools::matrix_rank` returns `Err` instead of panicking for matrices beyond the
+  range of `f64`.
+
+### Changed
+
+- License expression is now `(MIT OR Apache-2.0) AND BSD-3-Clause AND
+  BSD-2-Clause`, to state that the parts translated from statsmodels, SciPy and
+  patsy keep their BSD licenses (see NOTICE). The ferrometrics-original code is
+  still MIT OR Apache-2.0.
+- The crates.io package no longer contains `tests/`: the tests need the 9 MB of
+  fixtures that are only in the repository, so `cargo test` on the 0.1.0 package
+  failed.
+
+### Testing
+
+- The Python environment that generates reference values is pinned (Python
+  3.11, statsmodels 0.14.6, numpy 2.4.6, SciPy 1.17.1, pandas 3.1.2, patsy
+  1.0.3, with `uv` lock files) and recorded in every fixture. With SciPy 1.18.1
+  on macOS statsmodels' GLS was wrong, which would have corrupted regenerated
+  fixtures.
+- Differential tests: near-unit-root ARIMA/SARIMAX cases, where statsmodels'
+  stationary initialization is measurably inaccurate, are reported but not
+  failed; OPG standard errors get a bound that grows with the conditioning of
+  statsmodels' covariance; constant-sample `ztest`/`ttest_ind` are documented divergences;
+  the nightly workflow passes its inputs through the environment.
+
 ## [0.1.0] - 2026-12-18
 
 First public release. Experimental.
@@ -32,4 +74,5 @@ First public release. Experimental.
 - Minimum supported Rust version: 1.90 (default features).
 - Deliberate differences from statsmodels are documented on the affected items.
 
+[0.1.1]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.1
 [0.1.0]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.0

@@ -208,10 +208,11 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
         llf_adjust,
     } = spec;
     let n = wx.nrows();
-    let svd = crate::linalg::svd(&wx);
+    let svd = crate::linalg::svd(&wx)?;
     let max_sv = svd.singular_values.max();
     // numpy.linalg.pinv default: rcond = 1e-15, relative to the largest singular value.
     let tol = 1e-15 * max_sv;
+    crate::linalg::check_scale(&svd.singular_values, tol, "design matrix")?;
     let rank = svd.rank(tol);
     if n <= rank {
         return Err(Error::InsufficientObservations { nobs: n, rank });
@@ -233,7 +234,9 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
     let nobs = n as f64;
     let constant = detect_constant(x);
     let k_const = constant.k_constant;
-    let df_model = (rank - k_const) as f64;
+    let df_model = rank.checked_sub(k_const).ok_or_else(|| {
+        Error::LinAlg("the constant is not in the numerical column space of the design".into())
+    })? as f64;
     let df_resid = nobs - rank as f64;
     let ssr = wresid.norm_squared();
     if !ssr.is_finite() {
@@ -523,7 +526,7 @@ impl RegressionResults {
         // number of restrictions is lowered to its rank when it is singular (a
         // rank-deficient design gives a singular covariance; inverting it would
         // return garbage).
-        let svd = crate::linalg::svd(&v);
+        let svd = crate::linalg::svd(&v)?;
         let smax = svd.singular_values.max();
         let rank_tol = smax * q as f64 * f64::EPSILON;
         let rank = svd

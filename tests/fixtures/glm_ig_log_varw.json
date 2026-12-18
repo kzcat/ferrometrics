@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "inversegaussian",
   "link": {
@@ -1276,7 +1284,7 @@
  "pseudo_rsquared_cs": 0.1337118936522882,
  "converged": true,
  "iterations": 13,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:         InverseGaussian   Df Model:                            2\nLink Function:                    Log   Scale:                         0.40048\nMethod:                          IRLS   Log-Likelihood:                -256.90\nDate:                Thu, 17 Dec 2026   Deviance:                       81.228\nTime:                        16:30:35   Pearson chi2:                     78.9\nNo. Iterations:                    13   Pseudo R-squ. (CS):             0.1337\nCovariance Type:            nonrobust                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.5032      0.048     10.545      0.000       0.410       0.597\nx1             0.2563      0.046      5.527      0.000       0.165       0.347\nx2            -0.1004      0.045     -2.254      0.024      -0.188      -0.013\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:         InverseGaussian   Df Model:                            2\nLink Function:                    Log   Scale:                         0.40048\nMethod:                          IRLS   Log-Likelihood:                -256.90\nDate:                Thu, 01 Jan 1970   Deviance:                       81.228\nTime:                        00:00:00   Pearson chi2:                     78.9\nNo. Iterations:                    13   Pseudo R-squ. (CS):             0.1337\nCovariance Type:            nonrobust                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.5032      0.048     10.545      0.000       0.410       0.597\nx1             0.2563      0.046      5.527      0.000       0.165       0.347\nx2            -0.1004      0.045     -2.254      0.024      -0.188      -0.013\n==============================================================================",
  "y": [
   0.6496020238953304,
   2.5057234075850903,
