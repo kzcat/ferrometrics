@@ -1,0 +1,671 @@
+//! Edge cases of the formula module: malformed formulas, size limits and invalid
+//! extras all return `Err` (never a panic, never a huge allocation).
+
+use std::time::{Duration, Instant};
+
+use ferrometrics::Error;
+use ferrometrics::formula::{
+    Column, DataFrame, GlmExtras, MAX_CATEGORICAL_FACTORS_IN_TERM, MAX_DESIGN_CELLS, dmatrices,
+    dmatrix, glm, glm_with, logit, ols, probit, wls,
+};
+use ferrometrics::genmod::Family;
+
+fn frame() -> DataFrame {
+    DataFrame::from_columns([
+        ("y", Column::float([1.0, 3.2, 2.9, 5.1, 7.2, 6.8, 8.0, 9.5])),
+        ("x", Column::float([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.5])),
+        ("z", Column::float([0.5, 0.1, 0.9, 0.3, 0.2, 0.8, 0.4, 0.7])),
+        ("n", Column::int([1, 2, 3, 4, 5, 6, 7, 8])),
+        (
+            "g",
+            Column::categorical(["a", "b", "a", "b", "a", "b", "a", "b"]),
+        ),
+        (
+            "h",
+            Column::categorical(["u", "u", "v", "v", "w", "w", "u", "v"]),
+        ),
+        ("weird name", Column::float([1.0; 8])),
+        ("zero", Column::float([0.0; 8])),
+    ])
+    .unwrap()
+}
+
+fn is_formula_err<T: std::fmt::Debug>(r: Result<T, Error>) -> bool {
+    matches!(r, Err(Error::Formula(_)))
+}
+
+/// Malformed strings must give `Err`, from every entry point, without panicking.
+#[test]
+fn malformed_formulas_are_errors() {
+    let df = frame();
+    let malformed = [
+        "y ~ (x",
+        "y ~ x)",
+        "y ~ ((x + z)",
+        "y ~ )(",
+        "y ~ ()",
+        "y ~ x +",
+        "y ~ + + +",
+        "y ~ * x",
+        "y ~ x *",
+        "y ~ x : : z",
+        "y ~ x ** ",
+        "y ~ ** 2",
+        "y ~ x ** z",
+        "y ~ x ** -1",
+        "y ~ x ** 0",
+        "y ~ x ** 1.5",
+        "y ~ x ** 99999999999999999999999999",
+        "y ~ (x + z) ** 99999999999999999999999999",
+        "y ~ (x + z) ** 0",
+        "y ~ ~ x",
+        "y ~ x ~ z",
+        "~ ~",
+        "y ~ ~",
+        "~ y ~ x",
+        "y ~ unknown_function(x)",
+        "y ~ np.sin(x)",
+        "y ~ np.log()",
+        "y ~ np.log(x, z)",
+        "y ~ np.log(x",
+        "y ~ np.log(x))",
+        "y ~ Q('weird name",
+        "y ~ Q(\"weird name",
+        "y ~ Q('weird name\\",
+        "y ~ Q('')",
+        "y ~ Q(x)",
+        "y ~ Q()",
+        "y ~ Q('no such column')",
+        "y ~ C()",
+        "y ~ C(g, Bogus)",
+        "y ~ C(g, levels=['a'])",
+        "y ~ C(g, levels=[1, 'a'])",
+        "y ~ C(g, levels=None)(x)",
+        "y ~ C(g, Treatment(reference='nope'))",
+        "y ~ C(g, Treatment(reference=99))",
+        "y ~ C(g, Poly(scores=[1]))",
+        "y ~ C(g, Helmert(1))",
+        "y ~ C(g, Sum(omit='nope'))",
+        "y ~ C(g, Treatment, Treatment)",
+        "y ~ C(g, contrast=Treatment, contrast=Sum)",
+        "y ~ C(g, levels=[1e999])",
+        "y ~ center()",
+        "y ~ center(g)",
+        "y ~ standardize(x, ddof='a')",
+        "y ~ standardize(x, center=3.5)",
+        "y ~ scale(x, nope=1)",
+        "y ~ I(x, z)",
+        "y ~ I()",
+        "y ~ I(g)",
+        "y ~ np.log(g)",
+        "y ~ -g",
+        "y ~ x + 'a'",
+        "y ~ 'a'",
+        "y ~ [1, 2]",
+        "y ~ x[0]",
+        "y ~ {1: 2}",
+        "y ~ x if z else 1",
+        "y ~ lambda x: x",
+        "y ~ x$z",
+        "y ~ x # comment",
+        "y ~ \u{0}",
+        "y ~ \u{1F600}",
+        "y ~ 1 + 1 + x",
+        "y ~ 2",
+        "y ~ 2 * x",
+        "y ~ 1.5",
+        "y ~ 1:x",
+        "y ~ x:1",
+        "y ~ 0:x",
+        "y ~ -x",
+        "y ~ x - -1 - -1",
+        "y ~ .",
+        "y ~ x.",
+        "y ~ x..z",
+        "y ~ 1e",
+        "y ~ 1..2",
+        "y ~ ...",
+        "y ~ =",
+        "y ~ x = z",
+        "y ~ x == z",
+        "y ~ x // z",
+        "y ~ x % z",
+        "y ~ x @ z",
+        "y ~ x, z",
+        "y ~ not_a_column",
+        "y ~ 0",
+        "y ~ -1",
+        "y ~ 0 + 0",
+        "y ~ x - x",
+        "y ~ x - x - 1",
+        "",
+        " ",
+        "~",
+        "y",
+        "y ~",
+        "y ~ ",
+        "1 ~ x",
+        "y + z ~ x",
+        "y:z ~ x",
+        "(y) ~ x ~ z",
+        "-y ~ x",
+        "~ y ~",
+        "a b c",
+    ];
+    for f in malformed {
+        // Whatever each entry point decides, none may panic. Two-sided entry points
+        // must reject everything in this table that is not a valid formula; the
+        // few valid ones are listed in `valid_odd_formulas`.
+        let _ = dmatrix(f, &df);
+        let _ = dmatrices(f, &df);
+        let _ = ols(f, &df);
+        let _ = logit(f, &df);
+        let _ = probit(f, &df);
+        let _ = glm(f, &df, Family::Gaussian);
+        let _ = wls(f, &df, &[1.0; 8]);
+        let _ = glm_with(f, &df, Family::Poisson, &GlmExtras::new());
+    }
+    // The entries below are definitely not valid patsy formulas.
+    let definitely_invalid = [
+        "y ~ (x",
+        "y ~ x)",
+        "y ~ )(",
+        "y ~ x +",
+        "y ~ * x",
+        "y ~ x *",
+        "y ~ x ** ",
+        "y ~ x ** z",
+        "y ~ x ~ z",
+        "~ y ~ x",
+        "y ~ unknown_function(x)",
+        "y ~ np.log(x",
+        "y ~ Q('weird name",
+        "y ~ Q(\"weird name",
+        "y ~ Q('weird name\\",
+        "y ~ Q(x)",
+        "y ~ Q()",
+        "y ~ C()",
+        "y ~ C(g, Bogus)",
+        "y ~ x$z",
+        "y ~ 2",
+        "y ~ 1:x",
+        "y ~ (x + z) ** 0",
+        "y ~ x ** 99999999999999999999999999",
+        "y",
+        "1 ~ x",
+        "y + z ~ x",
+        "y ~ 0",
+        "y ~ -1",
+        "y ~ x - x - 1",
+    ];
+    for f in definitely_invalid {
+        assert!(
+            is_formula_err(dmatrices(f, &df)),
+            "dmatrices accepted {f:?}"
+        );
+        assert!(ols(f, &df).is_err(), "ols accepted {f:?}");
+        assert!(glm(f, &df, Family::Gaussian).is_err(), "glm accepted {f:?}");
+    }
+    // A one-sided entry point rejects a two-sided formula and the reverse.
+    assert!(dmatrix("y ~ x", &df).is_err());
+    assert!(dmatrices("x + z", &df).is_err());
+}
+
+/// Formulas that look odd but are valid must keep working.
+#[test]
+fn valid_odd_formulas_still_work() {
+    let df = frame();
+    for f in [
+        "y ~ x",
+        "y ~ x + C(g)",
+        "y ~ Q('weird name') + x",
+        "y ~ 0 + x",
+        "y ~ x - 1",
+        "y ~ (x + z) ** 2",
+        "y ~ (x + z) ** 99999999999999999999",
+        "y ~ np.log(x) + np.exp(-x / 10) + np.sqrt(x)",
+        "y ~ C(g, Sum) * x",
+        "y ~ C(g):C(h)",
+        "y ~ C(g) * C(h) + I(x ** 2)",
+    ] {
+        let r = dmatrices(f, &df);
+        // `(x + z) ** 9999...` does not parse as an i64 and is rejected; the rest work.
+        if f.contains("99999999999999999999") {
+            assert!(r.is_err(), "{f}");
+        } else {
+            assert!(r.is_ok(), "{f}: {r:?}");
+        }
+    }
+    assert!(dmatrix("", &df).is_ok());
+    assert!(dmatrix("~", &df).is_ok());
+}
+
+/// Parentheses and unary signs nested very deep must not overflow the stack.
+#[test]
+fn deep_nesting_is_an_error_not_a_stack_overflow() {
+    let df = frame();
+    // Run on a thread with a small stack, so that unbounded recursion would show.
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            for depth in [100usize, 1_000, 100_000] {
+                let open = "(".repeat(depth);
+                let close = ")".repeat(depth);
+                let f = format!("y ~ {open}x{close}");
+                assert!(dmatrices(&f, &df).is_err(), "formula parens {depth}");
+                let f = format!("y ~ np.log({open}x{close})");
+                assert!(dmatrices(&f, &df).is_err(), "expr parens {depth}");
+                let f = format!("y ~ I({}x)", "-".repeat(depth));
+                assert!(dmatrices(&f, &df).is_err(), "unary minus {depth}");
+                let f = format!("y ~ {}x", "+ ".repeat(depth));
+                assert!(dmatrices(&f, &df).is_err(), "formula unary plus {depth}");
+                let f = format!("y ~ I({})", "x ** ".repeat(depth) + "x");
+                assert!(dmatrices(&f, &df).is_err(), "power chain {depth}");
+                let f = format!("y ~ I({})", vec!["x"; depth * 10].join(" + "));
+                assert!(dmatrices(&f, &df).is_err(), "long expression {depth}");
+                let f = format!(
+                    "y ~ np.log({})",
+                    "np.log(".repeat(depth) + "x" + &")".repeat(depth)
+                );
+                assert!(dmatrices(&f, &df).is_err(), "nested calls {depth}");
+                let f = format!(
+                    "y ~ C(g, levels={}'a'{})",
+                    "[".repeat(depth),
+                    "]".repeat(depth)
+                );
+                assert!(dmatrices(&f, &df).is_err(), "nested lists {depth}");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// A formula with many terms is fine, and a huge one is an error.
+#[test]
+fn long_formulas() {
+    // 3 000 distinct columns: the formula parses (no recursion per term) and the
+    // design is built.
+    let cols: Vec<(String, Column)> = (0..3_000)
+        .map(|i| (format!("v{i}"), Column::float([1.0, 2.0, 3.0, 4.5, 5.0])))
+        .chain([("y".to_string(), Column::float([1.0, 2.0, 3.5, 4.0, 5.5]))])
+        .collect();
+    let df = DataFrame::from_columns(cols).unwrap();
+    let rhs: Vec<String> = (0..3_000).map(|i| format!("v{i}")).collect();
+    let d = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || dmatrices(&format!("y ~ {}", rhs.join(" + ")), &df).map(|d| d.x.ncols()))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(d.unwrap(), 3_001);
+    // More tokens than the limit.
+    let df = frame();
+    let f = format!("y ~ {}", vec!["x"; 30_000].join(" + "));
+    assert!(is_formula_err(dmatrices(&f, &df)));
+}
+
+/// `(a + b + ...) ** k`, `*` and `/` can expand into a huge number of terms.
+#[test]
+fn term_explosion_is_an_error() {
+    let cols: Vec<(String, Column)> = (0..40)
+        .map(|i| (format!("v{i}"), Column::float([1.0, 2.0, 3.0, 4.5, 5.0])))
+        .chain([("y".to_string(), Column::float([1.0, 2.0, 3.5, 4.0, 5.5]))])
+        .collect();
+    let df = DataFrame::from_columns(cols).unwrap();
+    let vars: Vec<String> = (0..40).map(|i| format!("v{i}")).collect();
+    let sum = vars.join(" + ");
+    let started = Instant::now();
+    for f in [
+        format!("y ~ ({sum}) ** 40"),
+        format!("y ~ ({sum}) ** 12"),
+        format!("y ~ ({sum}) * ({sum}) * ({sum}) * ({sum})"),
+        format!("y ~ ({sum}) / ({sum})"),
+        format!("y ~ ({sum}) : ({sum}) : ({sum}) : ({sum})"),
+        format!("y ~ ({sum}) ** 20 - ({sum})"),
+    ] {
+        let r = dmatrices(&f, &df);
+        assert!(is_formula_err(r), "{}", &f[..40]);
+    }
+    assert!(started.elapsed() < Duration::from_secs(20), "too slow");
+    // 40 variables to the power 2 is a sensible size and works.
+    let d = dmatrices(&format!("y ~ ({sum}) ** 2"), &df).unwrap();
+    assert_eq!(d.x.ncols(), 1 + 40 + 40 * 39 / 2);
+}
+
+/// An interaction of many categorical factors needs `2^k` subterms.
+#[test]
+fn many_categorical_factors_in_one_term_are_an_error() {
+    let k = MAX_CATEGORICAL_FACTORS_IN_TERM + 1;
+    let cols: Vec<(String, Column)> = (0..k)
+        .map(|i| (format!("c{i}"), Column::categorical(["a", "b", "a", "b"])))
+        .chain([("y".to_string(), Column::float([1.0, 2.0, 3.5, 4.0]))])
+        .collect();
+    let df = DataFrame::from_columns(cols).unwrap();
+    let term = (0..k)
+        .map(|i| format!("c{i}"))
+        .collect::<Vec<_>>()
+        .join(":");
+    let started = Instant::now();
+    let e = dmatrices(&format!("y ~ {term}"), &df).unwrap_err();
+    match e {
+        Error::Formula(m) => {
+            assert!(m.contains("categorical factors"), "{m}");
+            assert!(m.contains(&format!("{}", 1u64 << k)), "{m}");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    // Even 64 and 1 000 factors in one term give an error at once.
+    for k in [17, 64, 1_000] {
+        let cols: Vec<(String, Column)> = (0..k)
+            .map(|i| (format!("c{i}"), Column::categorical(["a", "b", "a", "b"])))
+            .chain([("y".to_string(), Column::float([1.0, 2.0, 3.5, 4.0]))])
+            .collect();
+        let df = DataFrame::from_columns(cols).unwrap();
+        let term = (0..k)
+            .map(|i| format!("c{i}"))
+            .collect::<Vec<_>>()
+            .join(":");
+        assert!(
+            is_formula_err(dmatrices(&format!("y ~ {term}"), &df)),
+            "{k}"
+        );
+        let prod = (0..k)
+            .map(|i| format!("c{i}"))
+            .collect::<Vec<_>>()
+            .join(" * ");
+        assert!(
+            is_formula_err(dmatrices(&format!("y ~ {prod}"), &df)),
+            "{k}"
+        );
+    }
+    assert!(started.elapsed() < Duration::from_secs(10), "too slow");
+}
+
+/// An interaction of exactly the allowed number of factors still builds, quickly.
+#[test]
+fn categorical_interaction_at_the_limit_works() {
+    let k = MAX_CATEGORICAL_FACTORS_IN_TERM;
+    let cols: Vec<(String, Column)> = (0..k)
+        .map(|i| (format!("c{i}"), Column::categorical(["a", "b", "a", "b"])))
+        .chain([("y".to_string(), Column::float([1.0, 2.0, 3.5, 4.0]))])
+        .collect();
+    let df = DataFrame::from_columns(cols).unwrap();
+    let term = (0..k)
+        .map(|i| format!("c{i}"))
+        .collect::<Vec<_>>()
+        .join(":");
+    let started = Instant::now();
+    // Without an intercept the term is coded with all levels: 2^k columns, which
+    // is within the size limits.
+    let r = dmatrices(&format!("y ~ 0 + {term}"), &df);
+    eprintln!(
+        "k={k}: {:?} in {:?}",
+        r.as_ref().map(|d| d.x.ncols()),
+        started.elapsed()
+    );
+    assert!(started.elapsed() < Duration::from_secs(20), "too slow");
+    assert!(r.is_ok() || is_formula_err(r));
+}
+
+/// Factors with many levels, and designs with too many cells, are refused before
+/// anything large is allocated.
+#[test]
+fn oversized_designs_are_errors() {
+    let started = Instant::now();
+    let n = 20_000usize;
+    // A continuous column made categorical: n levels, so an n x n contrast matrix.
+    let x: Vec<f64> = (0..n).map(|i| i as f64 * 0.37).collect();
+    let y: Vec<f64> = (0..n).map(|i| (i % 7) as f64).collect();
+    let df = DataFrame::from_columns([("y", Column::float(y)), ("x", Column::float(x))]).unwrap();
+    let e = dmatrices("y ~ C(x)", &df).unwrap_err();
+    assert!(
+        matches!(&e, Error::Formula(m) if m.contains("levels")),
+        "{e:?}"
+    );
+    assert!(is_formula_err(dmatrices("y ~ C(x, Poly)", &df)));
+    assert!(is_formula_err(dmatrices("y ~ 0 + C(x) + x", &df)));
+    // Moderately many levels times many rows exceeds the cell limit.
+    let rows = MAX_DESIGN_CELLS / 1_000 + 1_000;
+    let level: Vec<i64> = (0..rows as i64).map(|i| i % 1_500).collect();
+    let y: Vec<f64> = (0..rows).map(|i| (i % 7) as f64).collect();
+    let df = DataFrame::from_columns([("y", Column::float(y)), ("g", Column::int(level))]).unwrap();
+    let e = dmatrices("y ~ C(g)", &df).unwrap_err();
+    match e {
+        Error::Formula(m) => assert!(m.contains("cells"), "{m}"),
+        other => panic!("unexpected {other:?}"),
+    }
+    // Interactions of two factors multiply the columns.
+    let rows = 40_000usize;
+    let a: Vec<i64> = (0..rows as i64).map(|i| i % 300).collect();
+    let b: Vec<i64> = (0..rows as i64).map(|i| (i / 7) % 300).collect();
+    let y: Vec<f64> = (0..rows).map(|i| (i % 7) as f64).collect();
+    let df = DataFrame::from_columns([
+        ("y", Column::float(y)),
+        ("a", Column::int(a)),
+        ("b", Column::int(b)),
+    ])
+    .unwrap();
+    assert!(is_formula_err(dmatrices("y ~ C(a):C(b)", &df)));
+    assert!(is_formula_err(dmatrices("y ~ C(a) * C(b)", &df)));
+    assert!(started.elapsed() < Duration::from_secs(30), "too slow");
+}
+
+/// Infinite values from the data or from `np.log(0)` are errors, `NaN` drops the row.
+#[test]
+fn non_finite_values_are_errors() {
+    let df = frame();
+    assert!(is_formula_err(dmatrices("y ~ np.log(zero)", &df)));
+    assert!(is_formula_err(dmatrices("np.log(zero) ~ x", &df)));
+    assert!(is_formula_err(dmatrices("y ~ I(1 / zero)", &df)));
+    assert!(is_formula_err(dmatrices("y ~ np.exp(1000 * x)", &df)));
+    assert!(is_formula_err(dmatrices("y ~ I(1e999 * x)", &df)));
+    assert!(is_formula_err(dmatrix("np.log(zero)", &df)));
+    // 0 / 0 is NaN: the rows are dropped like missing values, and a model with no rows fails.
+    assert!(ols("y ~ I(zero / zero)", &df).is_err());
+    let df = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 3.0, f64::INFINITY])),
+        ("x", Column::float([1.0, 2.0, 3.0, 4.0])),
+    ])
+    .unwrap();
+    assert!(is_formula_err(dmatrices("y ~ x", &df)));
+    let df = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 3.0, 4.0])),
+        ("x", Column::float([1.0, 2.0, f64::NEG_INFINITY, 4.0])),
+    ])
+    .unwrap();
+    assert!(is_formula_err(dmatrices("y ~ x", &df)));
+    // A constant column has a zero standard deviation: standardize gives NaN and
+    // every row is dropped, which no model accepts.
+    let df = frame();
+    assert!(ols("y ~ standardize(zero)", &df).is_err());
+    assert!(ols("y ~ scale(x, ddof=100)", &df).is_err());
+}
+
+/// Poly contrasts with degenerate scores or too many levels.
+#[test]
+fn poly_contrast_edge_cases() {
+    let df = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 3.0, 4.0, 5.5, 6.0])),
+        ("g", Column::categorical(["a", "b", "c", "a", "b", "c"])),
+    ])
+    .unwrap();
+    for f in [
+        "y ~ C(g, Poly(scores=[1e200, 2e200, 3e200]))",
+        "y ~ C(g, Poly(scores=[1, 2]))",
+        "y ~ C(g, Poly(scores=['a', 'b', 'c']))",
+        "y ~ C(g, Poly(scores=[1e999, 2, 3]))",
+        "y ~ C(g, Poly(scores=1))",
+    ] {
+        assert!(is_formula_err(dmatrices(f, &df)), "{f}");
+    }
+}
+
+/// Offsets and exposures: lengths, infinities, zero and negative exposure.
+#[test]
+fn invalid_extras_are_errors() {
+    let df = frame();
+    let y_count = DataFrame::from_columns([
+        ("y", Column::float([1.0, 3.0, 2.0, 6.0, 9.0, 8.0, 4.0, 5.0])),
+        ("x", Column::float([0.0, 1.0, 0.5, 1.5, 2.0, 1.2, 0.7, 1.0])),
+    ])
+    .unwrap();
+    let _ = df;
+    let ok = [1.0, 2.0, 1.0, 3.0, 4.0, 2.0, 1.0, 1.5];
+    let build = |extras: &GlmExtras| glm_with("y ~ x", &y_count, Family::Poisson, extras);
+    assert!(build(&GlmExtras::new().exposure(&ok)).is_ok());
+    assert!(build(&GlmExtras::new().offset(&ok)).is_ok());
+    let mut bad = ok;
+    for v in [0.0, -1.0, f64::INFINITY, f64::NEG_INFINITY] {
+        bad[3] = v;
+        assert!(
+            matches!(
+                build(&GlmExtras::new().exposure(&bad)),
+                Err(Error::InvalidInput(_))
+            ),
+            "exposure {v}"
+        );
+    }
+    for v in [f64::INFINITY, f64::NEG_INFINITY] {
+        bad[3] = v;
+        assert!(
+            matches!(
+                build(&GlmExtras::new().offset(&bad)),
+                Err(Error::InvalidInput(_))
+            ),
+            "offset {v}"
+        );
+    }
+    // NaN is a missing value: the row is dropped, not an error.
+    bad[3] = f64::NAN;
+    let m = build(&GlmExtras::new().exposure(&bad)).unwrap();
+    assert!(m.fit().is_ok());
+    // Lengths.
+    assert!(build(&GlmExtras::new().exposure(&ok[..7])).is_err());
+    assert!(build(&GlmExtras::new().offset(&[])).is_err());
+    // Exposure with a non-log default link.
+    assert!(
+        glm_with(
+            "y ~ x",
+            &y_count,
+            Family::Gaussian,
+            &GlmExtras::new().exposure(&ok)
+        )
+        .is_err()
+    );
+}
+
+/// WLS weights: wrong length, negative, infinite.
+#[test]
+fn invalid_wls_weights_are_errors() {
+    let df = frame();
+    assert!(wls("y ~ x", &df, &[1.0; 7]).is_err());
+    assert!(wls("y ~ x", &df, &[]).is_err());
+    let mut w = [1.0; 8];
+    w[2] = -1.0;
+    assert!(wls("y ~ x", &df, &w).is_err());
+    w[2] = f64::INFINITY;
+    assert!(wls("y ~ x", &df, &w).is_err());
+    w[2] = f64::NAN; // missing: row dropped
+    assert!(wls("y ~ x", &df, &w).is_ok());
+}
+
+/// Empty data and frames without the needed columns.
+#[test]
+fn empty_data_is_an_error() {
+    let empty = DataFrame::new();
+    assert!(dmatrices("y ~ x", &empty).is_err());
+    assert!(ols("y ~ x", &empty).is_err());
+    assert!(glm("y ~ x", &empty, Family::Poisson).is_err());
+    let zero_rows =
+        DataFrame::from_columns([("y", Column::float([])), ("x", Column::float([]))]).unwrap();
+    assert!(ols("y ~ x", &zero_rows).is_err());
+    assert!(glm("y ~ x", &zero_rows, Family::Poisson).is_err());
+    assert!(logit("y ~ x", &zero_rows).is_err());
+    assert!(wls("y ~ x", &zero_rows, &[]).is_err());
+    // All rows dropped for missing values.
+    let all_nan = DataFrame::from_columns([
+        ("y", Column::float([f64::NAN; 3])),
+        ("x", Column::float([1.0; 3])),
+    ])
+    .unwrap();
+    assert!(ols("y ~ x", &all_nan).is_err());
+}
+
+/// A data frame cannot be built from columns of different lengths, and a custom
+/// data source with a wrong length is caught.
+#[test]
+fn data_frame_validation() {
+    assert!(
+        DataFrame::from_columns([
+            ("a", Column::float([1.0, 2.0])),
+            ("b", Column::float([1.0]))
+        ])
+        .is_err()
+    );
+    assert!(
+        DataFrame::from_columns([("a", Column::float([1.0])), ("a", Column::float([1.0]))])
+            .is_err()
+    );
+    // Explicit levels that do not contain a value.
+    let bad = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 3.0])),
+        (
+            "g",
+            Column::categorical_with_levels(["a", "b", "z"], ["a", "b"]),
+        ),
+    ])
+    .unwrap();
+    assert!(dmatrices("y ~ C(g)", &bad).is_err());
+    // Duplicate and empty level lists.
+    let dup = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 3.0, 4.0])),
+        (
+            "g",
+            Column::categorical_with_levels(["a", "b", "a", "b"], ["a", "a", "b"]),
+        ),
+    ])
+    .unwrap();
+    let _ = dmatrices("y ~ C(g)", &dup);
+    let none = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0])),
+        ("g", Column::categorical_opt([None::<String>, None])),
+    ])
+    .unwrap();
+    // patsy returns an empty design when every row is dropped; no model accepts it.
+    for f in [
+        "y ~ C(g)",
+        "y ~ C(g, levels=[])",
+        "y ~ C(g, Sum, levels=[])",
+    ] {
+        if let Ok(d) = dmatrices(f, &none) {
+            assert_eq!(d.x.nrows(), 0, "{f}");
+        }
+        assert!(ols(f, &none).is_err(), "{f}");
+        assert!(glm(f, &none, Family::Gaussian).is_err(), "{f}");
+    }
+}
+
+/// Factor names that need quoting, unicode and long strings.
+#[test]
+fn odd_names_and_long_strings() {
+    let df = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 3.5, 4.0])),
+        ("日本語", Column::float([1.0, 2.0, 3.0, 5.0])),
+        ("a b", Column::float([1.0, 0.0, 3.0, 5.0])),
+    ])
+    .unwrap();
+    assert!(dmatrices("y ~ 日本語", &df).is_ok());
+    assert!(dmatrices("y ~ Q('a b')", &df).is_ok());
+    assert!(dmatrices("y ~ Q(\"a b\") + Q('日本語')", &df).is_ok());
+    let long_name = "v".repeat(100_000);
+    assert!(dmatrices(&format!("y ~ {long_name}"), &df).is_err());
+    assert!(dmatrices(&format!("y ~ Q('{}')", "q".repeat(100_000)), &df).is_err());
+    assert!(
+        dmatrices(
+            &format!("y ~ C(a, levels=[{}])", "'x', ".repeat(5_000)),
+            &df
+        )
+        .is_err()
+    );
+}

@@ -11,6 +11,7 @@ use crate::error::{Error, Result};
 /// [`Column::Categorical`] columns are expanded into dummy variables (Treatment
 /// coding).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Column {
     /// Floating point values. `NaN` marks a missing value.
     Float(Vec<f64>),

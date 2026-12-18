@@ -40,6 +40,9 @@ fn forg(x: f64, prec: usize) -> String {
     if x.is_nan() {
         return "nan".into();
     }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf" } else { "-inf" }.into();
+    }
     let extreme = x.abs() >= 1e4 || x.abs() < 1e-4;
     if extreme && x != 0.0 {
         let digits = prec - 1;
@@ -71,6 +74,9 @@ impl GlmResults {
     /// The date and time rows are not included. The header numbers use the same
     /// significant digits as statsmodels (`Log-Likelihood`, `Deviance`: 5,
     /// `Pearson chi2`: 3, `Pseudo R-squ. (CS)`: 4).
+    ///
+    /// Never panics, even if the public fields of the results were edited to
+    /// inconsistent lengths (missing entries print as `nan`).
     pub fn summary(&self) -> String {
         let name_w = self
             .exog_names
@@ -129,16 +135,19 @@ impl GlmResults {
         let (lo, hi) = self
             .conf_int(0.05)
             .unwrap_or_else(|_| (self.params.clone(), self.params.clone()));
+        // The result fields are public, so tolerate vectors of unequal length.
+        let at = |v: &nalgebra::DVector<f64>, i: usize| v.get(i).copied().unwrap_or(f64::NAN);
         for i in 0..self.params.len() {
-            let name = &self.exog_names[i];
+            let fallback = format!("x{i}");
+            let name = self.exog_names.get(i).unwrap_or(&fallback);
             s += &format!(
                 "{name:<name_w$}{:>11}{:>11}{:>11.3}{:>11.3}{:>12}{:>12}\n",
                 forg(self.params[i], 4),
-                forg(self.bse[i], 3),
-                self.tvalues[i],
-                self.pvalues[i],
-                forg(lo[i], 3),
-                forg(hi[i], 3),
+                forg(at(&self.bse, i), 3),
+                at(&self.tvalues, i),
+                at(&self.pvalues, i),
+                forg(at(&lo, i), 3),
+                forg(at(&hi, i), 3),
             );
         }
         s += &rule;

@@ -70,6 +70,24 @@
 //! * rows with missing values (`NaN`, `None`) are dropped, like
 //!   `missing='drop'`.
 //!
+//! Limits (every violation is an [`Error::Formula`] that names the requested size,
+//! never a panic or an out-of-memory abort):
+//!
+//! * at most 20 000 tokens in a formula and 64 levels of nested parentheses or
+//!   unary signs; one operand such as `np.log(...)` has at most 1 000 elements
+//!   and 32 levels of nesting;
+//! * a formula side expands to at most 10 000 terms (so `(a + b + ...) ** 8` over
+//!   many variables is rejected), and a term has at most 16 factors;
+//! * at most [`MAX_CATEGORICAL_FACTORS_IN_TERM`] categorical factors in one term
+//!   (an interaction of `k` of them needs `2^k` subterms);
+//! * at most [`MAX_DESIGN_CELLS`] cells (rows kept times columns) and
+//!   [`MAX_DESIGN_COLUMNS`] columns in a design matrix, and a categorical factor
+//!   whose contrast matrix would exceed [`MAX_DESIGN_CELLS`] (about 7 000 levels;
+//!   `Poly` allows at most 500 levels);
+//! * a response or design value that is infinite (for example `np.log(0)`) is an
+//!   error. patsy passes it on and the model then fails; `NaN` still means
+//!   "missing" and drops the row.
+//!
 //! Not supported: contrast matrices given as arrays, the splines `bs` and `cr`,
 //! `%in%`, other functions, and categorical responses. patsy expands a string,
 //! boolean or `C()` response into one column per level, and statsmodels'
@@ -88,7 +106,10 @@ mod polars_source;
 mod pyexpr;
 
 pub use data::{Column, DataFrame, DataSource};
-pub use design::{DesignMatrices, DesignMatrix, dmatrices, dmatrix};
+pub use design::{
+    DesignMatrices, DesignMatrix, MAX_CATEGORICAL_FACTORS_IN_TERM, MAX_DESIGN_CELLS,
+    MAX_DESIGN_COLUMNS, dmatrices, dmatrix,
+};
 
 use crate::discrete::{Logit, Probit};
 use crate::error::{Error, Result};
@@ -116,8 +137,15 @@ pub fn ols<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Ols> {
 /// formula variables or in `weights` are dropped.
 pub fn wls<D: DataSource + ?Sized>(formula: &str, data: &D, weights: &[f64]) -> Result<Wls> {
     let b = design::build(formula, data, true, &[weights])?;
-    let (y_name, y) = b.y.expect("two-sided formula");
-    let w = DVector::from_vec(b.extra.into_iter().next().expect("one extra array"));
+    let Some((y_name, y)) = b.y else {
+        return Err(Error::Formula(
+            "the formula has no left-hand side ('y ~ ...')".into(),
+        ));
+    };
+    let Some(w) = b.extra.into_iter().next() else {
+        return Err(Error::Formula("the weights were not evaluated".into()));
+    };
+    let w = DVector::from_vec(w);
     Wls::new(DVector::from_vec(y), b.x, w)?.with_names(y_name, b.names)
 }
 
@@ -132,16 +160,42 @@ pub fn glm<D: DataSource + ?Sized>(formula: &str, data: &D, family: Family) -> R
 ///
 /// Rows with a missing (`NaN`) value in an extra array are dropped together with
 /// the rows that have a missing value in the formula, like `missing='drop'`.
+/// Every other value of `offset` must be finite and of `exposure` finite and
+/// positive: an infinite offset, and a zero or negative exposure, are errors.
+/// (statsmodels takes `log(exposure)`, so a negative exposure becomes `NaN` and
+/// the row is silently dropped there; this crate refuses to drop data that way.)
+///
+/// The struct is `#[non_exhaustive]` so that more inputs can be added: start from
+/// [`GlmExtras::new`] and use the builder methods.
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct GlmExtras<'a> {
     /// Added to the linear predictor (`offset=` in statsmodels).
     pub offset: Option<&'a [f64]>,
     /// `exposure=` in statsmodels: `ln(exposure)` is added to the linear
     /// predictor. Like statsmodels, this needs the log link, and an error is
     /// returned for a family whose default link is another one (pass
-    /// `offset = ln(exposure)` and call [`Glm::link`] instead). Non-positive
-    /// exposures give `NaN` (dropped) or `-inf` (rejected), as in numpy.
+    /// `offset = ln(exposure)` and call [`Glm::link`] instead).
     pub exposure: Option<&'a [f64]>,
+}
+
+impl<'a> GlmExtras<'a> {
+    /// No offset and no exposure.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the `offset` array (one value per row of the data).
+    pub fn offset(mut self, offset: &'a [f64]) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+
+    /// Set the `exposure` array (one value per row of the data).
+    pub fn exposure(mut self, exposure: &'a [f64]) -> Self {
+        self.exposure = Some(exposure);
+        self
+    }
 }
 
 /// Generalized linear model from a formula with an offset and/or exposure,
@@ -158,7 +212,7 @@ pub struct GlmExtras<'a> {
 /// ])
 /// .unwrap();
 /// let t = [1.0, 2.0, 1.0, 3.0, 4.0, 2.0];
-/// let extras = GlmExtras { exposure: Some(&t), ..Default::default() };
+/// let extras = GlmExtras::new().exposure(&t);
 /// let res = glm_with("y ~ x", &df, Family::Poisson, &extras).unwrap().fit().unwrap();
 /// assert_eq!(res.exog_names, ["Intercept", "x"]);
 /// ```
@@ -179,6 +233,24 @@ pub fn glm_with<D: DataSource + ?Sized>(
             )));
         }
     }
+    if let Some(a) = extras.offset
+        && let Some(i) = a.iter().position(|v| v.is_infinite())
+    {
+        return Err(Error::InvalidInput(format!(
+            "offset[{i}] is infinite ({})",
+            a[i]
+        )));
+    }
+    if let Some(a) = extras.exposure
+        && let Some(i) = a
+            .iter()
+            .position(|v| !v.is_nan() && !(v.is_finite() && *v > 0.0))
+    {
+        return Err(Error::InvalidInput(format!(
+            "exposure must be positive and finite (or NaN for a missing row), but exposure[{i}] is {}",
+            a[i]
+        )));
+    }
     if extras.exposure.is_some() && family.default_link() != Link::Log {
         return Err(Error::InvalidInput(
             "exposure can only be used with the log link function".into(),
@@ -198,7 +270,11 @@ pub fn glm_with<D: DataSource + ?Sized>(
         Some(c) => design::build(formula, data, true, &[c.as_slice()])?,
         None => design::build(formula, data, true, &[])?,
     };
-    let (y_name, y) = b.y.expect("two-sided formula");
+    let Some((y_name, y)) = b.y else {
+        return Err(Error::Formula(
+            "the formula has no left-hand side ('y ~ ...')".into(),
+        ));
+    };
     let mut model = Glm::new(DVector::from_vec(y), b.x, family)?.with_names(y_name, b.names)?;
     if let Some(off) = b.extra.into_iter().next() {
         model = model.offset(DVector::from_vec(off))?;

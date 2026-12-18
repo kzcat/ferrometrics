@@ -16,7 +16,12 @@ const FLOAT_EPS: f64 = f64::EPSILON;
 /// as subclasses of `Power`. Here they are separate variants so that the
 /// family/link compatibility check can tell them apart from a generic
 /// [`Link::Power`], exactly as `isinstance` does in statsmodels.
+///
+/// Build a link and pass it to [`Glm::link`](super::Glm::link), which rejects a
+/// [`Link::Power`] with a non-finite or zero exponent and a
+/// [`Link::NegativeBinomial`] whose `alpha` is not finite and positive.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Link {
     /// `g(mu) = mu` (statsmodels `Identity`, a `Power` link with power 1).
     Identity,
@@ -60,18 +65,43 @@ impl Link {
         }
     }
 
+    /// Exponent of a power-type link; 1 for the other links (never used for them).
+    fn power_exponent(self) -> f64 {
+        self.power().unwrap_or(1.0)
+    }
+
+    /// Check the link parameters: the exponent of [`Link::Power`] must be finite
+    /// and non-zero (`mu^0` is constant, so it is not a link), and the `alpha` of
+    /// [`Link::NegativeBinomial`] finite and positive.
+    pub(crate) fn validate(self) -> Result<()> {
+        match self {
+            Link::Power(p) if !p.is_finite() || p == 0.0 => Err(Error::InvalidInput(format!(
+                "the exponent of a power link must be finite and non-zero, got {p}"
+            ))),
+            Link::NegativeBinomial(alpha) => {
+                crate::validate::check_positive("negative binomial link alpha", alpha)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Apply the link: `eta = g(mu)`.
     pub fn link(self, mu: f64) -> f64 {
-        if let Some(p) = self.power() {
-            return if p == 1.0 { mu } else { mu.powf(p) };
-        }
         match self {
+            Link::Identity
+            | Link::InversePower
+            | Link::Sqrt
+            | Link::InverseSquared
+            | Link::Power(_) => {
+                let p = self.power_exponent();
+                if p == 1.0 { mu } else { mu.powf(p) }
+            }
             Link::Log => mu.max(FLOAT_EPS).ln(),
             Link::Logit => {
                 let p = clip_unit(mu);
                 (p / (1.0 - p)).ln()
             }
-            Link::Probit => std_normal().inverse_cdf(clip_unit(mu)),
+            Link::Probit => probit_ppf(mu),
             Link::LogC => (1.0 - clip_unit(mu)).ln(),
             Link::Cauchy => cauchy_ppf(clip_unit(mu)),
             Link::CLogLog => (-(1.0 - clip_unit(mu)).ln()).ln(),
@@ -80,16 +110,20 @@ impl Link {
                 let p = mu.max(FLOAT_EPS);
                 (p / (p + 1.0 / alpha)).ln()
             }
-            _ => unreachable!("power links are handled above"),
         }
     }
 
     /// Inverse link: `mu = g^-1(eta)`.
     pub fn inverse(self, eta: f64) -> f64 {
-        if let Some(p) = self.power() {
-            return if p == 1.0 { eta } else { eta.powf(1.0 / p) };
-        }
         match self {
+            Link::Identity
+            | Link::InversePower
+            | Link::Sqrt
+            | Link::InverseSquared
+            | Link::Power(_) => {
+                let p = self.power_exponent();
+                if p == 1.0 { eta } else { eta.powf(1.0 / p) }
+            }
             Link::Log => eta.exp(),
             Link::Logit => 1.0 / (1.0 + (-eta).exp()),
             Link::Probit => std_normal().cdf(eta),
@@ -98,16 +132,20 @@ impl Link {
             Link::CLogLog => 1.0 - (-eta.exp()).exp(),
             Link::LogLog => (-(-eta).exp()).exp(),
             Link::NegativeBinomial(alpha) => -1.0 / (alpha * (1.0 - (-eta).exp())),
-            _ => unreachable!("power links are handled above"),
         }
     }
 
     /// Derivative of the link with respect to `mu`: `g'(mu)`.
     pub fn deriv(self, mu: f64) -> f64 {
-        if let Some(p) = self.power() {
-            return if p == 1.0 { 1.0 } else { p * mu.powf(p - 1.0) };
-        }
         match self {
+            Link::Identity
+            | Link::InversePower
+            | Link::Sqrt
+            | Link::InverseSquared
+            | Link::Power(_) => {
+                let p = self.power_exponent();
+                if p == 1.0 { 1.0 } else { p * mu.powf(p - 1.0) }
+            }
             Link::Log => 1.0 / mu.max(FLOAT_EPS),
             Link::Logit => {
                 let p = clip_unit(mu);
@@ -115,7 +153,7 @@ impl Link {
             }
             Link::Probit => {
                 let n = std_normal();
-                1.0 / n.pdf(n.inverse_cdf(clip_unit(mu)))
+                1.0 / n.pdf(probit_ppf(mu))
             }
             Link::LogC => -1.0 / (1.0 - clip_unit(mu)),
             Link::Cauchy => {
@@ -132,20 +170,24 @@ impl Link {
                 -1.0 / (p * p.ln())
             }
             Link::NegativeBinomial(alpha) => 1.0 / (mu + alpha * mu * mu),
-            _ => unreachable!("power links are handled above"),
         }
     }
 
     /// Second derivative of the link with respect to `mu`: `g''(mu)`.
     pub fn deriv2(self, mu: f64) -> f64 {
-        if let Some(p) = self.power() {
-            return if p == 1.0 {
-                0.0
-            } else {
-                p * (p - 1.0) * mu.powf(p - 2.0)
-            };
-        }
         match self {
+            Link::Identity
+            | Link::InversePower
+            | Link::Sqrt
+            | Link::InverseSquared
+            | Link::Power(_) => {
+                let p = self.power_exponent();
+                if p == 1.0 {
+                    0.0
+                } else {
+                    p * (p - 1.0) * mu.powf(p - 2.0)
+                }
+            }
             Link::Log => {
                 let p = mu.max(FLOAT_EPS);
                 -1.0 / (p * p)
@@ -156,7 +198,7 @@ impl Link {
             }
             Link::Probit => {
                 let n = std_normal();
-                let z = n.inverse_cdf(clip_unit(mu));
+                let z = probit_ppf(mu);
                 z / n.pdf(z).powi(2)
             }
             Link::LogC => {
@@ -182,7 +224,6 @@ impl Link {
                 let denom = (mu + alpha * mu * mu).powi(2);
                 numer / denom
             }
-            _ => unreachable!("power links are handled above"),
         }
     }
 
@@ -203,6 +244,16 @@ fn clip_unit(p: f64) -> f64 {
     p.clamp(FLOAT_EPS, 1.0 - FLOAT_EPS)
 }
 
+/// Standard normal quantile of `p` clipped away from 0 and 1. NaN gives NaN
+/// (statrs' `inverse_cdf` panics outside `[0, 1]`, NaN included).
+fn probit_ppf(p: f64) -> f64 {
+    if p.is_nan() {
+        f64::NAN
+    } else {
+        std_normal().inverse_cdf(clip_unit(p))
+    }
+}
+
 fn std_normal() -> Normal {
     Normal::new(0.0, 1.0).expect("standard normal parameters are valid")
 }
@@ -213,7 +264,12 @@ fn cauchy_ppf(q: f64) -> f64 {
 }
 
 /// Exponential family of the response, after `statsmodels.genmod.families`.
+///
+/// Parameters (`alpha`, `var_power`) are validated when the model is built with
+/// [`Glm::new`](super::Glm::new): the negative binomial `alpha` must be finite
+/// and positive and the Tweedie `var_power` finite.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Family {
     /// Gaussian, default link [`Link::Identity`].
     Gaussian,
@@ -271,17 +327,19 @@ impl Family {
         }
     }
 
-    /// Check the family parameters (as the statsmodels constructors do).
+    /// Check the family parameters: a negative binomial `alpha` must be finite
+    /// and positive, a Tweedie `var_power` finite (and between 1 and 2 with
+    /// `eql`, as the statsmodels constructor requires).
     pub(crate) fn validate(self) -> Result<()> {
         match self {
-            Family::NegativeBinomial { alpha } if !(alpha.is_finite() && alpha > 0.0) => Err(
-                Error::InvalidInput("negative binomial alpha must be positive".into()),
-            ),
+            Family::NegativeBinomial { alpha } => {
+                crate::validate::check_positive("negative binomial alpha", alpha)
+            }
             Family::Tweedie { var_power, eql } => {
                 if !var_power.is_finite() {
-                    return Err(Error::InvalidInput(
-                        "Tweedie var_power must be finite".into(),
-                    ));
+                    return Err(Error::InvalidInput(format!(
+                        "Tweedie var_power must be finite, got {var_power}"
+                    )));
                 }
                 if eql && !(1.0..=2.0).contains(&var_power) {
                     return Err(Error::InvalidInput(
@@ -579,13 +637,14 @@ fn gamma_loglike_obs(y: f64, mu: f64, scale: f64, w: f64) -> f64 {
 ///
 /// The `k = 0` term vanishes because `1 / Gamma(0) = 0`. The terms are summed in
 /// log space, starting at `k = 1` and stopping once they are past their maximum
-/// and below `exp(-60)` of it.
+/// and below `exp(-60)` of it. NaN if that does not happen within the term limit.
 fn ln_wright_bessel(rho: f64, x: f64) -> f64 {
     const MAX_TERMS: usize = 2_000_000;
     let lx = x.ln();
     let mut terms: Vec<f64> = Vec::new();
     let mut max_term = f64::NEG_INFINITY;
     let mut prev = f64::NEG_INFINITY;
+    let mut converged = false;
     for k in 1..=MAX_TERMS {
         let kf = k as f64;
         let t = kf * lx - ln_gamma(kf + 1.0) - ln_gamma(rho * kf);
@@ -597,9 +656,14 @@ fn ln_wright_bessel(rho: f64, x: f64) -> f64 {
             max_term = t;
         }
         if t < prev && t < max_term - 60.0 {
+            converged = true;
             break;
         }
         prev = t;
+    }
+    if !converged {
+        // Truncating the series would return a wrong number silently.
+        return f64::NAN;
     }
     let sum: f64 = terms.iter().map(|t| (t - max_term).exp()).sum();
     max_term + sum.ln()

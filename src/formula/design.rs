@@ -9,6 +9,9 @@
 //!   says otherwise) in its reduced-rank form, except where a lower-order term
 //!   is missing, in which case they get the full-rank form so that the columns
 //!   are not redundant (`pick_contrasts_for_term`).
+//!
+//! The size of what is built is bounded, see [`MAX_CATEGORICAL_FACTORS_IN_TERM`],
+//! [`MAX_DESIGN_CELLS`] and [`MAX_DESIGN_COLUMNS`].
 
 use std::collections::HashSet;
 
@@ -22,6 +25,35 @@ use crate::error::{Error, Result};
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Formula(msg.into()))
+}
+
+/// Most categorical factors in one term. A term with `k` categorical factors is
+/// split into `2^k` subterms before redundant ones are merged (patsy's
+/// `pick_contrasts_for_term`), so the cost grows steeply with `k`.
+pub const MAX_CATEGORICAL_FACTORS_IN_TERM: usize = 10;
+
+/// Most cells (rows kept times columns) of a design matrix, about 400 MB of `f64`.
+pub const MAX_DESIGN_CELLS: usize = 50_000_000;
+
+/// Most columns of a design matrix.
+pub const MAX_DESIGN_COLUMNS: usize = 100_000;
+
+fn too_big<T>(rows: usize, cols: u128) -> Result<T> {
+    err(format!(
+        "the design matrix would have {rows} rows x {cols} columns = {} cells, above the \
+         limits of {MAX_DESIGN_CELLS} cells and {MAX_DESIGN_COLUMNS} columns",
+        u128::from(rows as u64) * cols
+    ))
+}
+
+/// Fail if `rows x cols` is above the design size limits.
+fn check_design_size(rows: usize, cols: u128) -> Result<()> {
+    if cols > MAX_DESIGN_COLUMNS as u128
+        || u128::from(rows as u64) * cols > MAX_DESIGN_CELLS as u128
+    {
+        return too_big(rows, cols);
+    }
+    Ok(())
 }
 
 /// A factor annotated with whether it is coded with all levels (`true`,
@@ -75,8 +107,17 @@ fn pick_contrasts_for_term(
     term: &Term,
     is_numeric: &dyn Fn(usize) -> bool,
     used: &mut HashSet<Subterm>,
-) -> Vec<Vec<EFactor>> {
+) -> Result<Vec<Vec<EFactor>>> {
     let cats: Vec<usize> = term.0.iter().copied().filter(|&f| !is_numeric(f)).collect();
+    if cats.len() > MAX_CATEGORICAL_FACTORS_IN_TERM {
+        return err(format!(
+            "a term has {} categorical factors, which needs 2^{} = {} subterms; the limit is \
+             {MAX_CATEGORICAL_FACTORS_IN_TERM} categorical factors per term",
+            cats.len(),
+            cats.len(),
+            1u128.checked_shl(cats.len() as u32).unwrap_or(u128::MAX)
+        ));
+    }
     let mut subterms: Vec<Subterm> = Vec::new();
     for subset in subsets_sorted(cats.len()) {
         let mut st: Subterm = subset.iter().map(|&i| (cats[i], false)).collect();
@@ -87,7 +128,7 @@ fn pick_contrasts_for_term(
     }
     used.extend(subterms.iter().cloned());
     while simplify_one(&mut subterms) {}
-    subterms
+    Ok(subterms)
 }
 
 /// One block of output columns: a numeric column, or the dummy columns of a
@@ -105,6 +146,15 @@ fn categorical_columns(
     rows: &[usize],
     full: bool,
 ) -> Result<FactorColumns> {
+    // The contrast matrix has one row per level and up to as many columns.
+    let n_levels = levels.labels.len();
+    if n_levels.saturating_mul(n_levels) > MAX_DESIGN_CELLS {
+        return err(format!(
+            "{code} has {n_levels} levels, so its contrast matrix would have {n_levels} x \
+             {n_levels} cells, above the limit of {MAX_DESIGN_CELLS}"
+        ));
+    }
+    check_design_size(rows.len(), n_levels as u128 + 1)?;
     let m = contrast.code(levels, full)?;
     let names = m.suffixes.iter().map(|s| format!("{code}{s}")).collect();
     let columns = m
@@ -119,8 +169,16 @@ fn categorical_columns(
     Ok(FactorColumns { names, columns })
 }
 
+/// Number of columns of a subterm: the product of the columns of its factors.
+fn subterm_width(blocks: &[FactorColumns]) -> u128 {
+    blocks
+        .iter()
+        .map(|b| b.columns.len() as u128)
+        .fold(1u128, u128::saturating_mul)
+}
+
 /// Columns of one subterm: all combinations of the columns of its factors,
-/// with the first factor varying fastest.
+/// with the first factor varying fastest. The caller has checked the size.
 fn expand_subterm(blocks: &[FactorColumns], n: usize) -> (Vec<String>, Vec<Vec<f64>>) {
     if blocks.is_empty() {
         return (vec!["Intercept".into()], vec![vec![1.0; n]]);
@@ -149,6 +207,7 @@ fn expand_subterm(blocks: &[FactorColumns], n: usize) -> (Vec<String>, Vec<Vec<f
 
 /// Design matrix of a formula's right-hand side.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DesignMatrix {
     /// The matrix, one row per kept observation.
     pub x: DMatrix<f64>,
@@ -162,6 +221,7 @@ pub struct DesignMatrix {
 /// Response vector and design matrix of a two-sided formula
 /// (`patsy.dmatrices`).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DesignMatrices {
     /// The response, one entry per kept observation.
     pub y: DVector<f64>,
@@ -243,7 +303,12 @@ pub(crate) fn build<D: DataSource + ?Sized>(
         _ => {}
     }
     let values = evaluate(&desc, data, n)?;
-    let value = |f: usize| values[f].as_ref().expect("used factors are evaluated");
+    let value = |f: usize| -> Result<&Value> {
+        match values.get(f) {
+            Some(Some(v)) => Ok(v),
+            _ => err("internal error: a factor of the formula was not evaluated"),
+        }
+    };
 
     // Rows with a missing value in any factor (or extra array) are dropped.
     let mut keep = vec![true; n];
@@ -269,7 +334,7 @@ pub(crate) fn build<D: DataSource + ?Sized>(
     let rows: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
     let nk = rows.len();
 
-    let y = match &desc.lhs {
+    let y: Option<(String, Vec<f64>)> = match &desc.lhs {
         None => None,
         Some(terms) => {
             let [Term(factors)] = terms.as_slice() else {
@@ -278,7 +343,7 @@ pub(crate) fn build<D: DataSource + ?Sized>(
             let [f] = factors.as_slice() else {
                 return err("the left-hand side must be a single expression");
             };
-            match value(*f) {
+            match value(*f)? {
                 Value::Numeric { data, .. } => Some((
                     desc.factors[*f].code.clone(),
                     rows.iter().map(|&r| data[r]).collect(),
@@ -296,7 +361,7 @@ pub(crate) fn build<D: DataSource + ?Sized>(
         }
     };
 
-    let is_numeric = |f: usize| matches!(value(f), Value::Numeric { .. });
+    let is_numeric = |f: usize| matches!(value(f), Ok(Value::Numeric { .. }));
     let mut termlist: Vec<Term> = Vec::new();
     if desc.intercept {
         termlist.push(Term(vec![]));
@@ -324,11 +389,11 @@ pub(crate) fn build<D: DataSource + ?Sized>(
         terms.sort_by_key(|t| t.0.len());
         let mut used = HashSet::new();
         for term in terms {
-            for coding in pick_contrasts_for_term(term, &is_numeric, &mut used) {
+            for coding in pick_contrasts_for_term(term, &is_numeric, &mut used)? {
                 let mut blocks = Vec::new();
                 for &f in &term.0 {
                     let code = desc.factors[f].code.as_str();
-                    match value(f) {
+                    match value(f)? {
                         Value::Numeric { data, .. } => blocks.push(FactorColumns {
                             names: vec![code.to_string()],
                             columns: vec![rows.iter().map(|&r| data[r]).collect()],
@@ -351,6 +416,8 @@ pub(crate) fn build<D: DataSource + ?Sized>(
                         }
                     }
                 }
+                let width = subterm_width(&blocks);
+                check_design_size(nk, columns.len() as u128 + width)?;
                 let (n_, c_) = expand_subterm(&blocks, nk);
                 names.extend(n_);
                 columns.extend(c_);
@@ -359,6 +426,28 @@ pub(crate) fn build<D: DataSource + ?Sized>(
     }
     if columns.is_empty() {
         return err("the design matrix has no columns");
+    }
+    let response = y.as_ref().map(|(name, v)| (name.as_str(), v.as_slice()));
+    if let Some((name, v)) = response
+        && let Some(i) = v.iter().position(|a| !a.is_finite())
+    {
+        return err(format!(
+            "the response {name} is not finite ({}) in row {}",
+            v[i], rows[i]
+        ));
+    }
+    if let Some(j) = columns
+        .iter()
+        .position(|c| c.iter().any(|a| !a.is_finite()))
+    {
+        let i = columns[j].iter().position(|a| !a.is_finite()).unwrap_or(0);
+        return err(format!(
+            "the design column {} is not finite ({}) in row {}; patsy would pass this on, but \
+             no model can use it",
+            names[j],
+            columns[j][i],
+            rows.get(i).copied().unwrap_or(i)
+        ));
     }
     let x = DMatrix::from_fn(nk, columns.len(), |i, j| columns[j][i]);
     let extra = extra
@@ -401,7 +490,9 @@ pub fn dmatrix<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Design
 /// ```
 pub fn dmatrices<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<DesignMatrices> {
     let b = build(formula, data, true, &[])?;
-    let (y_name, y) = b.y.expect("build returns a response when asked");
+    let Some((y_name, y)) = b.y else {
+        return err("the formula has no left-hand side ('y ~ ...')");
+    };
     Ok(DesignMatrices {
         y: DVector::from_vec(y),
         y_name,
