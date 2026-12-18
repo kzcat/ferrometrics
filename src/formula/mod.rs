@@ -1,17 +1,24 @@
 //! R-style model formulas (`statsmodels.formula.api`, patsy).
 //!
+//! The functions [`ols`], [`wls`], [`glm`], [`logit`] and [`probit`] return the
+//! same model structs as the array API, with the response and column names filled
+//! in from the formula. Fit them as usual; `summary()` shows the formula names.
+//!
 //! ```
 //! use ferrometrics::formula::{Column, DataFrame, ols};
 //!
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python: smf.ols("y ~ x + C(g)", data=df).fit()
 //! let df = DataFrame::from_columns([
 //!     ("y", Column::float([1.0, 3.2, 2.9, 5.1, 7.2, 6.8])),
 //!     ("x", Column::float([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])),
 //!     ("g", Column::categorical(["a", "b", "a", "b", "a", "b"])),
-//! ])
-//! .unwrap();
-//! let res = ols("y ~ x + C(g)", &df).unwrap().fit().unwrap();
+//! ])?;
+//! let res = ols("y ~ x + C(g)", &df)?.fit()?;
 //! assert_eq!(res.exog_names, ["Intercept", "C(g)[T.b]", "x"]);
 //! println!("{}", res.summary());
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! Contrasts, level order and stateful transforms use the patsy spelling:
@@ -19,12 +26,13 @@
 //! ```
 //! use ferrometrics::formula::{Column, DataFrame, dmatrix};
 //!
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python: patsy.dmatrix("center(x) + C(g, Sum) + C(g, Treatment('b')):x", df)
 //! let df = DataFrame::from_columns([
 //!     ("x", Column::float([1.0, 2.0, 4.0, 7.0, 8.0, 10.0])),
 //!     ("g", Column::categorical(["a", "b", "c", "a", "b", "c"])),
-//! ])
-//! .unwrap();
-//! let d = dmatrix("center(x) + C(g, Sum) + C(g, Treatment('b')):x", &df).unwrap();
+//! ])?;
+//! let d = dmatrix("center(x) + C(g, Sum) + C(g, Treatment('b')):x", &df)?;
 //! assert_eq!(
 //!     d.names,
 //!     [
@@ -37,6 +45,34 @@
 //!         "C(g, Treatment('b'))[c]:x",
 //!     ]
 //! );
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Polars data frames (feature `polars`)
+//!
+//! With the cargo feature enabled, a `polars::prelude::DataFrame` can be passed
+//! wherever a [`DataFrame`] is accepted. Float and integer columns become numeric
+//! columns, and string, boolean, categorical and enum columns become categorical
+//! ones; `null` is a missing value.
+//!
+//! ```
+//! # #[cfg(feature = "polars")]
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use ferrometrics::formula::ols;
+//! use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
+//!
+//! // Python: smf.ols("y ~ x", data=df).fit(), with `df` a pandas data frame
+//! let df = DataFrame::new_infer_height(vec![
+//!     Series::new("y".into(), [1.0, 3.2, 2.9, 5.1, 7.2, 6.8]).into_column(),
+//!     Series::new("x".into(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).into_column(),
+//! ])?;
+//! let res = ols("y ~ x", &df)?.fit()?;
+//! assert_eq!(res.exog_names, ["Intercept", "x"]);
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "polars"))]
+//! # fn main() {}
 //! ```
 //!
 //! Formulas follow [patsy](https://patsy.readthedocs.io/): column names and
@@ -75,7 +111,7 @@
 //!
 //! * at most 20 000 tokens in a formula and 64 levels of nested parentheses or
 //!   unary signs; one operand such as `np.log(...)` has at most 1 000 elements
-//!   and 32 levels of nesting;
+//!   and 64 levels of nesting;
 //! * a formula side expands to at most 10 000 terms (so `(a + b + ...) ** 8` over
 //!   many variables is rejected), and a term has at most 16 factors;
 //! * at most [`MAX_CATEGORICAL_FACTORS_IN_TERM`] categorical factors in one term
@@ -125,6 +161,32 @@ fn two_sided<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<DesignMa
 ///
 /// The fitted results carry the design matrix column names in `exog_names`,
 /// and `summary()` uses them.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, ols};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: smf.ols("y ~ C(g) + x", data=df).fit()
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1])),
+///     ("x", Column::float([0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1])),
+///     ("g", Column::categorical(["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c", "c"])),
+/// ])?;
+/// let res = ols("y ~ C(g) + x", &df)?.fit()?;
+///
+/// // Column order follows patsy: categorical terms before numeric ones here.
+/// assert_eq!(res.exog_names, ["Intercept", "C(g)[T.b]", "C(g)[T.c]", "x"]);
+/// assert!((res.params[1] - 1.933_189_655_2).abs() < 1e-9);
+/// assert!((res.bse[3] - 0.190_313_290_9).abs() < 1e-9);
+/// assert!((res.rsquared - 0.826_681_126_6).abs() < 1e-9);
+///
+/// // An unknown variable is an error, not a panic.
+/// assert!(ols("y ~ C(g) + z", &df).is_err());
+/// # Ok(())
+/// # }
+/// ```
 pub fn ols<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Ols> {
     let d = two_sided(formula, data)?;
     Ols::new(d.y, d.x)?.with_names(d.y_name, d.x_names)
@@ -135,6 +197,29 @@ pub fn ols<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Ols> {
 ///
 /// `weights` has one entry per row of `data`. Rows with missing values in the
 /// formula variables or in `weights` are dropped.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, wls};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: smf.wls("y ~ C(g) + x", data=df, weights=w).fit()
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1])),
+///     ("x", Column::float([0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1])),
+///     ("g", Column::categorical(["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c", "c"])),
+/// ])?;
+/// let w = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+/// let res = wls("y ~ C(g) + x", &df, &w)?.fit()?;
+/// assert!((res.params[0] - 5.187_445_360_1).abs() < 1e-9);
+/// assert!((res.bse[0] - 0.314_689_345_2).abs() < 1e-9);
+///
+/// // One weight per row of the data.
+/// assert!(wls("y ~ C(g) + x", &df, &w[..5]).is_err());
+/// # Ok(())
+/// # }
+/// ```
 pub fn wls<D: DataSource + ?Sized>(formula: &str, data: &D, weights: &[f64]) -> Result<Wls> {
     let b = design::build(formula, data, true, &[weights])?;
     let Some((y_name, y)) = b.y else {
@@ -151,6 +236,26 @@ pub fn wls<D: DataSource + ?Sized>(formula: &str, data: &D, weights: &[f64]) -> 
 
 /// Generalized linear model from a formula, like `statsmodels.formula.api.glm`.
 /// The family's default link is used; call [`Glm::link`] to change it.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, glm};
+/// use ferrometrics::genmod::Family;
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: smf.glm("y ~ x", data=df, family=sm.families.Poisson()).fit()
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([1.0, 2.0, 1.0, 3.0, 4.0, 3.0, 6.0, 8.0, 9.0, 13.0])),
+///     ("x", Column::float((1..=10).map(|i| 0.2 * f64::from(i)))),
+/// ])?;
+/// let res = glm("y ~ x", &df, Family::Poisson)?.fit()?;
+/// assert_eq!(res.exog_names, ["Intercept", "x"]);
+/// assert!((res.params[1] - 1.354_828_282).abs() < 1e-7);
+/// assert!((res.deviance - 1.527_348_320_6).abs() < 1e-7);
+/// # Ok(())
+/// # }
+/// ```
 pub fn glm<D: DataSource + ?Sized>(formula: &str, data: &D, family: Family) -> Result<Glm> {
     let d = two_sided(formula, data)?;
     Glm::new(d.y, d.x, family)?.with_names(d.y_name, d.x_names)
@@ -202,19 +307,28 @@ impl<'a> GlmExtras<'a> {
 /// like `statsmodels.formula.api.glm(formula, data, family=..., offset=...,
 /// exposure=...)`.
 ///
+/// # Examples
+///
 /// ```
 /// use ferrometrics::formula::{Column, DataFrame, GlmExtras, glm_with};
 /// use ferrometrics::genmod::Family;
 ///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: smf.glm("y ~ x", data=df, family=sm.families.Poisson(), exposure=t).fit()
 /// let df = DataFrame::from_columns([
 ///     ("y", Column::float([1.0, 3.0, 2.0, 6.0, 9.0, 8.0])),
 ///     ("x", Column::float([0.0, 1.0, 0.5, 1.5, 2.0, 1.2])),
-/// ])
-/// .unwrap();
+/// ])?;
 /// let t = [1.0, 2.0, 1.0, 3.0, 4.0, 2.0];
 /// let extras = GlmExtras::new().exposure(&t);
-/// let res = glm_with("y ~ x", &df, Family::Poisson, &extras).unwrap().fit().unwrap();
+/// let res = glm_with("y ~ x", &df, Family::Poisson, &extras)?.fit()?;
 /// assert_eq!(res.exog_names, ["Intercept", "x"]);
+///
+/// // The exposure needs one value per row.
+/// let short = GlmExtras::new().exposure(&t[..3]);
+/// assert!(glm_with("y ~ x", &df, Family::Poisson, &short).is_err());
+/// # Ok(())
+/// # }
 /// ```
 pub fn glm_with<D: DataSource + ?Sized>(
     formula: &str,
@@ -284,6 +398,25 @@ pub fn glm_with<D: DataSource + ?Sized>(
 
 /// Logit model from a formula, like `statsmodels.formula.api.logit`.
 /// The response must be numeric (0/1).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, logit};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: smf.logit("y ~ x", data=df).fit()
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0])),
+///     ("x", Column::float((1..=12).map(f64::from))),
+/// ])?;
+/// let res = logit("y ~ x", &df)?.fit()?;
+/// assert_eq!(res.exog_names, ["Intercept", "x"]);
+/// assert!((res.params[1] - 0.592_559_521_1).abs() < 1e-7);
+/// assert!((res.llf - -5.027_135_214_5).abs() < 1e-7);
+/// # Ok(())
+/// # }
+/// ```
 pub fn logit<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Logit> {
     let d = two_sided(formula, data)?;
     Logit::new(d.y, d.x)?.with_names(d.y_name, d.x_names)
@@ -291,6 +424,23 @@ pub fn logit<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Logit> {
 
 /// Probit model from a formula, like `statsmodels.formula.api.probit`.
 /// The response must be numeric (0/1).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, probit};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: smf.probit("y ~ x", data=df).fit()
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0])),
+///     ("x", Column::float((1..=12).map(f64::from))),
+/// ])?;
+/// let res = probit("y ~ x", &df)?.fit()?;
+/// assert!((res.params[1] - 0.358_299_387_7).abs() < 1e-7);
+/// # Ok(())
+/// # }
+/// ```
 pub fn probit<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Probit> {
     let d = two_sided(formula, data)?;
     Probit::new(d.y, d.x)?.with_names(d.y_name, d.x_names)

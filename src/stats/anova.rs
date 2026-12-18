@@ -5,6 +5,37 @@
 //!
 //! * [`anova_lm`] / [`anova_lm_robust`]: one model, type I, II or III sums of squares.
 //! * [`anova_lm_models`]: nested F tests across several fitted models.
+//!
+//! ```
+//! use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm};
+//! use nalgebra::{DMatrix, DVector};
+//!
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python: sm.stats.anova_lm(smf.ols("y ~ C(g) + x", df).fit(), typ=2)
+//! let g = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2];
+//! let x = [0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1];
+//! let y = DVector::from_vec(vec![
+//!     4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1,
+//! ]);
+//! // Columns: intercept, dummies for groups 1 and 2, covariate.
+//! let design = DMatrix::from_fn(12, 4, |i, j| match j {
+//!     0 => 1.0,
+//!     1 => f64::from(g[i] == 1),
+//!     2 => f64::from(g[i] == 2),
+//!     _ => x[i],
+//! });
+//! let terms = [
+//!     AnovaTerm::new("C(g)", vec![1, 2], &["g"]),
+//!     AnovaTerm::new("x", vec![3], &["x"]),
+//! ];
+//! let table = anova_lm(&y, &design, &terms, AnovaType::II)?;
+//! assert_eq!(table.rows[0].name, "C(g)");
+//! assert!((table.rows[0].f_value - 19.019_652).abs() < 1e-5);
+//! assert!((table.rows[0].pvalue - 0.000_912).abs() < 1e-6);
+//! assert_eq!(table.rows[2].name, "Residual");
+//! # Ok(())
+//! # }
+//! ```
 
 use nalgebra::{DMatrix, DVector};
 
@@ -103,6 +134,47 @@ fn ssr_subset(y: &DVector<f64>, x: &DMatrix<f64>, cols: &[usize]) -> Result<f64>
 ///   would be meaningless. Drop the redundant columns first;
 /// * the model fits the data exactly (`ssr = 0`), where the F statistics are
 ///   infinite or NaN in statsmodels.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm};
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: sm.stats.anova_lm(smf.ols("y ~ C(g) + x", df).fit(), typ=1)
+/// let g = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2];
+/// let x = [0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1];
+/// let y = DVector::from_vec(vec![
+///     4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1,
+/// ]);
+/// // Columns: intercept, dummies for groups 1 and 2, covariate. Terms list
+/// // the columns that belong to each factor; the intercept belongs to none.
+/// let design = DMatrix::from_fn(12, 4, |i, j| match j {
+///     0 => 1.0,
+///     1 => f64::from(g[i] == 1),
+///     2 => f64::from(g[i] == 2),
+///     _ => x[i],
+/// });
+/// let terms = [
+///     AnovaTerm::new("C(g)", vec![1, 2], &["g"]),
+///     AnovaTerm::new("x", vec![3], &["x"]),
+/// ];
+/// let table = anova_lm(&y, &design, &terms, AnovaType::I)?;
+///
+/// // One row per term, then "Residual".
+/// let names: Vec<&str> = table.rows.iter().map(|r| r.name.as_str()).collect();
+/// assert_eq!(names, ["C(g)", "x", "Residual"]);
+/// assert_eq!(table.rows[0].df, 2.0);
+/// assert!((table.rows[0].sum_sq - 7.221_667).abs() < 1e-6);
+/// assert!((table.rows[0].f_value - 18.582_300).abs() < 1e-5);
+/// assert!((table.rows[1].pvalue - 0.348_170).abs() < 1e-6);
+/// assert!((table.rows[2].sum_sq - 1.554_526).abs() < 1e-6);
+/// // The residual row has no F statistic.
+/// assert!(table.rows[2].f_value.is_nan());
+/// # Ok(())
+/// # }
+/// ```
 pub fn anova_lm(
     y: &DVector<f64>,
     x: &DMatrix<f64>,
@@ -115,11 +187,46 @@ pub fn anova_lm(
 /// Like [`anova_lm`] with the `robust` option of statsmodels: the Wald F tests of
 /// type II and III use a heteroskedasticity-robust covariance of the parameters.
 ///
-/// `robust` is `None` (classical covariance) or one of [`CovType::Hc0`] to
-/// [`CovType::Hc3`] (statsmodels' `robust="hc0"`..`"hc3"`); other values are an
-/// error. Type I ignores `robust`, as in statsmodels. Type II with `robust`
+/// `robust` is `None` (classical covariance, also written
+/// [`CovType::NonRobust`]) or one of [`CovType::Hc0`] to [`CovType::Hc3`]
+/// (statsmodels' `robust="hc0"`..`"hc3"`); other values are an error. Type I ignores `robust`, as in statsmodels. Type II with `robust`
 /// builds the same hypotheses as statsmodels (the part of the term orthogonal to
 /// the higher-order terms that contain it, under the robust covariance).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::CovType;
+/// use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm_robust};
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: sm.stats.anova_lm(model, typ=2, robust="hc3")
+/// let g = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2];
+/// let x = [0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1];
+/// let y = DVector::from_vec(vec![
+///     4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1,
+/// ]);
+/// let design = DMatrix::from_fn(12, 4, |i, j| match j {
+///     0 => 1.0,
+///     1 => f64::from(g[i] == 1),
+///     2 => f64::from(g[i] == 2),
+///     _ => x[i],
+/// });
+/// let terms = [
+///     AnovaTerm::new("C(g)", vec![1, 2], &["g"]),
+///     AnovaTerm::new("x", vec![3], &["x"]),
+/// ];
+/// let table = anova_lm_robust(&y, &design, &terms, AnovaType::II, Some(CovType::Hc3))?;
+/// assert!((table.rows[0].f_value - 15.071_715).abs() < 1e-5);
+/// assert!((table.rows[0].pvalue - 0.001_935).abs() < 1e-6);
+///
+/// // Only HC0 to HC3 are accepted.
+/// let hac = CovType::Hac { maxlags: 1, use_correction: false };
+/// assert!(anova_lm_robust(&y, &design, &terms, AnovaType::II, Some(hac)).is_err());
+/// # Ok(())
+/// # }
+/// ```
 pub fn anova_lm_robust(
     y: &DVector<f64>,
     x: &DMatrix<f64>,
@@ -371,6 +478,42 @@ pub struct ModelComparisonTable {
 /// or `df_resid` does not strictly decrease from one model to the next. For
 /// the last case statsmodels returns an infinite or NaN F statistic and a NaN
 /// p-value.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::stats::anova::anova_lm_models;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: sm.stats.anova_lm(restricted, full)
+/// let g = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2];
+/// let x = [0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1];
+/// let y = DVector::from_vec(vec![
+///     4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1,
+/// ]);
+/// // "y ~ x" (restricted) and "y ~ C(g) + x" (full).
+/// let restricted = DMatrix::from_fn(12, 2, |i, j| if j == 0 { 1.0 } else { x[i] });
+/// let full = DMatrix::from_fn(12, 4, |i, j| match j {
+///     0 => 1.0,
+///     1 => f64::from(g[i] == 1),
+///     2 => f64::from(g[i] == 2),
+///     _ => x[i],
+/// });
+/// let m0 = Ols::new(y.clone(), restricted)?.fit()?;
+/// let m1 = Ols::new(y, full)?.fit()?;
+///
+/// // List the models from the smallest to the largest.
+/// let table = anova_lm_models(&[&m0, &m1], None)?;
+/// assert_eq!(table.rows[1].df_diff, 2.0);
+/// assert!((table.rows[1].f_value - 19.019_652).abs() < 1e-5);
+/// assert!((table.rows[1].pvalue - 0.000_912).abs() < 1e-6);
+/// // The first row has no test.
+/// assert!(table.rows[0].f_value.is_nan());
+/// # Ok(())
+/// # }
+/// ```
 pub fn anova_lm_models(
     models: &[&RegressionResults],
     scale: Option<f64>,

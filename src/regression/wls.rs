@@ -14,6 +14,31 @@ use super::ols::check_inputs;
 /// statsmodels accepts zero weights, but then `llf` (and `aic`/`bic`) is `-inf`
 /// and `df_resid` still counts the zero-weight rows. Drop those rows before
 /// building the model instead.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::Wls;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: sm.WLS(y, sm.add_constant(x), weights=w).fit()
+/// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+/// ]);
+/// let w = DVector::from_vec(vec![1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 4.0, 4.0, 4.0, 4.0]);
+/// let res = Wls::new(y.clone(), add_constant(&x), w)?.fit()?;
+/// assert!((res.params[1] - 2.003_012_948_2).abs() < 1e-9);
+/// assert!((res.bse[1] - 0.050_434_967_9).abs() < 1e-9);
+///
+/// // A zero weight is rejected (statsmodels accepts it and returns llf = -inf).
+/// let zero = DVector::from_element(10, 0.0);
+/// assert!(Wls::new(y, add_constant(&x), zero).is_err());
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Wls {
     y: DVector<f64>,
@@ -114,7 +139,8 @@ impl Wls {
     }
 
     /// Fit with a robust covariance, like `fit(cov_type=...)` in statsmodels.
-    /// Inference then uses the normal distribution (`use_t=False`).
+    /// For the robust estimators inference uses the normal distribution
+    /// (`use_t=False`); [`CovType::NonRobust`] keeps the t distribution.
     pub fn fit_cov(&self, cov_type: CovType) -> Result<WlsResults> {
         self.fit()?.get_robustcov_results(cov_type, None)
     }

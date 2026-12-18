@@ -1,8 +1,45 @@
 //! Helpers corresponding to `statsmodels.tools`.
+//!
+//! [`add_constant`] prepends the intercept column that the array API of the
+//! models expects, and [`matrix_rank`] mirrors `numpy.linalg.matrix_rank`.
+//! [`ModelNames`] holds the response and column names that a fitted model
+//! carries.
+//!
+//! ```
+//! use ferrometrics::tools::{add_constant, matrix_rank};
+//! use nalgebra::DMatrix;
+//!
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python: X = sm.add_constant(x)
+//! let x = DMatrix::from_column_slice(3, 1, &[1.0, 2.0, 3.0]);
+//! let with_const = add_constant(&x);
+//! assert_eq!(with_const.shape(), (3, 2));
+//! assert_eq!(with_const.column(0).iter().copied().collect::<Vec<_>>(), [1.0, 1.0, 1.0]);
+//!
+//! // Python: np.linalg.matrix_rank(X)
+//! assert_eq!(matrix_rank(&with_const)?, 2);
+//! # Ok(())
+//! # }
+//! ```
 
 use nalgebra::DMatrix;
 
 /// Prepend a column of ones, like `statsmodels.api.add_constant(x, prepend=True)`.
+///
+/// Unlike statsmodels (`has_constant="skip"` by default), a column of ones is
+/// always added, even when `x` already contains a constant column. Adding a
+/// second constant makes the design rank deficient.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::DMatrix;
+///
+/// let x = DMatrix::from_row_slice(2, 2, &[10.0, 20.0, 30.0, 40.0]);
+/// let x1 = add_constant(&x);
+/// assert_eq!(x1, DMatrix::from_row_slice(2, 3, &[1.0, 10.0, 20.0, 1.0, 30.0, 40.0]));
+/// ```
 pub fn add_constant(x: &DMatrix<f64>) -> DMatrix<f64> {
     x.clone().insert_column(0, 1.0)
 }
@@ -12,6 +49,21 @@ pub fn add_constant(x: &DMatrix<f64>) -> DMatrix<f64> {
 ///
 /// An empty matrix has rank 0. Returns [`crate::Error::NonFinite`] if `x`
 /// contains NaN or infinite values (numpy fails to compute the SVD there).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tools::matrix_rank;
+/// use nalgebra::DMatrix;
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // The second column is twice the first.
+/// let x = DMatrix::from_column_slice(3, 2, &[1.0, 2.0, 3.0, 2.0, 4.0, 6.0]);
+/// assert_eq!(matrix_rank(&x)?, 1);
+/// assert!(matrix_rank(&DMatrix::from_element(1, 1, f64::NAN)).is_err());
+/// # Ok(())
+/// # }
+/// ```
 pub fn matrix_rank(x: &DMatrix<f64>) -> crate::Result<usize> {
     if x.iter().any(|v| !v.is_finite()) {
         return Err(crate::Error::NonFinite);

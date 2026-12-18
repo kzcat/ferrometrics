@@ -92,6 +92,34 @@ fn pvalue_z(stat: f64, alt: Alternative) -> f64 {
 /// Each sample needs at least 2 finite observations and `value` must be finite.
 /// If the standard error is zero (both samples constant) the statistic is
 /// undefined and an error is returned, where statsmodels returns NaN or `inf`.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::stats::Alternative;
+/// use ferrometrics::stats::weightstats::{UseVar, ttest_ind};
+/// use nalgebra::DVector;
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// let a = DVector::from_vec(vec![5.1, 4.9, 5.6, 5.8, 6.0, 5.2]);
+/// let b = DVector::from_vec(vec![4.1, 4.8, 5.0, 4.4, 4.9, 5.3, 4.6]);
+///
+/// // Python: ttest_ind(a, b, alternative="two-sided", usevar="pooled", value=0)
+/// let pooled = ttest_ind(&a, &b, Alternative::TwoSided, UseVar::Pooled, 0.0)?;
+/// assert!((pooled.statistic - 3.057_979_409).abs() < 1e-8);
+/// assert!((pooled.pvalue - 0.010_891_188).abs() < 1e-8);
+/// assert_eq!(pooled.df, 11.0);
+///
+/// // Python: ttest_ind(a, b, usevar="unequal"), Welch's test
+/// let welch = ttest_ind(&a, &b, Alternative::TwoSided, UseVar::Unequal, 0.0)?;
+/// assert!((welch.df - 10.363_670_600).abs() < 1e-8);
+///
+/// // Python: ttest_ind(a, b, alternative="larger")
+/// let larger = ttest_ind(&a, &b, Alternative::Larger, UseVar::Pooled, 0.0)?;
+/// assert!((larger.pvalue - 0.005_445_594).abs() < 1e-8);
+/// # Ok(())
+/// # }
+/// ```
 pub fn ttest_ind(
     x1: &DVector<f64>,
     x2: &DVector<f64>,
@@ -145,6 +173,29 @@ pub fn ttest_ind(
 /// finite, `ddof` leaves no degrees of freedom (`ddof >= n` of a sample, or
 /// `2 * ddof >= n1 + n2` for the pooled two-sample test), or the variance of the
 /// mean is zero (constant data). statsmodels returns NaN or `inf` in those cases.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::stats::Alternative;
+/// use ferrometrics::stats::weightstats::{UseVar, ztest};
+/// use nalgebra::DVector;
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// let a = DVector::from_vec(vec![5.1, 4.9, 5.6, 5.8, 6.0, 5.2]);
+/// let b = DVector::from_vec(vec![4.1, 4.8, 5.0, 4.4, 4.9, 5.3, 4.6]);
+///
+/// // Python: ztest(a, value=5.0)
+/// let one = ztest(&a, None, 5.0, Alternative::TwoSided, UseVar::Pooled, 1.0)?;
+/// assert!((one.statistic - 2.456_769_075).abs() < 1e-8);
+/// assert!((one.pvalue - 0.014_019_277).abs() < 1e-8);
+///
+/// // Python: ztest(a, b)
+/// let two = ztest(&a, Some(&b), 0.0, Alternative::TwoSided, UseVar::Pooled, 1.0)?;
+/// assert!((two.pvalue - 0.002_228_349).abs() < 1e-8);
+/// # Ok(())
+/// # }
+/// ```
 pub fn ztest(
     x1: &DVector<f64>,
     x2: Option<&DVector<f64>>,

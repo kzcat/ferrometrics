@@ -34,6 +34,38 @@ struct BinaryModel {
 ///
 /// `x` must already contain an intercept column if one is wanted
 /// (see [`crate::tools::add_constant`]).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::discrete::Logit;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: res = sm.Logit(y, sm.add_constant(x)).fit()
+/// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+/// ]);
+/// let res = Logit::new(y, add_constant(&x))?.fit()?;
+/// assert!(res.converged);
+/// assert!((res.params[1] - 0.592_559_521_1).abs() < 1e-7);
+/// assert!((res.bse[1] - 0.316_476_659_6).abs() < 1e-7);
+/// assert!((res.llf - -5.027_135_214_5).abs() < 1e-7);
+/// assert!((res.prsquared - 0.395_614_746_4).abs() < 1e-7);
+/// assert!(res.llr_pvalue < 0.05);
+///
+/// // A constant response (all 0 or all 1) is an error here.
+/// let zeros = DVector::from_element(12, 0.0);
+/// assert!(Logit::new(zeros, add_constant(&x)).is_err());
+/// # Ok(())
+/// # }
+/// ```
+///
+/// If the classes can be separated perfectly the maximum likelihood estimate
+/// does not exist. Fitting still returns `Ok`, as statsmodels does, so check
+/// [`BinaryResults::perfect_separation`] and [`BinaryResults::converged`].
 #[derive(Debug, Clone)]
 pub struct Logit(BinaryModel);
 
@@ -41,6 +73,31 @@ pub struct Logit(BinaryModel);
 ///
 /// `x` must already contain an intercept column if one is wanted
 /// (see [`crate::tools::add_constant`]).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::discrete::Probit;
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: res = sm.Probit(y, sm.add_constant(x)).fit()
+/// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+/// let y = DVector::from_vec(vec![
+///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+/// ]);
+/// let res = Probit::new(y, add_constant(&x))?.fit()?;
+/// assert!((res.params[1] - 0.358_299_387_7).abs() < 1e-7);
+/// assert!((res.bse[1] - 0.174_473_249_3).abs() < 1e-7);
+/// assert!((res.llf - -4.960_575_339_95).abs() < 1e-7);
+///
+/// // Python: res.conf_int(alpha=0.05); normal quantiles
+/// let (lower, upper) = res.conf_int(0.05)?;
+/// assert!(lower[1] < res.params[1] && res.params[1] < upper[1]);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Probit(BinaryModel);
 
@@ -360,7 +417,29 @@ impl BinaryModel {
 
 impl BinaryResults {
     /// Confidence intervals for the parameters, like `conf_int(alpha)`
-    /// (normal quantiles). Returns `(lower, upper)`.
+    /// (normal quantiles). Returns `(lower, upper)`. `alpha` must be strictly
+    /// between 0 and 1.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::Logit;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Logit::new(y, add_constant(&x))?.fit()?;
+    /// // Python: res.conf_int(alpha=0.05)
+    /// let (lower, upper) = res.conf_int(0.05)?;
+    /// let half = 1.959_963_984_540_054 * res.bse[1];
+    /// assert!((upper[1] - lower[1] - 2.0 * half).abs() < 1e-9);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
         crate::validate::check_alpha(alpha)?;
         let q = std_normal().inverse_cdf(1.0 - alpha / 2.0);

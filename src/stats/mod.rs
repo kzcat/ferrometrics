@@ -7,6 +7,37 @@
 //! | [`outliers_influence`] | `statsmodels.stats.outliers_influence` (`variance_inflation_factor`) |
 //! | [`weightstats`] | `statsmodels.stats.weightstats` (`ttest_ind`, `ztest`) |
 //! | [`anova`] | `statsmodels.stats.anova` (`anova_lm` types I, II and III with optional robust covariance, model comparison) |
+//!
+//! Residual diagnostics take the residuals (a `DVector<f64>`) and, where needed,
+//! the design matrix of a fitted model. Tests of means take plain vectors and an
+//! [`Alternative`]. Every test returns a [`crate::Result`]: invalid input (too few
+//! observations, NaN, a missing constant column, ...) is an `Err`.
+//!
+//! ```
+//! use ferrometrics::regression::Ols;
+//! use ferrometrics::stats::diagnostic::het_breuschpagan;
+//! use ferrometrics::stats::stattools::durbin_watson;
+//! use ferrometrics::tools::add_constant;
+//! use nalgebra::{DMatrix, DVector};
+//!
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python:
+//! //   res = sm.OLS(y, X).fit()
+//! //   durbin_watson(res.resid)
+//! //   het_breuschpagan(res.resid, X)
+//! let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+//! let y = DVector::from_vec(vec![
+//!     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+//! ]);
+//! let exog = add_constant(&x);
+//! let res = Ols::new(y, exog.clone())?.fit()?;
+//!
+//! assert!((durbin_watson(&res.resid)? - 3.745_456_521_1).abs() < 1e-9);
+//! let bp = het_breuschpagan(&res.resid, &exog, true)?;
+//! assert!(bp.lm_pvalue > 0.05); // no evidence of heteroskedasticity
+//! # Ok(())
+//! # }
+//! ```
 
 pub mod anova;
 pub mod diagnostic;
@@ -54,7 +85,8 @@ pub(crate) fn t_sf(x: f64, df: f64) -> Result<f64> {
     Ok(dist.sf(x))
 }
 
-/// Alternative hypothesis of a one- or two-sample test.
+/// Alternative hypothesis of a one- or two-sample test, the `alternative`
+/// argument of statsmodels (`"two-sided"`, `"larger"`, `"smaller"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Alternative {

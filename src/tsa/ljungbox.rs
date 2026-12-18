@@ -50,6 +50,40 @@ pub struct LjungBoxResult {
 /// series (statsmodels returns NaN there), an empty lag set (for example the
 /// default lags of a series with fewer than five observations), a lag of 0,
 /// or a lag not smaller than the number of observations.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::tsa::{LjungBoxLags, acorr_ljungbox};
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: acorr_ljungbox(y, lags=[1, 2, 3, 5], boxpierce=True)
+/// # let mut state = 12345_u64;
+/// # let mut noise = move || {
+/// #     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+/// #     (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+/// # };
+/// // `y` is a simulated AR(1) series with 100 observations (the noise generator is hidden).
+/// let mut y = Vec::new();
+/// let mut prev = 0.0;
+/// for _ in 0..100 {
+///     prev = 0.7 * prev + noise();
+///     y.push(prev);
+/// }
+/// let res = acorr_ljungbox(&y, &LjungBoxLags::List(vec![1, 2, 3, 5]), true, 0)?;
+/// assert_eq!(res.lags, [1, 2, 3, 5]);
+/// assert!((res.lb_stat[0] - 48.741_979).abs() < 1e-5);
+/// assert!((res.lb_pvalue[0] - 2.919_501e-12).abs() < 1e-17);
+/// let bp_stat = res.bp_stat.as_ref().expect("boxpierce was requested");
+/// assert!((bp_stat[0] - 47.308_391).abs() < 1e-5);
+///
+/// // For residuals of an ARMA(p, q) model pass `model_df = p + q`. Lags up to
+/// // `model_df` then have a NaN p-value.
+/// let res = acorr_ljungbox(&y, &LjungBoxLags::UpTo(3), false, 1)?;
+/// assert!(res.lb_pvalue[0].is_nan());
+/// assert!(res.lb_pvalue[2].is_finite());
+/// # Ok(())
+/// # }
+/// ```
 pub fn acorr_ljungbox(
     x: &[f64],
     lags: &LjungBoxLags,
