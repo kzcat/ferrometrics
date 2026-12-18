@@ -60,7 +60,11 @@ fn jb(c: &Case) -> Result<Out, Error> {
             clamp_tol(tol * (1.0 + r.jb / 2.0)),
             1e-300,
         )
-        .scalar("skew", r.skew, tol)
+        // Skewness is dimensionless and exactly 0 for n = 2 (and for symmetric
+        // samples), where both sides only carry rounding noise: compare it with
+        // an absolute floor equal to the relative tolerance (seed 20261219 had
+        // 7 such n = 2 cases failing on a relative comparison).
+        .push_abs("skew", [r.skew], tol, tol)
         .scalar("kurtosis", r.kurtosis, tol);
     Ok(o)
 }

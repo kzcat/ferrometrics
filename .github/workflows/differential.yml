@@ -30,21 +30,29 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: astral-sh/setup-uv@v5
+      # Inputs reach the shell through the environment, never by template
+      # substitution into the script, and must be plain integers.
       - name: Pick the seed
         id: seed
+        env:
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+          INPUT_CASES: ${{ github.event.inputs.cases }}
         run: |
-          if [ -n "${{ github.event.inputs.seed }}" ]; then
-            echo "seed=${{ github.event.inputs.seed }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "seed=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-          fi
-          echo "cases=${{ github.event.inputs.cases || '400' }}" >> "$GITHUB_OUTPUT"
+          seed="${INPUT_SEED:-$(date -u +%Y%m%d)}"
+          cases="${INPUT_CASES:-400}"
+          for v in "$seed" "$cases"; do
+            case "$v" in
+              ''|*[!0-9]*) echo "seed and cases must be non-negative integers, got '$v'" >&2; exit 1 ;;
+            esac
+          done
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          echo "cases=$cases" >> "$GITHUB_OUTPUT"
       - name: Generate statsmodels reference data
+        env:
+          SEED: ${{ steps.seed.outputs.seed }}
+          CASES: ${{ steps.seed.outputs.cases }}
         run: |
-          uv run tools/differential/gen.py \
-            --seed "${{ steps.seed.outputs.seed }}" \
-            --cases "${{ steps.seed.outputs.cases }}" \
-            --out "$RUNNER_TEMP/diff"
+          uv run tools/differential/gen.py --seed "$SEED" --cases "$CASES" --out "$RUNNER_TEMP/diff"
       - name: Compare ferrometrics with statsmodels
         env:
           FERROMETRICS_DIFF_DIR: ${{ runner.temp }}/diff

@@ -65,6 +65,14 @@ def build_simple(rng, index, which):
             "meta": {"n": n, "gray": gray}, "divergence": divergence}
 
 
+ZERO_VAR = "rejects a zero variance of the mean, all samples constant (documented)"
+
+
+def constant(x):
+    """All values equal: the exact variance is 0 (statsmodels returns rounding noise)."""
+    return bool(np.ptp(x) == 0)
+
+
 def build_ttest(rng, index):
     n1, n2 = draw_resid_n(rng, 2), draw_resid_n(rng, 2)
     n1, n2 = min(n1, 800), min(n2, 800)
@@ -81,8 +89,9 @@ def build_ttest(rng, index):
         return {"statistic": np.asarray(t), "pvalue": np.asarray(p), "df": np.asarray(df)}
 
     expected, err = run_sm(go)
+    divergence = ZERO_VAR if constant(x1) and constant(x2) else None
     return {"kind": f"ttest_ind-{usevar}-{alt}", "input": inp, "expected": expected, "sm_error": err,
-            "meta": {"n1": n1, "n2": n2}}
+            "meta": {"n1": n1, "n2": n2}, "divergence": divergence}
 
 
 def build_ztest(rng, index):
@@ -107,6 +116,10 @@ def build_ztest(rng, index):
     no_dof = ((not two and ddof >= n1) or (two and usevar == "pooled" and 2 * ddof >= n1 + n2)
               or (two and usevar == "unequal" and (ddof >= n1 or ddof >= n2)))
     divergence = "ztest rejects a ddof that leaves no degrees of freedom (documented)" if no_dof else None
+    if divergence is None and constant(x1) and (not two or constant(x2)):
+        # Every sample is constant, so the variance of the mean is exactly 0. numpy's
+        # two-pass variance leaves rounding noise (z = 1.9e22 for seed 20261219, index 231).
+        divergence = ZERO_VAR
     return {"kind": f"ztest-{'two' if two else 'one'}-{usevar}-{alt}", "input": inp, "expected": expected,
             "sm_error": err, "meta": {"n1": n1}, "divergence": divergence}
 

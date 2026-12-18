@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "gamma",
   "link": {
@@ -256,7 +264,7 @@
  "pseudo_rsquared_cs": 0.27804609010992853,
  "converged": true,
  "iterations": 13,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                   30\nModel:                            GLM   Df Residuals:                       35\nModel Family:                   Gamma   Df Model:                            2\nLink Function:                    Log   Scale:                         0.39493\nMethod:                          IRLS   Log-Likelihood:                -46.787\nDate:                Fri, 18 Dec 2026   Deviance:                       15.331\nTime:                        04:49:28   Pearson chi2:                     13.8\nNo. Iterations:                    13   Pseudo R-squ. (CS):             0.2780\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.3894      0.094      4.156      0.000       0.206       0.573\nx1             0.2846      0.101      2.809      0.005       0.086       0.483\nx2            -0.0704      0.116     -0.607      0.544      -0.298       0.157\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                   30\nModel:                            GLM   Df Residuals:                       35\nModel Family:                   Gamma   Df Model:                            2\nLink Function:                    Log   Scale:                         0.39493\nMethod:                          IRLS   Log-Likelihood:                -46.787\nDate:                Fri, 18 Dec 2026   Deviance:                       15.331\nTime:                        19:32:53   Pearson chi2:                     13.8\nNo. Iterations:                    13   Pseudo R-squ. (CS):             0.2780\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.3894      0.094      4.156      0.000       0.206       0.573\nx1             0.2846      0.101      2.809      0.005       0.086       0.483\nx2            -0.0704      0.116     -0.607      0.544      -0.298       0.157\n==============================================================================",
  "y": [
   1.5183458002943515,
   1.1429246570342335,

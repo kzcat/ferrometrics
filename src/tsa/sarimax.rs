@@ -140,7 +140,7 @@ fn lstsq(x: &DMatrix<f64>, y: &DVector<f64>) -> Result<DVector<f64>> {
     if x.ncols() == 0 {
         return Ok(DVector::zeros(0));
     }
-    let svd = crate::linalg::svd(x);
+    let svd = crate::linalg::svd(x)?;
     let tol = 1e-15 * svd.singular_values.max();
     svd.solve(y, tol).map_err(|e| Error::LinAlg(e.to_string()))
 }
@@ -1376,7 +1376,7 @@ impl Sarimax {
         let cov_params = if k == 0 {
             DMatrix::zeros(0, 0)
         } else {
-            let svd = crate::linalg::svd(&info);
+            let svd = crate::linalg::svd(&info)?;
             let tol = 1e-15 * svd.singular_values.max();
             svd.pseudo_inverse(tol)
                 .map_err(|e| Error::LinAlg(e.to_string()))?

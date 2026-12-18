@@ -406,11 +406,16 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
     // below the tight complex-step fit (E2E_TIGHT: statsmodels' own default fit is up to that far
     // from it on flat likelihoods). Parameters are not compared: a flat likelihood ridge makes
     // them differ while the likelihood agrees.
+    // Near the stationarity or invertibility boundary (`e2e_boundary`, see E2E_BOUNDARY in
+    // tools/differential/models/tsa.py) local optimizers end at different points, so the gap is
+    // reported in the note but not compared.
     let fit = m.fit()?;
     let gap = |reference: f64| ((reference - fit.llf) / reference.abs().max(1.0)).max(0.0);
-    o.push_abs("llf_gap", [gap(c.f64("sm_default_llf"))], 0.0, E2E_LLF);
-    if !c.meta_bool("sm_tight_inconsistent") {
-        o.push_abs("llf_gap_tight", [gap(c.f64("sm_best_llf"))], 0.0, E2E_TIGHT);
+    if !c.meta_bool("e2e_boundary") {
+        o.push_abs("llf_gap", [gap(c.f64("sm_default_llf"))], 0.0, E2E_LLF);
+        if !c.meta_bool("sm_tight_inconsistent") {
+            o.push_abs("llf_gap_tight", [gap(c.f64("sm_best_llf"))], 0.0, E2E_TIGHT);
+        }
     }
     o.notes.push(format!(
         "rust fit llf {} converged {}; statsmodels default llf {} tight llf {}",

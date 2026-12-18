@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "gaussian"
  },
@@ -253,7 +261,7 @@
  "pseudo_rsquared_cs": 0.9999996804001352,
  "converged": true,
  "iterations": 3,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                   30\nModel:                            GLM   Df Residuals:                       34\nModel Family:                Gaussian   Df Model:                            2\nLink Function:               Identity   Scale:                        0.093889\nMethod:                          IRLS   Log-Likelihood:                -7.1721\nDate:                Fri, 18 Dec 2026   Deviance:                       3.1922\nTime:                        04:49:28   Pearson chi2:                     3.19\nNo. Iterations:                     3   Pseudo R-squ. (CS):              1.000\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          1.0274      0.052     19.738      0.000       0.925       1.129\nx1             0.7926      0.055     14.417      0.000       0.685       0.900\nx2            -0.5871      0.063     -9.316      0.000      -0.711      -0.464\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                   30\nModel:                            GLM   Df Residuals:                       34\nModel Family:                Gaussian   Df Model:                            2\nLink Function:               Identity   Scale:                        0.093889\nMethod:                          IRLS   Log-Likelihood:                -7.1721\nDate:                Fri, 18 Dec 2026   Deviance:                       3.1922\nTime:                        19:32:53   Pearson chi2:                     3.19\nNo. Iterations:                     3   Pseudo R-squ. (CS):              1.000\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          1.0274      0.052     19.738      0.000       0.925       1.129\nx1             0.7926      0.055     14.417      0.000       0.685       0.900\nx2            -0.5871      0.063     -9.316      0.000      -0.711      -0.464\n==============================================================================",
  "y": [
   1.0746505401440631,
   0.6509043536524138,

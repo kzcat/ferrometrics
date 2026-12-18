@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "negativebinomial",
   "alpha": 0.5
@@ -1274,7 +1282,7 @@
  "pseudo_rsquared_cs": 0.2403724151839164,
  "converged": true,
  "iterations": 6,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:        NegativeBinomial   Df Model:                            2\nLink Function:                    Log   Scale:                          1.0000\nMethod:                          IRLS   Log-Likelihood:                -393.91\nDate:                Thu, 17 Dec 2026   Deviance:                       228.51\nTime:                        16:30:34   Pearson chi2:                     187.\nNo. Iterations:                     6   Pseudo R-squ. (CS):             0.2404\nCovariance Type:            nonrobust                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.7496      0.074     10.167      0.000       0.605       0.894\nx1             0.3412      0.071      4.797      0.000       0.202       0.481\nx2            -0.3459      0.071     -4.839      0.000      -0.486      -0.206\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:        NegativeBinomial   Df Model:                            2\nLink Function:                    Log   Scale:                          1.0000\nMethod:                          IRLS   Log-Likelihood:                -393.91\nDate:                Thu, 01 Jan 1970   Deviance:                       228.51\nTime:                        00:00:00   Pearson chi2:                     187.\nNo. Iterations:                     6   Pseudo R-squ. (CS):             0.2404\nCovariance Type:            nonrobust                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.7496      0.074     10.167      0.000       0.605       0.894\nx1             0.3412      0.071      4.797      0.000       0.202       0.481\nx2            -0.3459      0.071     -4.839      0.000      -0.486      -0.206\n==============================================================================",
  "y": [
   1.0,
   0.0,

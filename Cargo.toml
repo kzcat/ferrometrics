@@ -1,15 +1,18 @@
 [package]
 name = "ferrometrics"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 # MSRV of the default features. The optional `polars` feature follows polars' own MSRV.
 rust-version = "1.90"
 description = "Statistical models for Rust whose results match Python statsmodels: linear regression, GLM, logit/probit, ANOVA, diagnostics, ARIMA/SARIMAX and patsy-style formulas"
-license = "MIT OR Apache-2.0"
+# Original code is MIT OR Apache-2.0; translated parts of statsmodels, SciPy
+# (BSD-3-Clause) and patsy (BSD-2-Clause) keep their licenses, see NOTICE.
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause AND BSD-2-Clause"
 readme = "README.md"
 repository = "https://github.com/kzcat/ferrometrics"
 documentation = "https://docs.rs/ferrometrics"
-exclude = ["tests/fixtures/", "tools/", ".github/"]
+# Tests need the 9 MB of fixtures in tests/fixtures, so they stay in the repository.
+exclude = ["tests/", "tools/", ".github/"]
 keywords = ["statistics", "regression", "econometrics", "statsmodels", "ols"]
 categories = ["science", "mathematics"]
 

@@ -223,6 +223,38 @@ MODELS = {
 
 
 # ------------------------------------------------------------------ ARIMA / SARIMAX
+def unit_root_distance(params, names, kind):
+    """Smallest |root| - 1 of the full AR (kind "ar") or MA ("ma") lag polynomial,
+    nonseasonal times seasonal, at statsmodels' estimates; inf without such terms."""
+    sign = -1.0 if kind == "ar" else 1.0
+    poly = np.array([1.0])
+    for prefix in (f"{kind}.L", f"{kind}.S.L"):
+        terms = [(int(n[len(prefix):]), float(params[k])) for k, n in enumerate(names)
+                 if n.startswith(prefix) and n[len(prefix):].isdigit()]
+        if terms:
+            factor = np.zeros(1 + max(lag for lag, _ in terms))
+            factor[0] = 1.0
+            for lag, v in terms:
+                factor[lag] = sign * v
+            poly = np.convolve(poly, factor)
+    roots = np.roots(poly[::-1]) if len(poly) > 1 else np.array([])
+    return float(np.min(np.abs(roots)) - 1.0) if roots.size else float("inf")
+
+
+# An AR root this close to the unit circle makes the stationary initialization
+# (a discrete Lyapunov equation) ill-conditioned. Seed 20261219 had 5 strict-layer
+# mismatches, all with |root| - 1 between 1.7e-10 and 4.7e-5; for two of them a
+# 60-digit solution of the Lyapunov equation showed statsmodels' log-likelihood off
+# by 3.9e-5 and 1.2e-5 (relative) and ferrometrics' by 1.8e-7 and 5.8e-10.
+STATIONARY_ILL_CONDITIONED = 1e-4
+# Estimates this close to the stationarity or invertibility boundary sit on a
+# likelihood boundary or ridge, where local optimizers from the same start end at
+# different points (seed 20261219, arima index 311: MA root 1.0029, statsmodels
+# llf -99.01, ferrometrics -102.36). The end-to-end fit is not compared there;
+# tools/differential/findings/README.md (d) tracks it.
+E2E_BOUNDARY = 1e-2
+
+
 def build_sarimax(rng, index, cls):
     from statsmodels.tsa.arima.model import ARIMA
     from statsmodels.tsa.statespace.sarimax import SARIMAX
@@ -318,6 +350,14 @@ def build_sarimax(rng, index, cls):
             # float64 implementation (see DIFFUSE_OBS_ABS in tests/parity_tsa_arima.rs)
             meta["gray"] = True
             meta["diffuse_ill_conditioned"] = True
+        ar_dist = unit_root_distance(holder["params"], names, "ar")
+        ma_dist = unit_root_distance(holder["params"], names, "ma")
+        meta["unit_root_distance"] = {"ar": ar_dist, "ma": ma_dist}
+        if ar_dist < STATIONARY_ILL_CONDITIONED and (cls == "ARIMA" or enforce):
+            meta["gray"] = True
+            meta["stationary_ill_conditioned"] = True
+        if min(ar_dist, ma_dist) < E2E_BOUNDARY:
+            meta["e2e_boundary"] = True
         if float(holder["best"]) - float(holder["default"]) > 0.01 * abs(float(holder["default"])):
             meta["sm_tight_inconsistent"] = True  # the tight refit left the basin of the default fit
     return {"kind": f"{cls.lower()}-{order}x{sorder}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}

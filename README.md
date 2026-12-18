@@ -69,9 +69,19 @@ exponential smoothing, quantile regression, robust (M-estimator) regression.
 - **Randomized differential testing.** `tools/differential/` generates random
   inputs (tiny samples, extreme scales, collinearity, weights, separation,
   short series, random formulas) and compares ferrometrics with statsmodels.
-  The last full run covered 3,000 cases for each of 22 functions and 200 each
-  for ARIMA and SARIMAX; it found and fixed 6 bugs that the parity tests had
-  missed ([findings](tools/differential/findings/README.md)). It runs nightly in CI.
+  It has found and fixed 6 bugs that the parity tests had missed
+  ([findings](tools/differential/findings/README.md)), and runs nightly in CI.
+  Not every case is a strict comparison: on ill-posed inputs (near separation,
+  collinearity at the rank cut-off, likelihood ridges, AR roots at the unit
+  circle) the two libraries legitimately differ, and these "gray" cases are
+  reported but do not fail. Their share is large for some models: in the
+  0.1.1 release run (400 cases for each of 24 functions, seed 20261219, no
+  mismatch) it was 55% for Probit, 38% for Logit, 30% for the White test and
+  22% for GLM, and below 10% elsewhere.
+- **Pinned reference environment.** statsmodels results depend on numpy and
+  SciPy, so the generators pin Python 3.11, statsmodels 0.14.6, numpy 2.4.6,
+  SciPy 1.17.1, pandas 3.1.2 and patsy 1.0.3 (with `uv` lock files), and every
+  fixture records the versions that produced it.
 - **No panics, no silent NaN.** Invalid input (empty data, mismatched shapes,
   `alpha` outside (0, 1), non-positive variances or weights, degenerate fits)
   returns `Err` instead of panicking or returning NaN statistics; `tests/edge_*.rs`
@@ -79,10 +89,11 @@ exponential smoothing, quantile regression, robust (M-estimator) regression.
 
 Where ferrometrics deliberately differs from statsmodels (for example it
 rejects zero WLS weights, for which statsmodels returns `llf = -inf`), the doc
-comment of the item says so. Known open points, such as one unexplained GLM
-HC2 mismatch on a near-collinear design and ARIMA fits that can stop at a
-lower local maximum on short series, are listed in the
-[findings](tools/differential/findings/README.md).
+comment of the item says so. Known open points are tracked as
+[issues](https://github.com/kzcat/ferrometrics/issues), for example ARIMA
+fits that can stop at a lower local maximum on short series
+([#18](https://github.com/kzcat/ferrometrics/issues/18)) and slow OLS with
+many columns ([#20](https://github.com/kzcat/ferrometrics/issues/20)).
 
 ## Requirements
 
@@ -101,5 +112,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.
 
-Parts of the code are translations of statsmodels, patsy and SciPy (BSD
-licensed); their notices are in [NOTICE](NOTICE).
+Parts of the code are translations of statsmodels and SciPy (BSD-3-Clause)
+and patsy (BSD-2-Clause); those parts stay under their licenses, whose notices
+are in [NOTICE](NOTICE). The SPDX expression of the crate is therefore
+`(MIT OR Apache-2.0) AND BSD-3-Clause AND BSD-2-Clause`.

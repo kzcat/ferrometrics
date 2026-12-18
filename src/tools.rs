@@ -68,17 +68,17 @@ pub fn matrix_rank(x: &DMatrix<f64>) -> crate::Result<usize> {
     if x.iter().any(|v| !v.is_finite()) {
         return Err(crate::Error::NonFinite);
     }
-    Ok(matrix_rank_finite(x))
+    matrix_rank_finite(x)
 }
 
 /// [`matrix_rank`] for a matrix already known to be finite.
-fn matrix_rank_finite(x: &DMatrix<f64>) -> usize {
+fn matrix_rank_finite(x: &DMatrix<f64>) -> crate::Result<usize> {
     if x.nrows() == 0 || x.ncols() == 0 {
-        return 0;
+        return Ok(0);
     }
-    let sv = crate::linalg::svd(x).singular_values;
+    let sv = crate::linalg::svd(x)?.singular_values;
     let tol = sv.max() * x.nrows().max(x.ncols()) as f64 * f64::EPSILON;
-    sv.iter().filter(|s| **s > tol).count()
+    Ok(sv.iter().filter(|s| **s > tol).count())
 }
 
 /// Constant detected in a design matrix (statsmodels' `k_constant` and `const_idx`).
@@ -131,8 +131,14 @@ pub(crate) fn detect_constant(x: &DMatrix<f64>) -> ConstantInfo {
         };
     }
     let augmented = x.clone().insert_column(0, 1.0);
+    // A matrix beyond the range of `f64` has no rank to compare; the fit rejects
+    // such a design on its own, so report no implicit constant here.
+    let same_rank = match (matrix_rank_finite(x), matrix_rank_finite(&augmented)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
     ConstantInfo {
-        k_constant: usize::from(matrix_rank_finite(x) == matrix_rank_finite(&augmented)),
+        k_constant: usize::from(same_rank),
         const_idx: None,
     }
 }

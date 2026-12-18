@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "poisson",
   "link": {
@@ -1276,7 +1284,7 @@
  "pseudo_rsquared_cs": 0.4335020994573865,
  "converged": true,
  "iterations": 5,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:                 Poisson   Df Model:                            2\nLink Function:                   Sqrt   Scale:                          1.0000\nMethod:                          IRLS   Log-Likelihood:                -424.33\nDate:                Thu, 17 Dec 2026   Deviance:                       245.43\nTime:                        16:30:36   Pearson chi2:                     231.\nNo. Iterations:                     5   Pseudo R-squ. (CS):             0.4335\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          2.0162      0.038     52.457      0.000       1.941       2.092\nx1             0.3498      0.038      9.134      0.000       0.275       0.425\nx2            -0.1872      0.038     -4.909      0.000      -0.262      -0.112\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      197\nModel Family:                 Poisson   Df Model:                            2\nLink Function:                   Sqrt   Scale:                          1.0000\nMethod:                          IRLS   Log-Likelihood:                -424.33\nDate:                Thu, 01 Jan 1970   Deviance:                       245.43\nTime:                        00:00:00   Pearson chi2:                     231.\nNo. Iterations:                     5   Pseudo R-squ. (CS):             0.4335\nCovariance Type:                  HC0                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          2.0162      0.038     52.457      0.000       1.941       2.092\nx1             0.3498      0.038      9.134      0.000       0.275       0.425\nx2            -0.1872      0.038     -4.909      0.000      -0.262      -0.112\n==============================================================================",
  "y": [
   4.0,
   4.0,

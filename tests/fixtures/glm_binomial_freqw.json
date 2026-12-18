@@ -1,5 +1,13 @@
 {
  "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
  "family": {
   "name": "binomial"
  },
@@ -1273,7 +1281,7 @@
  "pseudo_rsquared_cs": 0.48321649615226214,
  "converged": true,
  "iterations": 4,
- "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      591\nModel Family:                Binomial   Df Model:                            2\nLink Function:                  Logit   Scale:                          1.0000\nMethod:                          IRLS   Log-Likelihood:                -342.47\nDate:                Thu, 17 Dec 2026   Deviance:                       684.95\nTime:                        16:30:35   Pearson chi2:                     586.\nNo. Iterations:                     4   Pseudo R-squ. (CS):             0.4832\nCovariance Type:            nonrobust                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.2414      0.093      2.599      0.009       0.059       0.423\nx1             0.9155      0.106      8.665      0.000       0.708       1.123\nx2            -0.6997      0.100     -7.018      0.000      -0.895      -0.504\n==============================================================================",
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                  200\nModel:                            GLM   Df Residuals:                      591\nModel Family:                Binomial   Df Model:                            2\nLink Function:                  Logit   Scale:                          1.0000\nMethod:                          IRLS   Log-Likelihood:                -342.47\nDate:                Thu, 01 Jan 1970   Deviance:                       684.95\nTime:                        00:00:00   Pearson chi2:                     586.\nNo. Iterations:                     4   Pseudo R-squ. (CS):             0.4832\nCovariance Type:            nonrobust                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          0.2414      0.093      2.599      0.009       0.059       0.423\nx1             0.9155      0.106      8.665      0.000       0.708       1.123\nx2            -0.6997      0.100     -7.018      0.000      -0.895      -0.504\n==============================================================================",
  "y": [
   0.0,
   1.0,

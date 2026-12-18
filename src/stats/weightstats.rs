@@ -40,7 +40,16 @@ pub struct ZTestResult {
 }
 
 /// Sum of squared deviations from the mean.
+/// Sum of squared deviations from the mean. Exactly 0 for a constant sample:
+/// the computed mean of equal values can be off by an ulp, which would leave
+/// rounding noise (numpy's variance does) and turn a zero variance into a
+/// huge test statistic instead of the documented error.
 fn sumsquares(x: &DVector<f64>) -> f64 {
+    if let Some(&first) = x.iter().next()
+        && x.iter().all(|v| *v == first)
+    {
+        return 0.0;
+    }
     let m = x.mean();
     x.iter().map(|v| (v - m).powi(2)).sum()
 }

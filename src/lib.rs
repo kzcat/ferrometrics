@@ -119,10 +119,14 @@
 //!
 //! # Differences from statsmodels
 //!
-//! The numbers agree with statsmodels (relative tolerance 1e-7 in the parity
-//! tests, looser for iterative estimators such as IRLS, maximum likelihood
-//! and ARIMA, where the doc of the test says why). The reference version is
-//! statsmodels 0.14. The API differs in the following ways.
+//! The numbers agree with statsmodels 0.14.6: the parity tests use a relative
+//! tolerance of 1e-7 by default and 1e-8 for GLM and Logit/Probit. A few fields
+//! use a looser bound, each justified next to its constant: those where
+//! statsmodels itself is measurably less accurate (for example the HAC
+//! covariance of the ill-conditioned Longley data or the Tweedie
+//! log-likelihood), and ARIMA/SARIMAX estimates from this crate's own
+//! optimizer, whose likelihood at statsmodels' parameters is checked at 1e-7.
+//! The API differs in the following ways.
 //!
 //! * Where statsmodels returns NaN or infinity for a degenerate input, this
 //!   crate usually returns an [`Error`] (for example a constant series, a
