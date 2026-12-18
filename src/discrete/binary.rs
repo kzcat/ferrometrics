@@ -261,7 +261,7 @@ impl BinaryModel {
     fn fit(&self) -> Result<BinaryResults> {
         let (n, k) = self.x.shape();
         let nobs = n as f64;
-        let svd = self.x.clone().svd(false, false);
+        let svd = crate::linalg::svd(&self.x);
         // numpy.linalg.matrix_rank tolerance.
         let rank_tol = svd.singular_values.max() * n.max(k) as f64 * f64::EPSILON;
         let rank = svd.rank(rank_tol);
