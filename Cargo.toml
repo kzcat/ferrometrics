@@ -21,6 +21,10 @@ thiserror = "2.0.21"
 # Optional: lets formulas read a `polars::prelude::DataFrame`. Off by default.
 polars = { version = "0.55.2", default-features = false, features = ["dtype-categorical"], optional = true }
 
+[package.metadata.docs.rs]
+# Document the optional polars input as well.
+all-features = true
+
 [features]
 default = []
 polars = ["dep:polars"]

@@ -174,7 +174,7 @@ fn sarimax_results_are_finite_for_valid_models() {
 }
 
 // ---------------------------------------------------------------------------
-// Claims from the review that the lead could not reproduce
+// Code-review reports that needed a reproducer
 // ---------------------------------------------------------------------------
 
 /// (a) REPRODUCED. With `enforce_stationarity(false)` every state is burned,
