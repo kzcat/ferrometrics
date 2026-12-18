@@ -21,7 +21,7 @@ pub fn load(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-fn floats(v: &Value) -> Vec<f64> {
+pub fn floats(v: &Value) -> Vec<f64> {
     v.as_array()
         .unwrap()
         .iter()
@@ -102,6 +102,11 @@ fn scale_from(f: &Value) -> Scale {
 
 /// Rebuild the model of a fixture and fit it with the recorded options.
 pub fn fit_fixture(f: &Value) -> GlmResults {
+    try_fit_fixture(f).unwrap()
+}
+
+/// Like [`fit_fixture`], but returns the error of the fit.
+pub fn try_fit_fixture(f: &Value) -> ferrometrics::Result<GlmResults> {
     let rows: Vec<Vec<f64>> = f["x"].as_array().unwrap().iter().map(floats).collect();
     let x = DMatrix::from_row_iterator(rows.len(), rows[0].len(), rows.into_iter().flatten());
     let fam = &f["family"];
@@ -129,14 +134,14 @@ pub fn fit_fixture(f: &Value) -> GlmResults {
     let opts = FitOptions::new()
         .cov_type(cov_type_from(f))
         .scale(scale_from(f));
-    model.fit_with(&opts).unwrap()
+    model.fit_with(&opts)
 }
 
 fn close(g: f64, w: f64, tol: f64) -> bool {
     approx::relative_eq!(g, w, max_relative = tol, epsilon = ABS)
 }
 
-fn check_vec(name: &str, got: &DVector<f64>, want: &Value, tol: f64) {
+pub fn check_vec(name: &str, got: &DVector<f64>, want: &Value, tol: f64) {
     let want = floats(want);
     assert_eq!(got.len(), want.len(), "{name}: length");
     for (i, (g, w)) in got.iter().zip(&want).enumerate() {

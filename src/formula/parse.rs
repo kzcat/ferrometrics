@@ -1,12 +1,28 @@
 //! Formula parser and term algebra, a port of `patsy.parse_formula` and
 //! `patsy.desc`.
 
+use std::collections::HashSet;
+
 use super::pyexpr::{Expr, Tok, parse_expr, pretty_untokenize, tokenize};
 use crate::error::{Error, Result};
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Formula(msg.into()))
 }
+
+/// Most Python tokens in a formula.
+pub(crate) const MAX_FORMULA_TOKENS: usize = 20_000;
+
+/// Deepest nesting of formula parentheses and unary signs, which keeps the
+/// recursive parser and evaluator within the stack.
+pub(crate) const MAX_FORMULA_DEPTH: usize = 64;
+
+/// Most terms a formula side may expand to (`(a + b + ...) ** k` and `*` grow
+/// exponentially).
+pub(crate) const MAX_TERMS: usize = 10_000;
+
+/// Most factors in one term (`a:b:c:...`).
+pub(crate) const MAX_TERM_FACTORS: usize = 16;
 
 /// Formula-level token.
 #[derive(Debug, Clone)]
@@ -22,6 +38,12 @@ const FORMULA_OPS: [&str; 7] = ["~", "+", "-", "*", "/", ":", "**"];
 
 fn formula_tokens(code: &str) -> Result<Vec<FTok>> {
     let toks = tokenize(code)?;
+    if toks.len() > MAX_FORMULA_TOKENS {
+        return err(format!(
+            "the formula has {} tokens, more than the limit of {MAX_FORMULA_TOKENS}",
+            toks.len()
+        ));
+    }
     let mut out = Vec::new();
     let mut i = 0;
     while i < toks.len() {
@@ -98,6 +120,8 @@ fn binary_prec(op: &str) -> Option<u16> {
 struct Parser {
     toks: Vec<FTok>,
     pos: usize,
+    /// Nesting of parentheses and unary signs, see [`MAX_FORMULA_DEPTH`].
+    depth: usize,
 }
 
 impl Parser {
@@ -117,6 +141,18 @@ impl Parser {
     }
 
     fn operand(&mut self) -> Result<Node> {
+        self.depth += 1;
+        if self.depth > MAX_FORMULA_DEPTH {
+            return err(format!(
+                "the formula is nested more than {MAX_FORMULA_DEPTH} levels deep"
+            ));
+        }
+        let out = self.operand_inner();
+        self.depth -= 1;
+        out
+    }
+
+    fn operand_inner(&mut self) -> Result<Node> {
         let Some(tok) = self.toks.get(self.pos).cloned() else {
             return err("formula ends where an operand was expected");
         };
@@ -167,24 +203,45 @@ impl PartialEq for Term {
     }
 }
 
-fn unique(terms: Vec<Term>) -> Vec<Term> {
-    let mut out: Vec<Term> = Vec::new();
-    for t in terms {
-        if !out.contains(&t) {
-            out.push(t);
-        }
-    }
-    out
+/// Order-independent identity of a term.
+fn term_key(t: &Term) -> Vec<usize> {
+    let mut k = t.0.clone();
+    k.sort_unstable();
+    k
 }
 
-fn make_term(factors: impl IntoIterator<Item = usize>) -> Term {
+/// Drop repeated terms (equal as sets of factors), keeping the first of each.
+fn unique(terms: Vec<Term>) -> Vec<Term> {
+    let mut seen: HashSet<Vec<usize>> = HashSet::new();
+    terms
+        .into_iter()
+        .filter(|t| seen.insert(term_key(t)))
+        .collect()
+}
+
+fn make_term(factors: impl IntoIterator<Item = usize>) -> Result<Term> {
     let mut v = Vec::new();
     for f in factors {
         if !v.contains(&f) {
             v.push(f);
+            if v.len() > MAX_TERM_FACTORS {
+                return err(format!(
+                    "a term has more than {MAX_TERM_FACTORS} factors, the limit on the order \
+                     of an interaction"
+                ));
+            }
         }
     }
-    Term(v)
+    Ok(Term(v))
+}
+
+fn check_term_count(n: usize) -> Result<()> {
+    if n > MAX_TERMS {
+        return err(format!(
+            "the formula expands to {n} terms, more than the limit of {MAX_TERMS}"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -219,7 +276,25 @@ impl Evaluator {
         Ok(self.factors.len() - 1)
     }
 
+    /// Evaluate a node. The left spine of binary operators (`a + b + c + ...`)
+    /// is walked with a loop, so a formula with thousands of terms does not
+    /// recurse that deep.
     fn eval(&mut self, node: &Node) -> Result<Inter> {
+        let mut spine: Vec<(&'static str, &Node)> = Vec::new();
+        let mut cur = node;
+        while let Node::Binary(op, l, r) = cur {
+            spine.push((op, r));
+            cur = l;
+        }
+        let mut acc = self.eval_leaf(cur)?;
+        for (op, right) in spine.into_iter().rev() {
+            acc = self.apply(op, acc, right)?;
+            check_term_count(acc.terms.len())?;
+        }
+        Ok(acc)
+    }
+
+    fn eval_leaf(&mut self, node: &Node) -> Result<Inter> {
         match node {
             Node::Zero => Ok(Inter::new(false, true, vec![])),
             Node::One => Ok(Inter::new(true, false, vec![])),
@@ -234,9 +309,15 @@ impl Evaluator {
                 Node::One => Ok(Inter::new(false, true, vec![])),
                 _ => err("unary minus can only be applied to 1 or 0"),
             },
-            Node::Binary("+", l, r) => {
-                let left = self.eval(l)?;
-                if matches!(**r, Node::Zero) {
+            Node::Binary(..) => self.eval(node),
+        }
+    }
+
+    /// `left op right`, where `left` is already evaluated.
+    fn apply(&mut self, op: &str, left: Inter, r: &Node) -> Result<Inter> {
+        match op {
+            "+" => {
+                if matches!(r, Node::Zero) {
                     return Ok(Inter::new(false, true, left.terms));
                 }
                 let right = self.eval(r)?;
@@ -247,18 +328,18 @@ impl Evaluator {
                     Inter::new(left.intercept, left.intercept_removed, terms)
                 })
             }
-            Node::Binary("-", l, r) => {
-                let left = self.eval(l)?;
-                match **r {
+            "-" => {
+                match r {
                     Node::Zero => return Ok(Inter::new(true, false, left.terms)),
                     Node::One => return Ok(Inter::new(false, true, left.terms)),
                     _ => {}
                 }
                 let right = self.eval(r)?;
+                let removed: HashSet<Vec<usize>> = right.terms.iter().map(term_key).collect();
                 let terms: Vec<Term> = left
                     .terms
                     .iter()
-                    .filter(|t| !right.terms.contains(t))
+                    .filter(|t| !removed.contains(&term_key(t)))
                     .cloned()
                     .collect();
                 Ok(if right.intercept {
@@ -267,33 +348,32 @@ impl Evaluator {
                     Inter::new(left.intercept, left.intercept_removed, terms)
                 })
             }
-            Node::Binary("*", l, r) => {
-                let (left, right) = (self.eval(l)?, self.eval(r)?);
+            "*" => {
+                let right = self.eval(r)?;
                 let inter = interaction(&left, &right)?;
                 let terms = [left.terms, right.terms, inter.terms].concat();
                 Ok(Inter::new(false, false, terms))
             }
-            Node::Binary("/", l, r) => {
-                let (left, right) = (self.eval(l)?, self.eval(r)?);
+            "/" => {
+                let right = self.eval(r)?;
                 check_interactable(&left)?;
                 let combined = Inter::new(
                     false,
                     false,
                     vec![make_term(
                         left.terms.iter().flat_map(|t| t.0.iter().copied()),
-                    )],
+                    )?],
                 );
                 let inter = interaction(&combined, &right)?;
                 Ok(Inter::new(false, false, [left.terms, inter.terms].concat()))
             }
-            Node::Binary(":", l, r) => {
-                let (left, right) = (self.eval(l)?, self.eval(r)?);
+            ":" => {
+                let right = self.eval(r)?;
                 interaction(&left, &right)
             }
-            Node::Binary("**", l, r) => {
-                let left = self.eval(l)?;
+            "**" => {
                 check_interactable(&left)?;
-                let power = match &**r {
+                let power = match r {
                     Node::One => 1,
                     Node::Number(n) => n.parse::<i64>().unwrap_or(-1),
                     _ => -1,
@@ -303,14 +383,16 @@ impl Evaluator {
                 }
                 let mut all = left.terms.clone();
                 let mut big = left.clone();
+                // Powers beyond the number of terms add nothing new.
                 let power = (power as usize).min(left.terms.len());
                 for _ in 1..power {
                     big = interaction(&left, &big)?;
                     all.extend(big.terms.iter().cloned());
+                    check_term_count(all.len())?;
                 }
                 Ok(Inter::new(false, false, all))
             }
-            Node::Binary(op, ..) => err(format!("operator '{op}' is not supported")),
+            other => err(format!("operator '{other}' is not supported")),
         }
     }
 }
@@ -326,10 +408,12 @@ fn check_interactable(e: &Inter) -> Result<()> {
 fn interaction(l: &Inter, r: &Inter) -> Result<Inter> {
     check_interactable(l)?;
     check_interactable(r)?;
+    // Check the size before building the product.
+    check_term_count(l.terms.len().saturating_mul(r.terms.len()))?;
     let mut terms = Vec::new();
     for a in &l.terms {
         for b in &r.terms {
-            terms.push(make_term(a.0.iter().chain(&b.0).copied()));
+            terms.push(make_term(a.0.iter().chain(&b.0).copied())?);
         }
     }
     Ok(Inter::new(false, false, terms))
@@ -357,7 +441,11 @@ pub(crate) fn parse_formula(formula: &str) -> Result<ModelDesc> {
         None => (None, toks),
     };
     let parse_side = |toks: Vec<FTok>| -> Result<Node> {
-        let mut p = Parser { toks, pos: 0 };
+        let mut p = Parser {
+            toks,
+            pos: 0,
+            depth: 0,
+        };
         if p.toks.is_empty() {
             // patsy: an empty side is an empty formula, which has an intercept only.
             return Ok(Node::One);

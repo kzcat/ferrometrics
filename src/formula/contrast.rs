@@ -240,9 +240,18 @@ impl Contrast {
     }
 }
 
+/// Most levels of a `Poly` contrast: it orthogonalises an `n x n` matrix (`O(n^3)`),
+/// and powers of the scores overflow long before this size.
+const MAX_POLY_LEVELS: usize = 500;
+
 /// `patsy.contrasts.Poly._code_either`.
 fn poly(levels: &Levels, scores: Option<&[f64]>, intercept: bool) -> Result<ContrastMatrix> {
     let n = levels.len();
+    if n > MAX_POLY_LEVELS {
+        return err(format!(
+            "a Poly contrast has {n} levels, more than the limit of {MAX_POLY_LEVELS}"
+        ));
+    }
     let mut scores: Vec<f64> = match scores {
         Some(s) => s.to_vec(),
         None => (0..n).map(|i| i as f64).collect(),

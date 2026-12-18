@@ -20,22 +20,30 @@ const PINV_RCOND: f64 = 1e-15;
 /// How the dispersion (`scale`) is estimated, the `scale=` argument of
 /// `GLM.fit` in statsmodels.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub enum Scale {
     /// `scale=None`: 1 for Binomial, Poisson and Negative Binomial, the
     /// Pearson estimate otherwise.
     #[default]
     Default,
-    /// `scale='X2'`: Pearson chi-squared divided by `df_resid`.
+    /// `scale='X2'`: Pearson chi-squared divided by `df_resid`. Fitting returns
+    /// an error if `df_resid` is not positive or the estimate is not finite and
+    /// positive (for example for a perfect fit).
     X2,
-    /// `scale='dev'`: deviance divided by `df_resid`.
+    /// `scale='dev'`: deviance divided by `df_resid`, with the same checks as
+    /// [`Scale::X2`].
     Dev,
-    /// A fixed value, `scale=2.5`.
+    /// A fixed value, `scale=2.5`. It must be finite and positive.
     Fixed(f64),
 }
 
 /// Options of [`Glm::fit_with`], mirroring the `scale=` and `cov_type=` arguments
 /// of `GLM.fit`.
+///
+/// The struct is `#[non_exhaustive]` so that options such as `maxiter` can be
+/// added later: start from [`FitOptions::new`] and use the builder methods.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct FitOptions {
     /// Covariance estimator for `params` (default: non-robust).
     pub cov_type: CovType,
@@ -84,15 +92,25 @@ pub struct Glm {
 }
 
 /// Fitted GLM. Field names follow `GLMResults` in statsmodels.
+///
+/// A successful fit has finite `params`, `bse`, `cov_params`,
+/// `normalized_cov_params`, `fittedvalues`, `scale`, `deviance`,
+/// `null_deviance` and `pearson_chi2`. The exceptions, where statsmodels returns
+/// the same non-finite numbers for valid input, are documented on `tvalues`,
+/// `pvalues` and `llf`.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GlmResults {
     /// Estimated coefficients.
     pub params: DVector<f64>,
     /// Standard errors of `params` (robust if a robust `cov_type` was requested).
     pub bse: DVector<f64>,
     /// `params / bse` (z statistics; statsmodels uses the normal distribution for GLM).
+    /// NaN or infinite where `bse` is zero (for example a column of zeros), as in
+    /// statsmodels.
     pub tvalues: DVector<f64>,
-    /// Two-sided p-values from the standard normal distribution.
+    /// Two-sided p-values from the standard normal distribution. NaN where
+    /// `tvalues` is NaN.
     pub pvalues: DVector<f64>,
     /// Covariance matrix of `params`: `normalized_cov_params * scale`, or the
     /// robust sandwich estimate for a robust `cov_type`.
@@ -121,18 +139,23 @@ pub struct GlmResults {
     /// Log-likelihood. For a Gaussian family with identity link this is the
     /// concentrated log-likelihood, as in statsmodels. NaN for a Tweedie family
     /// with `var_power` outside `[1, 2]` unless `eql` is set (statsmodels has no
-    /// exact likelihood there).
+    /// exact likelihood there), and infinite for the Tweedie EQL likelihood at
+    /// `y = 0`. The exact Tweedie likelihood is also NaN where its series does not
+    /// converge. For every other family fitting returns an error instead of a
+    /// non-finite log-likelihood. Observations with a zero weight add nothing to it.
     pub llf: f64,
-    /// Log-likelihood of the intercept-only model, evaluated at the estimated `scale`.
+    /// Log-likelihood of the intercept-only model, evaluated at the estimated
+    /// `scale`. Non-finite in the same cases as `llf`.
     pub llnull: f64,
-    /// Akaike information criterion: `-2 llf + 2 (df_model + 1)`.
+    /// Akaike information criterion: `-2 llf + 2 (df_model + 1)`. Non-finite
+    /// where `llf` is.
     pub aic: f64,
     /// What `res.bic` returns in statsmodels 0.14: the deviance based
     /// definition, identical to [`GlmResults::bic_deviance`].
     pub bic: f64,
     /// `deviance - df_resid * ln(wnobs)`.
     pub bic_deviance: f64,
-    /// `-2 llf + (df_model + 1) ln(wnobs)`.
+    /// `-2 llf + (df_model + 1) ln(wnobs)`. Non-finite where `llf` is.
     pub bic_llf: f64,
     /// Whether the IRLS convergence criterion was met within the iteration limit.
     pub converged: bool,
@@ -223,39 +246,45 @@ impl Glm {
     }
 
     /// Use a non-default link, validated against the family like statsmodels does.
+    ///
+    /// Also rejects a [`Link::Power`] with a non-finite or zero exponent and a
+    /// [`Link::NegativeBinomial`] whose `alpha` is not finite and positive.
     pub fn link(mut self, link: Link) -> Result<Self> {
+        link.validate()?;
         self.family.check_link(link)?;
         self.link = link;
         Ok(self)
     }
 
-    fn check_len(&self, v: &DVector<f64>) -> Result<()> {
+    /// One value per observation, all finite.
+    fn check_len(&self, name: &str, v: &DVector<f64>) -> Result<()> {
         if v.len() != self.y.len() {
             return Err(Error::DimensionMismatch {
                 y: self.y.len(),
                 x: v.len(),
             });
         }
-        if v.iter().any(|a| !a.is_finite()) {
-            return Err(Error::NonFinite);
-        }
-        Ok(())
+        crate::validate::check_finite(name, v.as_slice())
     }
 
-    /// Add an offset to the linear predictor (`offset=` in statsmodels).
+    /// Add an offset to the linear predictor (`offset=` in statsmodels). It needs
+    /// one finite value per observation.
     pub fn offset(mut self, offset: DVector<f64>) -> Result<Self> {
-        self.check_len(&offset)?;
+        self.check_len("offset", &offset)?;
         self.offset = Some(offset);
         Ok(self)
     }
 
     /// Add `ln(exposure)` to the linear predictor (`exposure=` in statsmodels).
-    /// Requires the log link (checked when fitting) and positive exposures.
-    /// It is added to any `offset`.
+    /// Requires the log link (checked when fitting) and one finite, positive value
+    /// per observation. It is added to any `offset`.
     pub fn exposure(mut self, exposure: &DVector<f64>) -> Result<Self> {
-        self.check_len(exposure)?;
-        if exposure.iter().any(|e| *e <= 0.0) {
-            return Err(Error::InvalidInput("exposure must be positive".into()));
+        self.check_len("exposure", exposure)?;
+        if let Some(i) = exposure.iter().position(|e| *e <= 0.0) {
+            return Err(Error::InvalidInput(format!(
+                "exposure must be positive, but exposure[{i}] is {}",
+                exposure[i]
+            )));
         }
         self.log_exposure = Some(exposure.map(f64::ln));
         Ok(self)
@@ -263,9 +292,11 @@ impl Glm {
 
     /// Frequency weights (`freq_weights=` in statsmodels): each row counts
     /// `w_i` times in the likelihood, in `nobs` degrees of freedom and in the
-    /// covariance matrix.
+    /// covariance matrix. Weights must be finite and non-negative, and at least
+    /// one must be positive (checked when fitting). A zero weight removes the
+    /// observation from the fit.
     pub fn freq_weights(mut self, weights: DVector<f64>) -> Result<Self> {
-        self.check_len(&weights)?;
+        self.check_len("freq_weights", &weights)?;
         if weights.iter().any(|w| *w < 0.0) {
             return Err(Error::InvalidInput(
                 "freq_weights must be non-negative".into(),
@@ -276,9 +307,10 @@ impl Glm {
     }
 
     /// Variance (analytic) weights (`var_weights=` in statsmodels): row `i` has
-    /// variance `scale * V(mu_i) / w_i`.
+    /// variance `scale * V(mu_i) / w_i`. Weights must be finite and non-negative.
+    /// A zero weight removes the observation from the fit.
     pub fn var_weights(mut self, weights: DVector<f64>) -> Result<Self> {
-        self.check_len(&weights)?;
+        self.check_len("var_weights", &weights)?;
         if weights.iter().any(|w| *w < 0.0) {
             return Err(Error::InvalidInput(
                 "var_weights must be non-negative".into(),
@@ -310,6 +342,24 @@ impl Glm {
 
     /// Fit by IRLS with the given `scale` and `cov_type`, like
     /// `GLM.fit(scale=..., cov_type=...)`.
+    ///
+    /// Returns an error instead of non-finite results when
+    ///
+    /// * the weights have no positive sum;
+    /// * `scale` is [`Scale::Fixed`] with a value that is not finite and positive;
+    /// * the scale is estimated (`X2`, `dev`, or the default of the Gamma, Gaussian,
+    ///   inverse Gaussian and Tweedie families) but `df_resid` is not positive or
+    ///   the estimate is not finite and positive (statsmodels returns `inf`, `nan`
+    ///   or 0 there);
+    /// * the log-likelihood is not finite, except for the Tweedie cases documented
+    ///   on [`GlmResults::llf`];
+    /// * a variance of the covariance matrix is negative (statsmodels returns NaN
+    ///   standard errors; this happens with the uniform HAC kernel and a window
+    ///   close to `nobs`);
+    /// * a coefficient, covariance or fitted value is not finite.
+    ///
+    /// For the robust covariance types observations with a zero weight are left
+    /// out of the sums (statsmodels returns NaN, see [`CovType`]).
     pub fn fit_with(&self, opts: &FitOptions) -> Result<GlmResults> {
         let n = self.y.len();
         if self.log_exposure.is_some() && self.link != Link::Log {
@@ -317,10 +367,8 @@ impl Glm {
                 "exposure can only be used with the log link function".into(),
             ));
         }
-        if let Scale::Fixed(s) = opts.scale
-            && !(s.is_finite() && s > 0.0)
-        {
-            return Err(Error::InvalidInput("scale must be positive".into()));
+        if let Scale::Fixed(s) = opts.scale {
+            crate::validate::check_positive("scale", s)?;
         }
         let svd = self.x.clone().svd(false, false);
         let max_sv = svd.singular_values.max();
@@ -331,17 +379,31 @@ impl Glm {
             return Err(Error::InsufficientObservations { nobs: n, rank });
         }
         let wnobs = self.freq_weights.sum();
+        let iw = self.iweights();
+        if !(wnobs > 0.0 && wnobs.is_finite() && iw.sum() > 0.0 && iw.sum().is_finite()) {
+            return Err(Error::InvalidInput(
+                "the weights need a finite, positive sum: all freq_weights * var_weights \
+                 are zero or the weights overflow"
+                    .into(),
+            ));
+        }
         let df_model = rank as f64 - 1.0;
         let df_resid = wnobs - df_model - 1.0;
+        if self.estimates_scale(opts.scale) && df_resid <= 0.0 {
+            return Err(Error::InvalidInput(format!(
+                "the scale cannot be estimated: df_resid = {df_resid} is not positive \
+                 (weighted nobs {wnobs}, rank {rank})"
+            )));
+        }
         let offset = self.offset_exposure().unwrap_or_else(|| DVector::zeros(n));
 
-        let fit = self.irls(&self.x, &offset, None, df_resid, opts.scale)?;
+        let fit = self.irls(&self.x, &offset, None, df_resid, opts.scale, true)?;
         let mu = &fit.mu;
         let nobs = n as f64;
-        let iw = self.iweights();
 
         let deviance = self.deviance_of(mu);
-        let pearson_chi2 = (0..n)
+        let pearson_chi2 = self
+            .active_rows()
             .map(|i| {
                 (self.y[i] - mu[i]).powi(2) / self.family.variance(mu[i]) * iw[i] * self.n_trials[i]
             })
@@ -353,7 +415,7 @@ impl Glm {
 
         let llf_scale = if self.family == Family::Gaussian && self.link.is_identity() {
             // Concentrated Gaussian log-likelihood (scale profiled out).
-            (0..n)
+            self.active_rows()
                 .map(|i| (self.y[i] - mu[i]).powi(2) * iw[i])
                 .sum::<f64>()
                 / wnobs
@@ -371,12 +433,21 @@ impl Glm {
             CovType::NonRobust => &fit.normalized_cov_params * fit.scale,
             robust => self.robust_cov(mu, fit.scale, robust)?,
         };
+        if let Some(i) = cov_params.diagonal().iter().position(|v| *v < 0.0) {
+            // statsmodels takes the square root and returns NaN standard errors.
+            return Err(Error::LinAlg(format!(
+                "the {} covariance matrix has a negative variance for parameter {i}; \
+                 a HAC estimate with the uniform kernel is not positive semi-definite, \
+                 so use the Bartlett kernel or a shorter window",
+                opts.cov_type.name()
+            )));
+        }
         let bse = cov_params.diagonal().map(f64::sqrt);
         let tvalues = fit.params.component_div(&bse);
         let normal = Normal::new(0.0, 1.0).map_err(|e| Error::LinAlg(e.to_string()))?;
         let pvalues = tvalues.map(|z| 2.0 * normal.cdf(-z.abs()));
 
-        Ok(GlmResults {
+        let results = GlmResults {
             params: fit.params,
             bse,
             tvalues,
@@ -405,7 +476,54 @@ impl Glm {
             cov_type: opts.cov_type,
             endog_name: self.names.endog.clone(),
             exog_names: self.names.exog.clone(),
-        })
+        };
+        self.check_results(&results)?;
+        Ok(results)
+    }
+
+    /// Reject non-finite estimates that statsmodels would return as `nan`/`inf`
+    /// for input that cannot give a meaningful model.
+    fn check_results(&self, r: &GlmResults) -> Result<()> {
+        let finite = |name: &str, values: &[f64]| {
+            if values.iter().all(|v| v.is_finite()) {
+                Ok(())
+            } else {
+                Err(Error::LinAlg(format!(
+                    "{name} is not finite; the model is degenerate or numerically unstable"
+                )))
+            }
+        };
+        finite("params", r.params.as_slice())?;
+        finite("bse", r.bse.as_slice())?;
+        finite("cov_params", r.cov_params.as_slice())?;
+        finite("normalized_cov_params", r.normalized_cov_params.as_slice())?;
+        finite("fittedvalues", r.fittedvalues.as_slice())?;
+        finite("scale", &[r.scale])?;
+        finite("deviance", &[r.deviance])?;
+        finite("null_deviance", &[r.null_deviance])?;
+        finite("pearson_chi2", &[r.pearson_chi2])?;
+        // statsmodels documents NaN (var_power outside [1, 2]) and infinite (EQL at
+        // y = 0) log-likelihoods for the Tweedie family only.
+        if !matches!(self.family, Family::Tweedie { .. }) {
+            finite("llf", &[r.llf])?;
+            finite("llnull", &[r.llnull])?;
+        }
+        Ok(())
+    }
+
+    /// Whether the scale is estimated from the residuals (rather than fixed).
+    fn estimates_scale(&self, scale: Scale) -> bool {
+        match scale {
+            Scale::Default => !self.family.fixed_scale(),
+            Scale::X2 | Scale::Dev => true,
+            Scale::Fixed(_) => false,
+        }
+    }
+
+    /// Rows with a positive weight (`freq_weights * var_weights`). The others
+    /// contribute nothing to sums over observations.
+    fn active_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.y.len()).filter(|&i| self.freq_weights[i] * self.var_weights[i] != 0.0)
     }
 
     /// Unscaled deviance for a given mean vector.
@@ -415,7 +533,7 @@ impl Glm {
 
     /// `sum(freq_weights * var_weights * unit_deviance) / scale`.
     fn scaled_deviance(&self, mu: &DVector<f64>, scale: f64) -> f64 {
-        (0..self.y.len())
+        self.active_rows()
             .map(|i| {
                 self.family
                     .unit_deviance(self.y[i], mu[i], self.n_trials[i])
@@ -427,8 +545,13 @@ impl Glm {
     }
 
     /// `sum(freq_weights * loglike_obs)`.
+    ///
+    /// An observation with `var_weights == 0` has infinite variance, and the
+    /// Gaussian, Gamma and inverse Gaussian densities are then `-inf` or NaN in
+    /// statsmodels. It contributes 0 here, which is also what statsmodels gives for
+    /// the families where the term is finite. The same holds for `freq_weights == 0`.
     fn loglike_of(&self, mu: &DVector<f64>, scale: f64) -> f64 {
-        (0..self.y.len())
+        self.active_rows()
             .map(|i| {
                 self.family.loglike_obs(
                     self.y[i],
@@ -452,7 +575,16 @@ impl Glm {
         };
         let ones = DMatrix::from_element(n, 1, 1.0);
         let start = DVector::from_element(1, self.link.link(self.y.mean()));
-        let fit = self.irls(&ones, &offset, Some(start), wnobs - 1.0, Scale::Default)?;
+        // The scale only enters the convergence test of this auxiliary fit, so a
+        // degenerate estimate is not an error here.
+        let fit = self.irls(
+            &ones,
+            &offset,
+            Some(start),
+            wnobs - 1.0,
+            Scale::Default,
+            false,
+        )?;
         Ok(fit.mu)
     }
 
@@ -460,7 +592,7 @@ impl Glm {
     fn estimate_scale(&self, mu: &DVector<f64>, df_resid: f64, scale: Scale) -> f64 {
         let x2 = || {
             let iw = self.iweights();
-            (0..self.y.len())
+            self.active_rows()
                 .map(|i| (self.y[i] - mu[i]).powi(2) * iw[i] / self.family.variance(mu[i]))
                 .sum::<f64>()
                 / df_resid
@@ -473,7 +605,28 @@ impl Glm {
         }
     }
 
+    /// [`Glm::estimate_scale`], rejecting an estimated scale that is not finite
+    /// and positive when `strict`.
+    fn checked_scale(
+        &self,
+        mu: &DVector<f64>,
+        df_resid: f64,
+        scale_type: Scale,
+        strict: bool,
+    ) -> Result<f64> {
+        let scale = self.estimate_scale(mu, df_resid, scale_type);
+        if strict && self.estimates_scale(scale_type) && !(scale.is_finite() && scale > 0.0) {
+            return Err(Error::InvalidInput(format!(
+                "the estimated scale is {scale}, which is not finite and positive \
+                 (a perfect fit or a degenerate model); pass Scale::Fixed to set it"
+            )));
+        }
+        Ok(scale)
+    }
+
     /// Iteratively reweighted least squares, following `GLM._fit_irls`.
+    ///
+    /// `strict` makes a non-positive or non-finite estimated scale an error.
     fn irls(
         &self,
         x: &DMatrix<f64>,
@@ -481,6 +634,7 @@ impl Glm {
         start_params: Option<DVector<f64>>,
         df_resid: f64,
         scale_type: Scale,
+        strict: bool,
     ) -> Result<IrlsFit> {
         let (n, k) = x.shape();
         let iw = self.iweights();
@@ -497,7 +651,7 @@ impl Glm {
                 mu = lin_pred.map(|e| self.link.inverse(e));
             }
         }
-        let mut scale = self.estimate_scale(&mu, df_resid, scale_type);
+        let mut scale = self.checked_scale(&mu, df_resid, scale_type, strict)?;
         let dev0 = self.scaled_deviance(&mu, scale);
         if dev0.is_nan() {
             return Err(Error::InvalidInput(
@@ -512,11 +666,21 @@ impl Glm {
         let mut normalized_cov_params = DMatrix::zeros(k, k);
         for iteration in 0..MAXITER {
             iterations = iteration + 1;
+            // A zero-weight row has zero weight and a zero working response.
+            let weight = |i: usize| iw[i] * self.n_trials[i];
             let sqrt_w = DVector::from_fn(n, |i, _| {
-                (iw[i] * self.n_trials[i] * self.family.weights(self.link, mu[i])).sqrt()
+                if weight(i) == 0.0 {
+                    0.0
+                } else {
+                    (weight(i) * self.family.weights(self.link, mu[i])).sqrt()
+                }
             });
             let z = DVector::from_fn(n, |i, _| {
-                lin_pred[i] + self.link.deriv(mu[i]) * (self.y[i] - mu[i]) - offset[i]
+                if weight(i) == 0.0 {
+                    0.0
+                } else {
+                    lin_pred[i] + self.link.deriv(mu[i]) * (self.y[i] - mu[i]) - offset[i]
+                }
             });
             let mut xw = x.clone();
             for (i, mut row) in xw.row_iter_mut().enumerate() {
@@ -541,7 +705,7 @@ impl Glm {
             // statsmodels records the deviance with the scale of the previous
             // iterate and only then re-estimates the scale.
             let dev = self.scaled_deviance(&mu, scale);
-            scale = self.estimate_scale(&mu, df_resid, scale_type);
+            scale = self.checked_scale(&mu, df_resid, scale_type, strict)?;
             let done = (dev - dev_prev).abs() <= TOL;
             dev_prev = dev;
             if done {
@@ -576,6 +740,12 @@ impl GlmResults {
     /// Returns `(lower, upper)`.
     pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
         crate::validate::check_alpha(alpha)?;
+        if self.bse.len() != self.params.len() {
+            return Err(Error::DimensionMismatch {
+                y: self.params.len(),
+                x: self.bse.len(),
+            });
+        }
         let normal = Normal::new(0.0, 1.0).map_err(|e| Error::LinAlg(e.to_string()))?;
         let q = normal.inverse_cdf(1.0 - alpha / 2.0);
         let half = &self.bse * q;
@@ -583,7 +753,8 @@ impl GlmResults {
     }
 
     /// Pseudo R-squared, `pseudo_rsquared(kind)` in statsmodels: Cox-Snell
-    /// (`"cs"`, the default there) or McFadden (`"mcf"`).
+    /// (`"cs"`, the default there) or McFadden (`"mcf"`). NaN where `llf` is NaN
+    /// (see [`GlmResults::llf`]); any other `kind` is an error.
     pub fn pseudo_rsquared(&self, kind: &str) -> Result<f64> {
         match kind {
             "cs" => Ok(1.0 - ((self.llnull - self.llf) * (2.0 / self.nobs)).exp()),

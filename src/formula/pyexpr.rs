@@ -5,6 +5,7 @@
 //! parentheses, `np.log`, `np.exp`, `np.sqrt`, `I(...)`, `C(...)` with contrasts and
 //! levels, the stateful transforms `center`, `standardize` and `scale`, and `Q(...)`.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use super::contrast::{Contrast, Levels, Lit};
@@ -14,6 +15,15 @@ use crate::error::{Error, Result};
 fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Formula(msg.into()))
 }
+
+/// Deepest nesting of parentheses, brackets, calls and unary signs inside one
+/// operand. Deeper input is rejected so that parsing and evaluation cannot
+/// overflow the stack.
+pub(crate) const MAX_EXPR_DEPTH: usize = 64;
+
+/// Most syntax nodes (numbers, names, strings, operators and calls) in one
+/// operand, for the same reason.
+pub(crate) const MAX_EXPR_NODES: usize = 1_000;
 
 /// A Python token (only the kinds that matter for patsy's spacing rules).
 #[derive(Debug, Clone, PartialEq)]
@@ -216,9 +226,37 @@ fn decode_str(tok: &str) -> String {
 struct P<'a> {
     toks: &'a [Tok],
     pos: usize,
+    /// Current nesting depth, see [`MAX_EXPR_DEPTH`].
+    depth: usize,
+    /// Nodes created so far, see [`MAX_EXPR_NODES`].
+    nodes: usize,
 }
 
 impl P<'_> {
+    /// Count a new syntax node.
+    fn node(&mut self) -> Result<()> {
+        self.nodes += 1;
+        if self.nodes > MAX_EXPR_NODES {
+            return err(format!(
+                "the expression has more than {MAX_EXPR_NODES} elements"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Go one level deeper, run `f`, and come back.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.depth += 1;
+        if self.depth > MAX_EXPR_DEPTH {
+            return err(format!(
+                "the expression is nested more than {MAX_EXPR_DEPTH} levels deep"
+            ));
+        }
+        let out = f(self);
+        self.depth -= 1;
+        out
+    }
+
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos)
     }
@@ -233,6 +271,10 @@ impl P<'_> {
     }
 
     fn expr(&mut self) -> Result<Expr> {
+        self.nested(Self::expr_inner)
+    }
+
+    fn expr_inner(&mut self) -> Result<Expr> {
         let mut lhs = self.term()?;
         loop {
             let op = if self.eat_op("+") {
@@ -242,6 +284,7 @@ impl P<'_> {
             } else {
                 return Ok(lhs);
             };
+            self.node()?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(self.term()?));
         }
     }
@@ -256,24 +299,30 @@ impl P<'_> {
             } else {
                 return Ok(lhs);
             };
+            self.node()?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(self.unary()?));
         }
     }
 
     fn unary(&mut self) -> Result<Expr> {
-        if self.eat_op("-") {
-            Ok(Expr::Neg(Box::new(self.unary()?)))
-        } else if self.eat_op("+") {
-            Ok(Expr::Pos(Box::new(self.unary()?)))
-        } else {
-            self.power()
-        }
+        self.nested(|p| {
+            if p.eat_op("-") {
+                p.node()?;
+                Ok(Expr::Neg(Box::new(p.unary()?)))
+            } else if p.eat_op("+") {
+                p.node()?;
+                Ok(Expr::Pos(Box::new(p.unary()?)))
+            } else {
+                p.power()
+            }
+        })
     }
 
     fn power(&mut self) -> Result<Expr> {
         let base = self.atom()?;
         if self.eat_op("**") {
             // Right associative, and the exponent may carry a unary sign.
+            self.node()?;
             let exp = self.unary()?;
             Ok(Expr::Bin(BinOp::Pow, Box::new(base), Box::new(exp)))
         } else {
@@ -286,6 +335,7 @@ impl P<'_> {
             return err("unexpected end of expression");
         };
         self.pos += 1;
+        self.node()?;
         match tok {
             Tok::Number(s) => {
                 let value: f64 = s
@@ -385,7 +435,12 @@ impl P<'_> {
 
 /// Parse a token list as one Python expression.
 pub(crate) fn parse_expr(toks: &[Tok]) -> Result<Expr> {
-    let mut p = P { toks, pos: 0 };
+    let mut p = P {
+        toks,
+        pos: 0,
+        depth: 0,
+        nodes: 0,
+    };
     let e = p.expr()?;
     if p.pos != toks.len() {
         return err(format!(
@@ -494,7 +549,10 @@ impl Value {
                         if v.is_nan() {
                             None
                         } else {
-                            distinct.iter().position(|d| d == v)
+                            // `distinct` is sorted and has no NaN.
+                            distinct
+                                .binary_search_by(|d| d.partial_cmp(v).unwrap_or(Ordering::Equal))
+                                .ok()
                         }
                     })
                     .collect();

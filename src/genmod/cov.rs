@@ -7,6 +7,13 @@
 //! types fall back to that same White estimator without any small-sample
 //! correction (the results class has no `cov_HC1` .. `cov_HC3` attributes), so in
 //! statsmodels 0.14 all four give identical numbers. They do here too.
+//!
+//! Observations with a zero weight (`freq_weights * var_weights == 0`)
+//! contribute nothing to the score or the Hessian and are left out of the sums.
+//! statsmodels divides by the weight there (`0 / 0`) and returns NaN standard
+//! errors for `HC0` to `HC3` and `HAC`; this crate returns the limit instead. A zero-weight
+//! observation keeps its position in time for `HAC`, so the lags of its
+//! neighbours are unchanged.
 
 use nalgebra::{DMatrix, DVector};
 
@@ -15,6 +22,7 @@ use crate::error::{Error, Result};
 
 /// Kernel for the HAC covariance (`kernel=` / `weights_func` in statsmodels).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub enum HacKernel {
     /// Bartlett kernel, weights `1 - lag / (maxlags + 1)` (statsmodels default).
     #[default]
@@ -25,6 +33,7 @@ pub enum HacKernel {
 
 /// Covariance estimator of the parameters, the `cov_type=` argument of `GLM.fit`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub enum CovType {
     /// `'nonrobust'`: `normalized_cov_params * scale`.
     #[default]
@@ -39,7 +48,11 @@ pub enum CovType {
     Hc3,
     /// `'HAC'`: Newey-West heteroscedasticity and autocorrelation robust sandwich
     /// (`cov_kwds={'maxlags': ..., 'use_correction': ...}`). Observations must be
-    /// in time order.
+    /// in time order. Lags of `nobs` or more add nothing, so `maxlags` may be
+    /// any size; only the Bartlett weights `1 - lag / (maxlags + 1)` depend on it.
+    /// `use_correction` needs more observations than parameters. The uniform kernel
+    /// does not give a positive semi-definite matrix: if a variance comes out
+    /// negative, fitting returns an error (statsmodels returns NaN standard errors).
     Hac {
         /// Highest lag of the kernel window (required, as in statsmodels).
         maxlags: usize,
@@ -87,10 +100,12 @@ impl Glm {
         let iw = self.iweights();
         let fam = self.family;
         let link = self.link;
+        // Zero-weight rows drop out of the score and the Hessian.
+        let active = |i: usize| iw[i] * self.n_trials[i] != 0.0;
 
         // GLM.score_factor with the fitted scale.
         let mut score_factor1 = DVector::zeros(n); // scale = 1
-        for i in 0..n {
+        for i in (0..n).filter(|&i| active(i)) {
             score_factor1[i] = (self.y[i] - mu[i]) / link.deriv(mu[i]) / fam.variance(mu[i])
                 * iw[i]
                 * self.n_trials[i];
@@ -103,7 +118,7 @@ impl Glm {
 
         // GLM.hessian_factor(observed=True).
         let mut oim = DVector::zeros(n);
-        for i in 0..n {
+        for i in (0..n).filter(|&i| active(i)) {
             let eim =
                 1.0 / (link.deriv(mu[i]).powi(2) * fam.variance(mu[i])) * iw[i] * self.n_trials[i];
             let mut tmp = fam.variance(mu[i]) * link.deriv2(mu[i])
@@ -117,7 +132,7 @@ impl Glm {
             oim[i] = f;
         }
         let mut hessian = DMatrix::zeros(k, k);
-        for i in 0..n {
+        for i in (0..n).filter(|&i| active(i)) {
             let row = self.x.row(i);
             hessian -= row.transpose() * row * oim[i];
         }
@@ -127,7 +142,7 @@ impl Glm {
 
         // xu = score_obs / sqrt(freq_weights): freq_weights are not squared.
         let mut xu = DMatrix::zeros(n, k);
-        for i in 0..n {
+        for i in (0..n).filter(|&i| active(i)) {
             let f = score_factor[i] / self.freq_weights[i].sqrt();
             for j in 0..k {
                 xu[(i, j)] = f * self.x[(i, j)];
@@ -135,7 +150,11 @@ impl Glm {
         }
 
         let (inner, correction) = match cov_type {
-            CovType::NonRobust => unreachable!("handled by the caller"),
+            CovType::NonRobust => {
+                return Err(Error::InvalidInput(
+                    "the non-robust covariance is not a sandwich estimator".into(),
+                ));
+            }
             CovType::Hc0 | CovType::Hc1 | CovType::Hc2 | CovType::Hc3 => {
                 (xu.transpose() * &xu, 1.0)
             }
@@ -144,21 +163,22 @@ impl Glm {
                 use_correction,
                 kernel,
             } => {
-                let weights: Vec<f64> = (0..=maxlags)
-                    .map(|lag| match kernel {
-                        HacKernel::Bartlett => 1.0 - lag as f64 / (maxlags as f64 + 1.0),
-                        HacKernel::Uniform => 1.0,
-                    })
-                    .collect();
-                let mut s = &xu.transpose() * &xu * weights[0];
-                for (lag, w) in weights.iter().enumerate().skip(1) {
-                    if lag >= n {
-                        break;
-                    }
+                if use_correction && n <= k {
+                    return Err(Error::InsufficientObservations { nobs: n, rank: k });
+                }
+                // Lags of n or more pair no observations, so only min(maxlags, n - 1)
+                // terms are computed. The Bartlett weight still uses the requested
+                // `maxlags`, as in statsmodels.
+                let weight = |lag: usize| match kernel {
+                    HacKernel::Bartlett => 1.0 - lag as f64 / (maxlags as f64 + 1.0),
+                    HacKernel::Uniform => 1.0,
+                };
+                let mut s = &xu.transpose() * &xu * weight(0);
+                for lag in 1..=maxlags.min(n.saturating_sub(1)) {
                     let head = xu.rows(lag, n - lag);
                     let tail = xu.rows(0, n - lag);
                     let sl = head.transpose() * tail;
-                    s += (&sl + sl.transpose()) * *w;
+                    s += (&sl + sl.transpose()) * weight(lag);
                 }
                 let c = if use_correction {
                     n as f64 / (n as f64 - k as f64)
@@ -168,6 +188,12 @@ impl Glm {
                 (s, c)
             }
         };
-        Ok(&hessian_inv * inner * hessian_inv.transpose() * correction)
+        let cov = &hessian_inv * inner * hessian_inv.transpose() * correction;
+        if cov.iter().any(|v| !v.is_finite()) {
+            return Err(Error::LinAlg(
+                "the robust covariance matrix is not finite".into(),
+            ));
+        }
+        Ok(cov)
     }
 }

@@ -26,10 +26,13 @@ fn check_glm(name: &str) {
     let formula = f["formula"].as_str().unwrap();
     let offset = (!f["offset"].is_null()).then(|| floats(&f["offset"]));
     let exposure = (!f["exposure"].is_null()).then(|| floats(&f["exposure"]));
-    let extras = GlmExtras {
-        offset: offset.as_deref(),
-        exposure: exposure.as_deref(),
-    };
+    let mut extras = GlmExtras::new();
+    if let Some(o) = offset.as_deref() {
+        extras = extras.offset(o);
+    }
+    if let Some(e) = exposure.as_deref() {
+        extras = extras.exposure(e);
+    }
     let mut model = glm_with(formula, &df, family(f["family"].as_str().unwrap()), &extras).unwrap();
     if f["link"].as_str() == Some("log") {
         model = model.link(Link::Log).unwrap();
@@ -103,15 +106,9 @@ fn exposure_needs_the_log_link_and_arrays_must_match_the_data() {
     let df = frame(&f["data"]);
     let expo = floats(&f["exposure"]);
     // statsmodels: "exposure can only be used with the log link function".
-    let extras = GlmExtras {
-        exposure: Some(&expo),
-        ..Default::default()
-    };
+    let extras = GlmExtras::new().exposure(&expo);
     assert!(glm_with("yc ~ x1", &df, Family::Gaussian, &extras).is_err());
-    let short = GlmExtras {
-        offset: Some(&expo[1..]),
-        ..Default::default()
-    };
+    let short = GlmExtras::new().offset(&expo[1..]);
     assert!(glm_with("yc ~ x1", &df, Family::Poisson, &short).is_err());
     // No extras: identical to `glm`.
     let a = glm_with("yc ~ x1", &df, Family::Poisson, &GlmExtras::default())
