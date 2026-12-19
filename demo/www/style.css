@@ -80,10 +80,15 @@ section:has(> .two > .card) { margin-bottom: 1.25rem; }
   gap: 1rem;
 }
 /* The summaries are up to 91 characters wide: side by side only where both
-   fit at 10px or more, with the font scaled to the width. */
-.results-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 38.5rem), 1fr)); }
-@media (min-width: 1280px) {
-  .result pre { font-size: clamp(10px, 0.78vw, 11.4px); }
+   fit at 10px or more. A container query, not a media query, so that the
+   font follows the grid itself (a page scrollbar narrows it). */
+.results-grid {
+  container-type: inline-size;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 38.5rem), 1fr));
+}
+/* Two 38.5rem columns and the 1rem gap. */
+@container (min-width: 78rem) {
+  .result pre { font-size: clamp(10px, 0.8cqi, 11.4px); }
 }
 
 .controls {
