@@ -98,12 +98,17 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
 
 * `cond_tol`: `5e-14 * cond` for closed-form least squares (largest observed R-squared error
   1.1e-14 * cond at cond 1.3e7).
-* `cond2_tol`: `4e-15 * cond^2` for sandwich covariances. statsmodels forms `(X'X)^-1` for HAC and
-  loses `eps * cond^2`; against a 60-digit mpmath computation (`tools/differential/mpref.py`)
+* `cond2_tol`: `4e-15 * cond^2` for sandwich covariances, an empirical bound: statsmodels' sandwich
+  covariances lose accuracy roughly like `eps * cond^2` (where exactly it loses the digits has not
+  been traced). Against a 60-digit mpmath computation (`tools/differential/mpref.py`)
   statsmodels' HAC bse was off by 4e-4 at cond 2.9e6 and its HC3 bse by 2.5e-5 at cond 1.2e6, while
   ferrometrics was within 1e-10. The robust F statistic uses the inverse of the sandwich: for
   cond 2.9e6 statsmodels returned F = 8.1 and another case a negative F where mpmath gives 109 and
   822 (ferrometrics 111 and 823).
+  Rechecked for 0.1.1 on cases anyone can regenerate (`gen.py --models ols --seed S`, 1000 cases):
+  seed 302 index 289 (HAC, maxlags 12, n = 189, p = 7, cond 1.8e6): largest relative bse error
+  against 60 digits 3.8e-4 for statsmodels, 5.4e-11 for ferrometrics; seed 302 index 79 (HAC,
+  cond 1.6e6): 1.3e-4 and 8.7e-11; seed 303 index 941 (HAC, cond 3.7e6): 3.3e-5 and 2.6e-11.
 * Parameters far below the norm of the parameter vector (rank-3 design: `params[1]` 1e-10 of the
   largest) are only accurate in norm: statsmodels' relative error there was 90%, ferrometrics' 2e-5
   (mpmath); the t statistics of such parameters get the matching absolute floor.

@@ -19,6 +19,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Run the examples
+        run: |
+          cargo run --example ols_longley
+          cargo run --release --example arima_forecast
       # Polars is large. Without debug info the test binaries stay small enough
       # to link on the runner (a debug build ran out of disk in the linker).
       - name: cargo clippy --features polars
@@ -33,6 +37,16 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps
+
+  wasm:
+    # Backs the README's WebAssembly claim: the library builds for wasm32 (no BLAS, no std::fs use).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo build --release --lib --target wasm32-unknown-unknown
 
   msrv:
     runs-on: ubuntu-latest

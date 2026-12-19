@@ -1,0 +1,32 @@
+                            OLS Regression Results                            
+==============================================================================
+Dep. Variable:                 TOTEMP   R-squared:                       0.995
+Model:                            OLS   Adj. R-squared:                  0.992
+Method:                 Least Squares   F-statistic:                     330.3
+Date:                Fri, 18 Dec 2026   Prob (F-statistic):           4.98e-10
+Time:                        23:59:51   Log-Likelihood:                -109.62
+No. Observations:                  16   AIC:                             233.2
+Df Residuals:                       9   BIC:                             238.6
+Df Model:                           6                                         
+Covariance Type:            nonrobust                                         
+==============================================================================
+                 coef    std err          t      P>|t|      [0.025      0.975]
+------------------------------------------------------------------------------
+Intercept  -3.482e+06    8.9e+05     -3.911      0.004    -5.5e+06   -1.47e+06
+GNPDEFL       15.0619     84.915      0.177      0.863    -177.029     207.153
+GNP           -0.0358      0.033     -1.070      0.313      -0.112       0.040
+UNEMP         -2.0202      0.488     -4.136      0.003      -3.125      -0.915
+ARMED         -1.0332      0.214     -4.822      0.001      -1.518      -0.549
+POP           -0.0511      0.226     -0.226      0.826      -0.563       0.460
+YEAR        1829.1515    455.478      4.016      0.003     798.788    2859.515
+==============================================================================
+Omnibus:                        0.749   Durbin-Watson:                   2.559
+Prob(Omnibus):                  0.688   Jarque-Bera (JB):                0.684
+Skew:                           0.420   Prob(JB):                        0.710
+Kurtosis:                       2.434   Cond. No.                     4.86e+09
+==============================================================================
+
+Notes:
+[1] Standard Errors assume that the covariance matrix of the errors is correctly specified.
+[2] The condition number is large, 4.86e+09. This might indicate that there are
+strong multicollinearity or other numerical problems.
