@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may break the API).
 
+## [Unreleased]
+
+### Added
+
+- A browser demo at <https://kzcat.github.io/ferrometrics/>: fit a model with
+  ferrometrics compiled to WebAssembly and compare every number with statsmodels
+  running in Pyodide. The code is in `demo/` (a separate crate, not part of the
+  published package), deployed by `.github/workflows/pages.yml`.
+
 ## [0.1.2] - 2026-12-19
 
 Documentation and examples only; no change to the library.
@@ -89,6 +98,7 @@ First public release. Experimental.
 - Minimum supported Rust version: 1.90 (default features).
 - Deliberate differences from statsmodels are documented on the affected items.
 
+[Unreleased]: https://github.com/kzcat/ferrometrics/compare/v0.1.2...HEAD
 [0.1.2]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.2
 [0.1.1]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.1
 [0.1.0]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.0
