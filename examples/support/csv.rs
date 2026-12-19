@@ -18,7 +18,11 @@ pub fn read_numeric_csv(path: &str) -> Result<BTreeMap<String, Vec<f64>>, String
     for (row, line) in lines.enumerate() {
         let fields: Vec<&str> = line.split(',').collect();
         if fields.len() != header.len() {
-            return Err(format!("{path}: row {} has {} fields", row + 2, fields.len()));
+            return Err(format!(
+                "{path}: row {} has {} fields",
+                row + 2,
+                fields.len()
+            ));
         }
         for (name, field) in header.iter().zip(fields) {
             let v = field
