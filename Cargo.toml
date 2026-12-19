@@ -1,6 +1,6 @@
 [package]
 name = "ferrometrics"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 # MSRV of the default features. The optional `polars` feature follows polars' own MSRV.
 rust-version = "1.90"

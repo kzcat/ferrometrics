@@ -4,10 +4,78 @@
 [![docs.rs](https://docs.rs/ferrometrics/badge.svg)](https://docs.rs/ferrometrics)
 [![CI](https://github.com/kzcat/ferrometrics/actions/workflows/ci.yml/badge.svg)](https://github.com/kzcat/ferrometrics/actions/workflows/ci.yml)
 
-Statistical models for Rust whose results match Python's
-[statsmodels](https://www.statsmodels.org/): estimates, standard errors,
-p-values, confidence intervals, information criteria and diagnostic tests,
-in pure Rust with no `unsafe`.
+**statsmodels' numbers, in pure Rust.** Fit the same linear models, GLMs,
+logit/probit, ANOVA, diagnostic tests and ARIMA/SARIMAX models as Python's
+[statsmodels](https://www.statsmodels.org/) and get the same estimates,
+standard errors, p-values and confidence intervals, without Python: in a Rust
+service, a CLI, a single static binary or WebAssembly. No BLAS, no `unsafe`.
+
+## Example
+
+The classic Longley regression, read from a CSV file with an R-style formula
+([`examples/ols_longley.rs`](examples/ols_longley.rs), run it with
+`cargo run --example ols_longley`):
+
+```rust
+use ferrometrics::formula::{self, Column, DataFrame};
+
+let df = DataFrame::from_columns(
+    read_csv("examples/data/longley.csv")?          // (name, Vec<f64>) pairs
+        .into_iter()
+        .map(|(name, values)| (name, Column::float(values))),
+)?;
+let res = formula::ols("TOTEMP ~ GNPDEFL + GNP + UNEMP + ARMED + POP + YEAR", &df)?.fit()?;
+println!("{}", res.summary());
+```
+
+ferrometrics:
+
+```text
+                  coef     std err           t       P>|t|      [0.025      0.975]
+----------------------------------------------------------------------------------
+Intercept  -3.4823e+06  8.9042e+05      -3.911       0.004 -5.4965e+06 -1.4680e+06
+GNPDEFL         15.062      84.915       0.177       0.863     -177.03      207.15
+GNP          -0.035819    0.033491      -1.070       0.313    -0.11158    0.039943
+UNEMP          -2.0202     0.48840      -4.136       0.003     -3.1251    -0.91539
+ARMED          -1.0332     0.21427      -4.822       0.001     -1.5179    -0.54851
+POP          -0.051104     0.22607      -0.226       0.826    -0.56252     0.46031
+YEAR            1829.2      455.48       4.016       0.003      798.79      2859.5
+```
+
+statsmodels 0.14.6, `smf.ols(...).fit().summary()` on the same data:
+
+```text
+                 coef    std err          t      P>|t|      [0.025      0.975]
+------------------------------------------------------------------------------
+Intercept  -3.482e+06    8.9e+05     -3.911      0.004    -5.5e+06   -1.47e+06
+GNPDEFL       15.0619     84.915      0.177      0.863    -177.029     207.153
+GNP           -0.0358      0.033     -1.070      0.313      -0.112       0.040
+UNEMP         -2.0202      0.488     -4.136      0.003      -3.125      -0.915
+ARMED         -1.0332      0.214     -4.822      0.001      -1.518      -0.549
+POP           -0.0511      0.226     -0.226      0.826      -0.563       0.460
+YEAR        1829.1515    455.478      4.016      0.003     798.788    2859.515
+```
+
+The full outputs, with R-squared, F statistic, log-likelihood, AIC/BIC and the
+residual diagnostics, are in the example and in
+[`examples/data/longley_statsmodels_summary.txt`](examples/data/longley_statsmodels_summary.txt).
+The Longley design has a condition number of 4.9e9, a standard test of numerical
+accuracy. Every number is also available as a field (`res.params`, `res.bse`,
+`res.pvalues`, ...).
+
+More examples: [`arima_forecast`](examples/arima_forecast.rs) (ARIMA on US
+inflation with forecast intervals), and runnable examples for every model on
+[docs.rs](https://docs.rs/ferrometrics).
+
+## When to use it
+
+- You run a model inside a Rust program and want results that anyone can check
+  against statsmodels.
+- You port an analysis from Python to Rust and need the numbers to stay the same.
+- You cannot ship Python: a static binary, a small container, the browser.
+
+Speed is not the selling point: ferrometrics favours accuracy (a Jacobi SVD for
+every least-squares fit) and has not been benchmarked against statsmodels.
 
 > **Status: experimental (0.1).** The API will change before 1.0. Results are
 > checked against statsmodels 0.14.6 (see [How correctness is checked](#how-correctness-is-checked)),
@@ -16,7 +84,9 @@ in pure Rust with no `unsafe`.
 > ferrometrics is an independent project, not affiliated with or endorsed by
 > statsmodels, patsy or SciPy.
 
-## Example
+## Array API
+
+Without formulas, models take [nalgebra](https://nalgebra.org) matrices:
 
 ```rust
 use ferrometrics::nalgebra::{DMatrix, DVector};
@@ -25,25 +95,8 @@ use ferrometrics::{regression::Ols, tools::add_constant};
 let x = DMatrix::from_column_slice(5, 1, &[1.0, 2.0, 3.0, 4.0, 5.0]);
 let y = DVector::from_vec(vec![2.1, 3.9, 6.2, 7.8, 10.1]);
 let res = Ols::new(y, add_constant(&x))?.fit()?;
-println!("{}", res.summary());
+println!("{} {}", res.params, res.pvalues);
 ```
-
-With a formula, like `statsmodels.formula.api`:
-
-```rust
-use ferrometrics::formula::{self, Column, DataFrame};
-
-let df = DataFrame::from_columns([
-    ("y", Column::float([1.2, 2.3, 2.9, 4.1, 5.2, 5.8])),
-    ("x", Column::float([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])),
-    ("g", Column::categorical(["a", "b", "a", "b", "a", "b"])),
-])?;
-let res = formula::ols("y ~ x + g", &df)?.fit()?;
-println!("{:?} {}", res.exog_names, res.params); // ["Intercept", "g[T.b]", "x"]
-```
-
-See [docs.rs](https://docs.rs/ferrometrics) for a guide and runnable examples
-for every model.
 
 ## What is implemented
 
@@ -56,9 +109,18 @@ for every model.
 | `tsa` | `acf`, `pacf`, `adfuller`, `kpss`, Ljung-Box, AutoReg, ARIMA and SARIMAX (state space, exog, missing values, forecasts) |
 | `formula.api` (patsy) | formulas with interactions, `C()` with Treatment/Sum/Helmert/Poly/Diff contrasts, `center`, `standardize`, `np.log` etc.; optional Polars input |
 
-Not implemented yet, among others: prediction intervals for linear models
-(`get_prediction`), influence measures, mixed models, panel models, VAR,
-exponential smoothing, quantile regression, robust (M-estimator) regression.
+Not implemented yet, each tracked as an issue (contributions welcome, the
+[good first issues](https://github.com/kzcat/ferrometrics/labels/good%20first%20issue)
+are small and well specified): prediction intervals for linear models
+([#26](https://github.com/kzcat/ferrometrics/issues/26)), influence measures
+([#25](https://github.com/kzcat/ferrometrics/issues/25)), Goldfeld-Quandt and
+Breusch-Godfrey tests ([#23](https://github.com/kzcat/ferrometrics/issues/23),
+[#24](https://github.com/kzcat/ferrometrics/issues/24)), robust regression
+([#27](https://github.com/kzcat/ferrometrics/issues/27)), quantile regression
+([#28](https://github.com/kzcat/ferrometrics/issues/28)), exponential smoothing
+([#29](https://github.com/kzcat/ferrometrics/issues/29)), VAR
+([#30](https://github.com/kzcat/ferrometrics/issues/30)) and mixed models
+([#31](https://github.com/kzcat/ferrometrics/issues/31)). Panel models are not planned yet.
 
 ## How correctness is checked
 

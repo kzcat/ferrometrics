@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may break the API).
 
+## [0.1.2] - 2026-12-19
+
+Documentation and examples only; no change to the library.
+
+### Added
+
+- `examples/ols_longley.rs`: OLS from a CSV file with a formula, printing the
+  same table as statsmodels' `summary()`; `examples/arima_forecast.rs`: ARIMA
+  with forecast intervals. Both run in CI, with public-domain data in
+  `examples/data/`.
+- README: the ferrometrics and statsmodels coefficient tables side by side, when
+  to use the crate (and that speed is not the point), and every missing feature
+  linked to an issue.
+- CI builds the library for `wasm32-unknown-unknown`.
+
 ## [0.1.1] - 2026-12-19
 
 ### Fixed
@@ -74,5 +89,6 @@ First public release. Experimental.
 - Minimum supported Rust version: 1.90 (default features).
 - Deliberate differences from statsmodels are documented on the affected items.
 
+[0.1.2]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.2
 [0.1.1]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.1
 [0.1.0]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.0
