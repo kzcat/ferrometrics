@@ -10,6 +10,10 @@ logit/probit, ANOVA, diagnostic tests and ARIMA/SARIMAX models as Python's
 standard errors, p-values and confidence intervals, without Python: in a Rust
 service, a CLI, a single static binary or WebAssembly. No BLAS, no `unsafe`.
 
+Try it in your browser: the [demo page](https://kzcat.github.io/ferrometrics/)
+fits OLS, GLM, logit and ARIMA models with ferrometrics compiled to WebAssembly,
+then fits the same model with statsmodels (in Pyodide) and compares every number.
+
 ## Example
 
 The classic Longley regression, read from a CSV file with an R-style formula

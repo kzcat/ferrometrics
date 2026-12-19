@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ferrometrics demo: statsmodels models in Rust, in your browser</title>
+<meta name="description" content="Fit OLS, GLM, logit and ARIMA models with ferrometrics (Rust compiled to WebAssembly) and compare every number with statsmodels running in Pyodide.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+<header>
+  <h1>ferrometrics in your browser</h1>
+  <p class="lede">Fit regression, GLM, logit and ARIMA models with
+    <a href="https://github.com/kzcat/ferrometrics">ferrometrics</a>, a Rust crate compiled to
+    WebAssembly. Then fit the same model with
+    <a href="https://www.statsmodels.org/">statsmodels</a> (Python, running in this page with
+    <a href="https://pyodide.org/">Pyodide</a>) and compare the two results number by number.</p>
+  <nav class="links">
+    <a href="https://github.com/kzcat/ferrometrics">GitHub</a>
+    <a href="https://crates.io/crates/ferrometrics">crates.io</a>
+    <a href="https://docs.rs/ferrometrics">docs.rs</a>
+  </nav>
+</header>
+
+<aside class="notice">
+  <p>ferrometrics <span class="ferrometrics-version">0.x</span> is experimental: it covers part of
+    statsmodels, and its API can still change. It is an independent project, not affiliated with or
+    endorsed by statsmodels.</p>
+  <p>Your data stays in this browser tab and is not uploaded anywhere. The statsmodels comparison
+    downloads Pyodide and the Python packages (about 42 MB) from cdn.jsdelivr.net; your data is not
+    sent there either.</p>
+</aside>
+<noscript><p class="error">This page needs JavaScript and WebAssembly.</p></noscript>
+
+<section class="card" aria-labelledby="data-h">
+  <h2 id="data-h">1. Data</h2>
+  <div class="controls">
+    <label>Example
+      <select id="preset"></select>
+    </label>
+  </div>
+  <p id="preset-about"></p>
+  <p id="preset-source" class="muted small"></p>
+  <label for="csv">CSV text: comma separators, a header row, no quoted fields</label>
+  <textarea id="csv" rows="9" spellcheck="false" autocomplete="off"></textarea>
+  <div class="controls">
+    <label class="file">Open a CSV file
+      <input id="file" type="file" accept=".csv,.txt,text/csv,text/plain">
+    </label>
+    <span id="data-info" class="muted small" aria-live="polite"></span>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="model-h">
+  <h2 id="model-h">2. Model</h2>
+  <div class="controls">
+    <label>Model
+      <select id="model">
+        <option value="ols">OLS</option>
+        <option value="glm">GLM</option>
+        <option value="logit">Logit</option>
+        <option value="probit">Probit</option>
+        <option value="arima">ARIMA</option>
+      </select>
+    </label>
+    <label class="for-formula grow">Formula
+      <input id="formula" type="text" spellcheck="false" autocomplete="off">
+    </label>
+    <label class="for-glm">Family
+      <select id="family"></select>
+    </label>
+    <label class="for-glm">Link
+      <select id="link"></select>
+    </label>
+    <label class="for-arima">Series
+      <select id="column"></select>
+    </label>
+    <label class="for-arima">p <input id="p" type="number" min="0" max="5" value="1"></label>
+    <label class="for-arima">d <input id="d" type="number" min="0" max="2" value="0"></label>
+    <label class="for-arima">q <input id="q" type="number" min="0" max="5" value="1"></label>
+    <label class="for-arima">Forecast steps
+      <input id="steps" type="number" min="0" max="100" value="4">
+    </label>
+  </div>
+  <p class="for-formula muted small">Formulas follow patsy, as in <code>statsmodels.formula.api</code>:
+    <code>y ~ x1 + x2</code>, <code>C(g)</code>, <code>a:b</code>, <code>a*b</code>,
+    <code>np.log(x)</code>, <code>I(x ** 2)</code>, <code>center(x)</code>, <code>- 1</code>.</p>
+  <p class="for-arima muted small">ARIMA(p, d, q) with the statsmodels default trend (a constant
+    when d = 0), fitted by maximum likelihood.</p>
+  <div class="buttons">
+    <button id="run" type="button">Fit with ferrometrics</button>
+    <button id="compare" type="button" class="secondary">Compare with statsmodels</button>
+    <span id="py-status" class="muted small" aria-live="polite"></span>
+  </div>
+</section>
+
+<section aria-labelledby="results-h">
+  <h2 id="results-h">3. Results</h2>
+  <div class="two">
+    <div class="card result">
+      <h3 id="ours-title">ferrometrics (Rust, WebAssembly)</h3>
+      <pre id="ours-out" class="placeholder">Loading the WebAssembly module…</pre>
+      <ul id="ours-notes" class="notes"></ul>
+    </div>
+    <div class="card result">
+      <h3 id="theirs-title">statsmodels (Python, Pyodide)</h3>
+      <p id="theirs-versions" class="muted small"></p>
+      <pre id="theirs-out" class="placeholder">Not loaded yet. “Compare with statsmodels” downloads Pyodide with
+statsmodels, SciPy, pandas and NumPy (about 42 MB), then fits
+the same model in this page.</pre>
+      <ul id="theirs-notes" class="notes"></ul>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="cmp-h">
+  <h2 id="cmp-h">4. Number by number</h2>
+  <p id="cmp-summary" aria-live="polite"></p>
+  <div class="table-wrap"><table id="cmp-table"></table></div>
+  <p class="muted small">Relative difference: |a − b| / max(|a|, |b|). A value below 1e-9 times the
+    largest value of its group (for example the largest coefficient) counts as zero on both sides,
+    since it is rounding noise. Green: below 1e-8. Amber: below 1e-4 (1e-3 for ARIMA, whose two fits
+    come from different optimizers). Red: above that, or missing on one side.</p>
+</section>
+
+<section class="card" aria-labelledby="code-h">
+  <h2 id="code-h">The same model in code</h2>
+  <div class="two">
+    <div>
+      <h3>Rust, ferrometrics</h3>
+      <pre id="code-rust"></pre>
+    </div>
+    <div>
+      <h3>Python, statsmodels</h3>
+      <pre id="code-python"></pre>
+    </div>
+  </div>
+</section>
+
+<footer class="card">
+  <h2>About this page</h2>
+  <ul>
+    <li>Versions: ferrometrics <span class="ferrometrics-version">0.x</span>, built from the
+      <a href="https://github.com/kzcat/ferrometrics">repository</a>. The comparison runs Pyodide
+      314.0.8, which ships statsmodels 0.14.6 and NumPy 2.4.6 (the versions that the crate's reference
+      tests pin) but SciPy 1.18.0, pandas 3.0.2 and patsy 1.0.2 on Python 3.14 (the tests pin SciPy
+      1.17.1, pandas 3.1.2 and patsy 1.0.3 on Python 3.11). The last digits can differ for that
+      reason.</li>
+    <li>ARIMA is fitted by numerical optimization: ferrometrics has its own L-BFGS, statsmodels uses
+      SciPy's L-BFGS-B. They stop at slightly different points, so the estimates agree to about 1e-4
+      while the log-likelihood agrees more closely.</li>
+    <li>The CSV reader of this page is simple: comma separators, a header row, no quoted fields.
+      Column types follow pandas: integers, floats (an empty field, NA, NaN and the other pandas
+      markers are missing values), True/False, or text. Formula models drop the rows with a missing
+      value, as statsmodels does.</li>
+    <li>Licenses: ferrometrics is MIT OR Apache-2.0 (<a href="LICENSE-MIT.txt">MIT</a>,
+      <a href="LICENSE-APACHE.txt">Apache-2.0</a>), and parts of it are translated from statsmodels,
+      SciPy (BSD-3-Clause) and patsy (BSD-2-Clause): see the <a href="NOTICE.txt">NOTICE</a>. The
+      WebAssembly module also contains the Rust crates listed in
+      <a href="THIRD-PARTY-LICENSES.txt">THIRD-PARTY-LICENSES</a>. The sources of the example data are
+      shown with each example.</li>
+    <li>The code of this page is in
+      <a href="https://github.com/kzcat/ferrometrics/tree/main/demo">demo/</a>. Bugs and wrong numbers:
+      <a href="https://github.com/kzcat/ferrometrics/issues">issues</a>.</li>
+  </ul>
+</footer>
+</main>
+</body>
+</html>

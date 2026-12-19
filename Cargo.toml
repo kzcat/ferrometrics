@@ -12,7 +12,8 @@ readme = "README.md"
 repository = "https://github.com/kzcat/ferrometrics"
 documentation = "https://docs.rs/ferrometrics"
 # Tests need the 9 MB of fixtures in tests/fixtures, so they stay in the repository.
-exclude = ["tests/", "tools/", ".github/"]
+# demo/ is the browser demo (its own crate, deployed to GitHub Pages).
+exclude = ["tests/", "tools/", ".github/", "demo/"]
 keywords = ["statistics", "regression", "econometrics", "statsmodels", "ols"]
 categories = ["science", "mathematics"]
 
