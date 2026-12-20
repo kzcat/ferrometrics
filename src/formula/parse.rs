@@ -440,14 +440,21 @@ pub(crate) fn parse_formula(formula: &str) -> Result<ModelDesc> {
         Some(i) => (Some(toks[..i].to_vec()), toks[i + 1..].to_vec()),
         None => (None, toks),
     };
-    let parse_side = |toks: Vec<FTok>| -> Result<Node> {
+    let has_tilde = split.is_some();
+    let parse_side = |toks: Vec<FTok>, is_rhs: bool| -> Result<Node> {
         let mut p = Parser {
             toks,
             pos: 0,
             depth: 0,
         };
         if p.toks.is_empty() {
-            // patsy: an empty side is an empty formula, which has an intercept only.
+            // patsy: a formula without '~' that is empty has an intercept only. Once
+            // there is a '~', a missing right-hand side is an error ("expected a
+            // noun, but instead the expression ended"); a missing left-hand side is
+            // handled by the caller ("~ x" is one-sided).
+            if has_tilde && is_rhs {
+                return err("formula ends where an operand was expected");
+            }
             return Ok(Node::One);
         }
         let node = p.parse(0)?;
@@ -459,13 +466,13 @@ pub(crate) fn parse_formula(formula: &str) -> Result<ModelDesc> {
     let mut ev = Evaluator { factors: vec![] };
     let lhs = match lhs_toks {
         Some(t) if !t.is_empty() => {
-            let e = ev.eval(&parse_side(t)?)?;
+            let e = ev.eval(&parse_side(t, false)?)?;
             Some(e.terms)
         }
         // "~ x" is one-sided, exactly like a formula without '~'.
         _ => None,
     };
-    let rhs_node = parse_side(rhs_toks)?;
+    let rhs_node = parse_side(rhs_toks, true)?;
     let rhs = ev.eval(&rhs_node)?;
     Ok(ModelDesc {
         factors: ev.factors,
@@ -523,5 +530,14 @@ mod tests {
         assert!(parse_formula("y ~ a ** b").is_err());
         assert!(parse_formula("y ~ 1:a").is_err());
         assert!(parse_formula("y ~ a ~ b").is_err());
+        // patsy: "expected a noun, but instead the expression ended"
+        for f in ["y ~", "y ~ ", "y~", "~", " ~ ", "y ~ x ~"] {
+            assert!(parse_formula(f).is_err(), "{f:?} must be rejected");
+        }
+        // An empty formula without '~', and an explicit intercept, stay valid.
+        assert!(parse_formula("").is_ok());
+        assert!(parse_formula("y ~ 1").is_ok());
+        assert!(parse_formula("y ~ + 1").is_ok());
+        assert!(parse_formula("~ x").is_ok());
     }
 }
