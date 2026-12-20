@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A formula with nothing after `~` (`y ~`, `y~`, `~`) is now an `Error::Formula`, as in
+  patsy ("expected a noun, but instead the expression ended"). It was accepted as an
+  intercept-only model. `y ~ 1`, `y ~ + 1` and `~ x` are unchanged.
+
 ### Added
 
 - A browser demo at <https://kzcat.github.io/ferrometrics/>: fit a model with

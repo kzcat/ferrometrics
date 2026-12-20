@@ -39,6 +39,12 @@ fn is_formula_err<T: std::fmt::Debug>(r: Result<T, Error>) -> bool {
 fn malformed_formulas_are_errors() {
     let df = frame();
     let malformed = [
+        // patsy: "expected a noun, but instead the expression ended"
+        "y ~",
+        "y ~ ",
+        "y~",
+        "~",
+        " ~ ",
         "y ~ (x",
         "y ~ x)",
         "y ~ ((x + z)",
@@ -221,6 +227,8 @@ fn valid_odd_formulas_still_work() {
         "y ~ Q('weird name') + x",
         "y ~ 0 + x",
         "y ~ x - 1",
+        "y ~ 1",
+        "y ~ + 1",
         "y ~ (x + z) ** 2",
         "y ~ (x + z) ** 99999999999999999999",
         "y ~ np.log(x) + np.exp(-x / 10) + np.sqrt(x)",
@@ -237,7 +245,9 @@ fn valid_odd_formulas_still_work() {
         }
     }
     assert!(dmatrix("", &df).is_ok());
-    assert!(dmatrix("~", &df).is_ok());
+    // patsy accepts an empty formula (intercept only), but not a bare "~".
+    assert!(dmatrix("~ x", &df).is_ok());
+    assert!(dmatrix("~", &df).is_err());
 }
 
 /// Parentheses and unary signs nested very deep must not overflow the stack.
