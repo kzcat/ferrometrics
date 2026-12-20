@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   ferrometrics compiled to WebAssembly and compare every number with statsmodels
   running in Pyodide. The code is in `demo/` (a separate crate, not part of the
   published package), deployed by `.github/workflows/pages.yml`.
+- `ROADMAP.md`: what is done and the order of the planned work. CONTRIBUTING.md
+  says what to work on and how the AI maintenance agent behaves.
 
 ## [0.1.2] - 2026-12-19
 
