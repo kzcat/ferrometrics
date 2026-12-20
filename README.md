@@ -125,6 +125,7 @@ Breusch-Godfrey tests ([#23](https://github.com/kzcat/ferrometrics/issues/23),
 ([#29](https://github.com/kzcat/ferrometrics/issues/29)), VAR
 ([#30](https://github.com/kzcat/ferrometrics/issues/30)) and mixed models
 ([#31](https://github.com/kzcat/ferrometrics/issues/31)). Panel models are not planned yet.
+[ROADMAP.md](ROADMAP.md) has the full list and the order of the work.
 
 ## How correctness is checked
 

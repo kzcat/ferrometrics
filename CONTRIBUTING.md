@@ -53,6 +53,25 @@ cargo test
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 ```
 
+## What to work on
+
+[ROADMAP.md](ROADMAP.md) lists what is done and the order of the planned work.
+Issues labeled [good first issue](https://github.com/kzcat/ferrometrics/labels/good%20first%20issue)
+are small and kept for new contributors. To take another issue, say so in a comment
+on it first.
+
+## Automated maintenance
+
+The maintainer runs an AI maintenance agent that works through the roadmap one
+item at a time. Its issues and pull requests carry the
+[`automated`](https://github.com/kzcat/ferrometrics/labels/automated) label and a
+note at the end saying so. They follow the rules on this page like any other
+contribution: reference values from statsmodels in the pinned environment, CI, and
+a review by models from other vendors before merge. It leaves `good first issue`
+issues alone, and it skips any issue that someone else has commented on in the last
+30 days. Anything it cannot decide on its own is labeled `needs-human` and waits for
+the maintainer.
+
 ## License
 
 By contributing, you agree that your contributions are licensed under the
