@@ -775,3 +775,39 @@ fn edited_results_do_not_panic() {
     let _ = c.summary();
     let _ = c.conf_int(0.5);
 }
+
+#[test]
+fn hypothesis_tests_reject_invalid_restrictions() {
+    let x = design(N);
+    let y = DVector::from_iterator(N, uniform(7, N).into_iter().map(|u| (u * 5.0).floor()));
+    let res = Glm::new(y, x, Family::Poisson).unwrap().fit().unwrap();
+    let k = res.params.len();
+    let ok = DMatrix::from_row_slice(1, k, &[0.0, 1.0, 0.0]);
+    assert!(res.t_test(&ok, None, None).is_ok());
+    assert!(res.f_test(&ok, None).is_ok());
+    assert!(res.wald_test(&ok, None, None).is_ok());
+    let wide = DMatrix::from_row_slice(1, k + 1, &[0.0, 1.0, 0.0, 0.0]);
+    let none = DMatrix::<f64>::zeros(0, k);
+    let nan_r = DMatrix::from_row_slice(1, k, &[0.0, f64::NAN, 0.0]);
+    for r in [&wide, &none, &nan_r] {
+        assert!(res.t_test(r, None, None).is_err());
+        assert!(res.f_test(r, None).is_err());
+        assert!(res.wald_test(r, None, None).is_err());
+    }
+    let q = DVector::zeros(2);
+    assert!(res.t_test(&ok, Some(&q), None).is_err());
+    assert!(res.wald_test(&ok, Some(&q), None).is_err());
+    // Dependent restrictions.
+    let dup = DMatrix::from_row_slice(2, k, &[0.0, 1.0, 0.0, 0.0, 2.0, 0.0]);
+    assert!(res.f_test(&dup, None).is_err());
+    assert!(res.wald_test(&dup, None, None).is_err());
+    let t = res.t_test(&dup, None, None).unwrap();
+    for alpha in [0.0, 1.0, f64::NAN, -0.5] {
+        assert!(t.conf_int(alpha).is_err());
+    }
+    // The result struct has public fields; a covariance of the wrong size is an error.
+    let mut bad = res.clone();
+    bad.cov_params = DMatrix::identity(k + 1, k + 1);
+    assert!(bad.t_test(&ok, None, None).is_err());
+    assert!(bad.wald_test(&ok, None, None).is_err());
+}

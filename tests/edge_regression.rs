@@ -2,6 +2,7 @@
 
 use ferrometrics::Error;
 use ferrometrics::regression::{CovType, Gls, Ols, RegressionResults, Wls};
+use ferrometrics::stats::contrast::WaldDistribution;
 use ferrometrics::tools::{add_constant, matrix_rank};
 use nalgebra::{DMatrix, DVector};
 
@@ -197,4 +198,127 @@ fn degenerate_responses_do_not_panic() {
     }
     let res = Ols::new(DVector::zeros(6), x).unwrap().fit().unwrap();
     assert!(res.fvalue.is_nan() && res.f_pvalue.is_nan() && res.rsquared.is_nan());
+}
+
+fn rows(r: &[&[f64]]) -> DMatrix<f64> {
+    DMatrix::from_row_iterator(
+        r.len(),
+        r[0].len(),
+        r.iter().flat_map(|row| row.iter().copied()),
+    )
+}
+
+#[test]
+fn hypothesis_tests_reject_invalid_restrictions() {
+    let res = fitted();
+    let ok = rows(&[&[0.0, 1.0]]);
+    let wide = rows(&[&[0.0, 1.0, 0.0]]);
+    let narrow = DMatrix::from_row_slice(1, 1, &[1.0]);
+    let none = DMatrix::<f64>::zeros(0, 2);
+    let nan_r = rows(&[&[0.0, f64::NAN]]);
+    let inf_r = rows(&[&[f64::INFINITY, 1.0]]);
+    for r in [&wide, &narrow, &none, &nan_r, &inf_r] {
+        assert!(res.t_test(r, None, None).is_err());
+        assert!(res.f_test(r, None).is_err());
+        assert!(res.wald_test(r, None, None).is_err());
+        assert!(res.wald_test(r, None, Some(false)).is_err());
+    }
+    // q must have one entry per restriction and be finite.
+    for q in [
+        DVector::from_vec(vec![0.0, 0.0]),
+        DVector::zeros(0),
+        DVector::from_vec(vec![f64::NAN]),
+        DVector::from_vec(vec![f64::INFINITY]),
+    ] {
+        assert!(res.t_test(&ok, Some(&q), None).is_err());
+        assert!(res.f_test(&ok, Some(&q)).is_err());
+        assert!(res.wald_test(&ok, Some(&q), None).is_err());
+    }
+    let two = rows(&[&[0.0, 1.0], &[1.0, 0.0]]);
+    assert!(res.f_test(&two, Some(&DVector::zeros(1))).is_err());
+}
+
+#[test]
+fn hypothesis_tests_reject_rank_deficient_restrictions() {
+    let res = fitted();
+    // The second restriction repeats the first.
+    let r = rows(&[&[0.0, 1.0], &[0.0, 2.0]]);
+    assert!(res.f_test(&r, None).is_err());
+    assert!(res.wald_test(&r, None, None).is_err());
+    assert!(res.wald_test(&r, None, Some(false)).is_err());
+    // A zero row too.
+    let r = rows(&[&[0.0, 1.0], &[0.0, 0.0]]);
+    assert!(res.f_test(&r, None).is_err());
+    // t_test looks at one restriction at a time, as in statsmodels.
+    let t = res.t_test(&r, None, None).unwrap();
+    assert_eq!(t.tvalue[1], 0.0);
+    assert_eq!(t.pvalue[1], 1.0);
+}
+
+#[test]
+fn hypothesis_tests_reject_bad_alpha() {
+    let res = fitted();
+    let t = res.t_test(&rows(&[&[0.0, 1.0]]), None, None).unwrap();
+    for alpha in BAD_ALPHAS {
+        assert!(t.conf_int(alpha).is_err(), "alpha = {alpha}");
+    }
+    assert!(t.conf_int(0.05).is_ok());
+}
+
+#[test]
+fn hypothesis_tests_reject_inconsistent_results() {
+    // The result struct has public fields; a covariance of the wrong size is an error.
+    let mut res = fitted();
+    res.cov_params = DMatrix::identity(3, 3);
+    let r = rows(&[&[0.0, 1.0]]);
+    assert!(res.t_test(&r, None, None).is_err());
+    assert!(res.f_test(&r, None).is_err());
+    assert!(res.wald_test(&r, None, None).is_err());
+    let mut res = fitted();
+    res.df_resid = 0.0;
+    assert!(res.t_test(&r, None, None).is_err());
+    assert!(res.f_test(&r, None).is_err());
+    // A chi-squared test does not use df_resid.
+    assert!(res.wald_test(&r, None, Some(false)).is_ok());
+}
+
+#[test]
+fn hypothesis_tests_on_degenerate_covariances() {
+    let r = rows(&[&[0.0, 1.0]]);
+    // A covariance that is exactly zero (what an exact fit would give without rounding
+    // noise): the t statistic is 0 (statsmodels `recipr` turns 1 / 0 into 0) and the Wald
+    // statistic is NaN (0 / 0) with no degrees of freedom left.
+    let mut res = fitted();
+    res.cov_params = DMatrix::zeros(2, 2);
+    let t = res.t_test(&r, None, None).unwrap();
+    assert_eq!((t.sd[0], t.tvalue[0], t.pvalue[0]), (0.0, 0.0, 1.0));
+    for w in [
+        res.f_test(&r, None).unwrap(),
+        res.wald_test(&r, None, Some(false)).unwrap(),
+    ] {
+        assert!(w.statistic.is_nan() && w.pvalue.is_nan());
+        assert_eq!(w.df_num, 0.0);
+    }
+    // A NaN covariance (HC2 with a leverage-one observation): t_test gives NaN as
+    // statsmodels does; the Wald tests return an error, where statsmodels raises.
+    let mut res = fitted();
+    res.cov_params[(1, 1)] = f64::NAN;
+    let t = res.t_test(&r, None, None).unwrap();
+    assert!(t.sd[0].is_nan() && t.tvalue[0].is_nan() && t.pvalue[0].is_nan());
+    assert!(t.conf_int(0.05).unwrap().0[0].is_nan());
+    assert!(res.f_test(&r, None).is_err());
+    assert!(res.wald_test(&r, None, Some(false)).is_err());
+    // An infinite covariance is an error in the Wald tests too.
+    let mut res = fitted();
+    res.cov_params[(1, 1)] = f64::INFINITY;
+    assert!(res.wald_test(&r, None, None).is_err());
+    // Constant and all-zero responses fit without error and the tests run on them.
+    let (_, x) = data();
+    for y in [DVector::zeros(6), DVector::from_element(6, 1.0)] {
+        let res = Ols::new(y, x.clone()).unwrap().fit().unwrap();
+        let _ = res.t_test(&r, None, None).unwrap();
+        let _ = res.f_test(&r, None).unwrap();
+        let w = res.wald_test(&r, None, Some(false)).unwrap();
+        assert_eq!(w.distribution, WaldDistribution::ChiSquared);
+    }
 }

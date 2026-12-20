@@ -10,7 +10,7 @@ widely used functions come before large models, and a row comes after the rows i
 builds on. Rows without an issue get one when they come close to the top. Each row
 is one pull request or, for a row whose issue is labeled `epic`, several.
 
-Coverage: 26 of 66 tracked statsmodels functions and models (39%). Coverage counts
+Coverage: 27 of 66 tracked statsmodels functions and models (41%). Coverage counts
 the Done rows against the Done rows plus the Planned rows that name a statsmodels
 function.
 
@@ -44,15 +44,16 @@ function.
 | `ARIMA` | `tsa::Arima` |
 | `SARIMAX` | `tsa::Sarimax` |
 | `statsmodels.formula.api` formulas (patsy) | `formula` |
+| `t_test`, `f_test`, `wald_test` (matrix form `R`, `(R, q)`) on OLS, WLS, GLS and GLM results | `RegressionResults` and `GlmResults` methods, `stats::contrast` |
 
 ## Planned
 
 | # | statsmodels | Issue | Notes |
 |---|---|---|---|
-| 1 | `RegressionResults.t_test`, `f_test`, `wald_test` | [#37](https://github.com/kzcat/ferrometrics/issues/37) | matrix form first |
-| 2 | `multipletests` | [#38](https://github.com/kzcat/ferrometrics/issues/38) | |
-| 3 | `proportion_confint`, `proportions_ztest` | [#39](https://github.com/kzcat/ferrometrics/issues/39) | |
-| 4 | `hpfilter` | [#40](https://github.com/kzcat/ferrometrics/issues/40) | |
+| 1 | `multipletests` | [#38](https://github.com/kzcat/ferrometrics/issues/38) | |
+| 2 | `proportion_confint`, `proportions_ztest` | [#39](https://github.com/kzcat/ferrometrics/issues/39) | |
+| 3 | `hpfilter` | [#40](https://github.com/kzcat/ferrometrics/issues/40) | |
+| 4 | (extension) `t_test`, `f_test`, `wald_test`: constraint strings, Logit and Probit, `cov_p` | [#43](https://github.com/kzcat/ferrometrics/issues/43) | extends a Done row, not counted |
 | 5 | `seasonal_decompose` | | |
 | 6 | `lowess` | | |
 | 7 | `het_arch`, `linear_reset` | | |
