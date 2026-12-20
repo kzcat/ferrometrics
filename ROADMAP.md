@@ -5,9 +5,10 @@ when its results are checked against statsmodels 0.14.6 in the parity tests (see
 [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 The Planned table is the order in which work is picked up. Bugs come first, and
-issues labeled `priority:high` come before this order. Rows without an issue get
-one when they come close to the top. Each row is one pull request or, for a row
-whose issue is labeled `epic`, several.
+issues labeled `priority:high` come before this order. Within the table, small and
+widely used functions come before large models, and a row comes after the rows it
+builds on. Rows without an issue get one when they come close to the top. Each row
+is one pull request or, for a row whose issue is labeled `epic`, several.
 
 Coverage: 26 of 66 tracked statsmodels functions and models (39%). Coverage counts
 the Done rows against the Done rows plus the Planned rows that name a statsmodels
