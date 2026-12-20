@@ -134,10 +134,13 @@ fn check_restrictions(
     q: Option<&DVector<f64>>,
 ) -> Result<DVector<f64>> {
     let k_params = m.params.len();
+    if k_params == 0 {
+        return Err(Error::InvalidInput("the model has no parameters".into()));
+    }
     // The result structs have public fields: do not trust them to be consistent.
     if m.cov_params.shape() != (k_params, k_params) {
         return Err(Error::InvalidInput(format!(
-            "cov_params is {}x{} but the model has {} parameters",
+            "cov_params must be square with one row per parameter, got {}x{} for {} parameters",
             m.cov_params.nrows(),
             m.cov_params.ncols(),
             k_params
@@ -195,7 +198,8 @@ pub(crate) fn t_test(
     let effect = r_matrix * m.params;
     let cov_r = r_matrix * m.cov_params * r_matrix.transpose();
     let sd = cov_r.diagonal().map(f64::sqrt);
-    // statsmodels `recipr`: 1 / x for x > 0, 0 for x <= 0, NaN stays NaN.
+    // statsmodels `recipr`: 1 / x for x > 0, 0 for x <= 0 (so a zero standard error gives
+    // a t value of 0), NaN stays NaN.
     let tvalue = (&effect - &q).zip_map(&sd, |e, s| {
         let recip = if s.is_nan() {
             f64::NAN
@@ -241,7 +245,7 @@ pub(crate) fn wald_test(
     let cov_r = r_matrix * m.cov_params * r_matrix.transpose();
     if cov_r.iter().any(|v| v.is_nan()) {
         return Err(Error::InvalidInput(
-            "the covariance of the restrictions is NaN; the covariance of the parameters is not finite"
+            "the covariance of the restrictions R V R' is NaN (cov_params holds NaN, as with a leverage-one observation in HC2 or HC3)"
                 .into(),
         ));
     }

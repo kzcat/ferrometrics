@@ -441,6 +441,7 @@ impl RegressionResults {
     /// `use_f = None` follows the results: the F distribution (the statistic divided
     /// by the number of restrictions, `df_denom = df_resid`) when `use_t` is true,
     /// the chi-squared distribution otherwise, so a robust covariance gives chi-squared.
+    /// `Some(true)` and `Some(false)` force the F and the chi-squared distribution.
     /// When `R V R'` is singular (a rank-deficient design) the number of restrictions is
     /// lowered to its rank, as statsmodels does; with rank 0 the statistic is NaN.
     ///

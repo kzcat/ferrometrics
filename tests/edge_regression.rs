@@ -274,6 +274,14 @@ fn hypothesis_tests_reject_inconsistent_results() {
     assert!(res.t_test(&r, None, None).is_err());
     assert!(res.f_test(&r, None).is_err());
     assert!(res.wald_test(&r, None, None).is_err());
+    // ... and so is a result with no parameters.
+    let mut res = fitted();
+    res.params = DVector::zeros(0);
+    res.cov_params = DMatrix::zeros(0, 0);
+    let empty = DMatrix::<f64>::zeros(1, 0);
+    assert!(res.t_test(&empty, None, None).is_err());
+    assert!(res.f_test(&empty, None).is_err());
+    assert!(res.wald_test(&empty, None, None).is_err());
     let mut res = fitted();
     res.df_resid = 0.0;
     assert!(res.t_test(&r, None, None).is_err());
