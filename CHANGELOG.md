@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
+  `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
+  results types in the new `stats::contrast` module (`TTestResults`,
+  `WaldTestResults`). They use the covariance of the results, so a robust `cov_type`
+  chosen at fit time applies. A restriction matrix with linearly dependent rows is an
+  error, where statsmodels lowers the degrees of freedom. Constraint strings, Logit and
+  Probit, and `cov_p` are not supported yet ([#43](https://github.com/kzcat/ferrometrics/issues/43)).
 - A browser demo at <https://kzcat.github.io/ferrometrics/>: fit a model with
   ferrometrics compiled to WebAssembly and compare every number with statsmodels
   running in Pyodide. The code is in `demo/` (a separate crate, not part of the

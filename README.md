@@ -106,7 +106,7 @@ println!("{} {}", res.params, res.pvalues);
 
 | statsmodels | ferrometrics |
 |---|---|
-| `regression` | OLS, WLS, GLS; robust covariance HC0-HC3 and HAC; `summary()` |
+| `regression` | OLS, WLS, GLS; robust covariance HC0-HC3 and HAC; `summary()`; `t_test`, `f_test`, `wald_test` (matrix form, also on GLM results) |
 | `genmod` | GLM by IRLS: Gaussian, Binomial, Poisson, Gamma, InverseGaussian, NegativeBinomial, Tweedie; 13 links; offset, exposure, frequency and variance weights; scale options; HC/HAC covariance |
 | `discrete` | Logit, Probit (Newton), with perfect-separation flag |
 | `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF, `ttest_ind`, `ztest`, ANOVA types I-III (also robust) and nested-model comparison |

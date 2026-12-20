@@ -7,6 +7,7 @@ use statrs::distribution::{ContinuousCDF, Normal};
 use super::cov::CovType;
 use super::families::{Family, Link};
 use crate::error::{Error, Result};
+use crate::stats::contrast::{self, Inference, TTestResults, WaldTestResults};
 use crate::tools::ModelNames;
 
 /// Maximum number of IRLS iterations (`maxiter=100` in statsmodels).
@@ -845,6 +846,100 @@ struct IrlsFit {
 }
 
 impl GlmResults {
+    fn inference(&self) -> Inference<'_> {
+        Inference {
+            params: &self.params,
+            cov_params: &self.cov_params,
+            df_resid: self.df_resid,
+            // statsmodels GLM results use the normal and chi-squared distributions.
+            use_t: false,
+        }
+    }
+
+    /// z-tests of linear restrictions `r_matrix * params = q`, one per row, like
+    /// `t_test` in statsmodels. GLM results use the normal distribution
+    /// (`use_t = false`), so `tvalue` is a z statistic unless `use_t = Some(true)`
+    /// asks for the t distribution with `df_resid` degrees of freedom.
+    ///
+    /// The standard errors come from `cov_params`, so a robust `cov_type` chosen at fit
+    /// time is used. See [`RegressionResults::t_test`](crate::regression::RegressionResults::t_test)
+    /// for the arguments and the errors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::genmod::{Family, Glm};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+    /// let res = Glm::new(y, add_constant(&x), Family::Binomial)?.fit()?;
+    ///
+    /// // Python: res.t_test([[0, 1]])
+    /// let t = res.t_test(&DMatrix::from_row_slice(1, 2, &[0.0, 1.0]), None, None)?;
+    /// assert!((t.effect[0] - res.params[1]).abs() < 1e-12);
+    /// assert!((t.pvalue[0] - res.pvalues[1]).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn t_test(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_t: Option<bool>,
+    ) -> Result<TTestResults> {
+        contrast::t_test(&self.inference(), r_matrix, q, use_t)
+    }
+
+    /// F-test of the joint hypothesis `r_matrix * params = q`, like `f_test` in
+    /// statsmodels: [`wald_test`](Self::wald_test) with the F distribution and
+    /// `df_resid` as the denominator degrees of freedom.
+    pub fn f_test(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+    ) -> Result<WaldTestResults> {
+        self.wald_test(r_matrix, q, Some(true))
+    }
+
+    /// Wald test of the joint hypothesis `r_matrix * params = q`, like `wald_test` in
+    /// statsmodels. GLM results default to the chi-squared distribution
+    /// (`use_f = None` means `false`); `use_f = Some(true)` gives the F test.
+    /// See [`RegressionResults::wald_test`](crate::regression::RegressionResults::wald_test)
+    /// for the statistic, the degrees of freedom and the differences from statsmodels.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::genmod::{Family, Glm};
+    /// use ferrometrics::stats::contrast::WaldDistribution;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| 0.2 * (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+    /// let res = Glm::new(y, add_constant(&x), Family::Binomial)?.fit()?;
+    ///
+    /// // Python: res.wald_test([[0, 1]], scalar=True)
+    /// let w = res.wald_test(&DMatrix::from_row_slice(1, 2, &[0.0, 1.0]), None, None)?;
+    /// assert_eq!(w.distribution, WaldDistribution::ChiSquared);
+    /// // For one restriction the chi-squared statistic is the squared z value.
+    /// assert!((w.statistic - res.tvalues[1].powi(2)).abs() < 1e-9);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn wald_test(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_f: Option<bool>,
+    ) -> Result<WaldTestResults> {
+        contrast::wald_test(&self.inference(), r_matrix, q, use_f)
+    }
+
     /// Confidence intervals for the parameters, like `conf_int(alpha)`
     /// (normal quantiles, since statsmodels GLM uses `use_t=False`).
     /// Returns `(lower, upper)`.

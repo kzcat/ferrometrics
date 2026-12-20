@@ -13,7 +13,8 @@
 //!   link, restricted to the combinations statsmodels accepts for each family;
 //! * `offset`, `exposure`, `freq_weights` and `var_weights`;
 //! * `fit(scale=...)` ([`Scale`]) and `fit(cov_type=...)` ([`CovType`]: HC0-HC3, HAC);
-//! * [`GlmResults::summary`].
+//! * [`GlmResults::summary`], [`GlmResults::t_test`], [`GlmResults::f_test`] and
+//!   [`GlmResults::wald_test`].
 //!
 //! Input validation: nothing here panics on invalid input, and a successful fit
 //! never holds a non-finite coefficient, covariance or scale that bad input
