@@ -241,31 +241,62 @@ def unit_root_distance(params, names, kind):
     return float(np.min(np.abs(roots)) - 1.0) if roots.size else float("inf")
 
 
-def ar_distance_to_minus_one(params, names):
-    """Smallest |lambda + 1| over the eigenvalues lambda of the ARMA block of the transition
-    matrix (the inverse roots of the full AR lag polynomial) at statsmodels' estimates; inf
-    without AR terms."""
-    poly = np.array([1.0])
-    for prefix in ("ar.L", "ar.S.L"):
-        terms = [(int(n[len(prefix):]), float(params[k])) for k, n in enumerate(names)
-                 if n.startswith(prefix) and n[len(prefix):].isdigit()]
-        if terms:
-            factor = np.zeros(1 + max(lag for lag, _ in terms))
-            factor[0] = 1.0
-            for lag, v in terms:
-                factor[lag] = -v
-            poly = np.convolve(poly, factor)
-    roots = np.roots(poly[::-1]) if len(poly) > 1 else np.array([])
-    roots = roots[np.abs(roots) > 0]
-    return float(np.min(np.abs(1.0 / roots + 1.0))) if roots.size else float("inf")
+def _doubling_lyapunov(a, q, complex_step=False):
+    """X = A X A' + Q by the doubling algorithm (what ferrometrics uses); raises when A is not
+    stable enough for it to converge."""
+    x, ak = np.array(q, copy=True), np.array(a, copy=True)
+    for _ in range(200):
+        inc = ak @ x @ ak.T
+        x = x + inc
+        if np.max(np.abs(inc)) <= 1e-20 * np.max(np.abs(x)):
+            return x
+        ak = ak @ ak
+    raise ValueError("the doubling algorithm did not converge")
+
+
+def stationary_init_error(make, params):
+    """How much statsmodels' own stationary initialization costs its log-likelihood terms: the
+    largest relative difference between `loglikeobs` and the same filter started from a
+    doubling-algorithm solution of the Lyapunov equation (statsmodels' Python-level
+    initialization with its solver swapped, entered as a known initialization). Rounding level
+    (1e-13 or less) for ordinary cases, with or without a concentrated scale. Returns
+    (error, None), or (None, reason) when the measurement fails."""
+    import statsmodels.tsa.statespace.tools as sstools
+
+    try:
+        params = np.asarray(params, dtype=float)
+        model = make()
+        default = np.asarray(model.loglikeobs(params), dtype=float)
+        model.update(params)
+        solver = sstools.solve_discrete_lyapunov
+        sstools.solve_discrete_lyapunov = _doubling_lyapunov
+        try:
+            mean, diffuse_cov, stationary_cov = model.ssm.initialization(model=model.ssm)
+        finally:
+            sstools.solve_discrete_lyapunov = solver
+        reference_model = make()
+        reference_model.update(params)
+        reference_model.ssm.initialize_known(
+            mean, stationary_cov + reference_model.initial_variance * diffuse_cov)
+        reference = np.asarray(reference_model.ssm.filter().llf_obs, dtype=float)
+        burn = int(model.loglikelihood_burn)
+        a, b = default[burn:], reference[burn:]
+        both = np.isfinite(a) & np.isfinite(b)
+        if a.shape != b.shape or not both.any():
+            return None, "no comparable log-likelihood terms"
+        return float(np.max(np.abs(a[both] - b[both]) / np.maximum(np.abs(b[both]), 1.0))), None
+    except Exception as e:  # noqa: BLE001 - recorded in the case, never fatal
+        return None, f"{type(e).__name__}: {e}"[:200]
 
 
 def opg_step_spread(model, params):
     """How far statsmodels' own OPG standard errors move when the complex step of its scores
     (sqrt(eps) * max(|x|, 0.1), as in MLEModel.score_obs) is multiplied by 0.1 or 10: the
-    largest relative change of any bse. About 1e-11 for well-behaved cases; inf when a
-    computation fails."""
+    largest relative change of any bse, with the covariance inverted as in
+    MLEResults._cov_params_opg (pinv_extended). About 1e-11 for ordinary cases. Returns
+    (spread, None), or (inf, reason) when a computation fails (the bse are then not compared)."""
     from statsmodels.tools.numdiff import approx_fprime_cs
+    from statsmodels.tools.tools import pinv_extended
 
     try:
         params = np.asarray(params, dtype=float)
@@ -276,13 +307,16 @@ def opg_step_spread(model, params):
             s = approx_fprime_cs(params, model.loglikeobs, epsilon=eps,
                                  kwargs={"transformed": True, "includes_fixed": True, "complex_step": True})
             s = s[burn:]
-            return np.sqrt(np.diag(np.linalg.pinv(s.T @ s)))
+            cov, _ = pinv_extended(s.T @ s)
+            return np.sqrt(np.diag(cov))
 
         base = bse(1.0)
         moves = [float(np.max(np.abs(bse(k) - base) / np.abs(base))) for k in (0.1, 10.0)]
-        return max(moves) if all(np.isfinite(moves)) else float("inf")
-    except Exception:  # noqa: BLE001
-        return float("inf")
+        if all(np.isfinite(moves)):
+            return max(moves), None
+        return float("inf"), "a standard error is zero or not finite"
+    except Exception as e:  # noqa: BLE001 - recorded in the case, never fatal
+        return float("inf"), f"{type(e).__name__}: {e}"[:200]
 
 
 def correlation_condition(res):
@@ -308,14 +342,6 @@ def correlation_condition(res):
 # 60-digit solution of the Lyapunov equation showed statsmodels' log-likelihood off
 # by 3.9e-5 and 1.2e-5 (relative) and ferrometrics' by 1.8e-7 and 5.8e-10.
 STATIONARY_ILL_CONDITIONED = 1e-4
-# statsmodels' default stationary initialization also loses accuracy when the ARMA block of
-# the transition matrix has an eigenvalue close to -1 (an AR coefficient close to -1, or a
-# seasonal AR coefficient close to 1 with an even period). Against the same statsmodels filter
-# started from a doubling-algorithm initialization, its log-likelihood terms were off by
-# 6.6e-9 at |lambda + 1| = 8.4e-4, 2.7e-7 at 4.2e-4 and 1.6e-6 at 1.7e-4 (seed 20261221, arima
-# index 352, seasonal AR coefficient varied); ferrometrics agreed with the doubling-initialized
-# filter to 8e-11. Such cases are gray. tools/differential/findings/README.md (f).
-STATIONARY_NEAR_MINUS_ONE = 1e-3
 # Estimates this close to the stationarity or invertibility boundary sit on a
 # likelihood boundary or ridge, where local optimizers from the same start end at
 # different points (seed 20261219, arima index 311: MA root 1.0029, statsmodels
@@ -393,6 +419,7 @@ def build_sarimax(rng, index, cls):
         })
         holder.update(opg_corr_cond=correlation_condition(res),
                       opg_step_spread=opg_step_spread(model, res.params),
+                      init_error=stationary_init_error(mk, res.params),
                       params=np.asarray(res.params), names=list(model.param_names), best=best, default=float(res.llf),
                       converged=bool(res.mle_retvals["converged"]), errs=errs,
                       burn=int(model.loglikelihood_burn))
@@ -422,18 +449,20 @@ def build_sarimax(rng, index, cls):
             meta["gray"] = True
             meta["diffuse_ill_conditioned"] = True
         meta["opg_corr_cond"] = holder["opg_corr_cond"]
-        meta["opg_step_spread"] = holder["opg_step_spread"]
+        spread, why = holder["opg_step_spread"]
+        meta["opg_step_spread"] = spread
+        if why:
+            meta["opg_step_spread_failed"] = why
+        init_error, why = holder["init_error"]
+        meta["stationary_init_error"] = init_error
+        if why:
+            meta["stationary_init_error_failed"] = why
         ar_dist = unit_root_distance(holder["params"], names, "ar")
         ma_dist = unit_root_distance(holder["params"], names, "ma")
         meta["unit_root_distance"] = {"ar": ar_dist, "ma": ma_dist}
         if ar_dist < STATIONARY_ILL_CONDITIONED and (cls == "ARIMA" or enforce):
             meta["gray"] = True
             meta["stationary_ill_conditioned"] = True
-        minus_one = ar_distance_to_minus_one(holder["params"], names)
-        meta["ar_distance_to_minus_one"] = minus_one
-        if minus_one < STATIONARY_NEAR_MINUS_ONE and (cls == "ARIMA" or enforce):
-            meta["gray"] = True
-            meta["stationary_near_minus_one"] = True
         if min(ar_dist, ma_dist) < E2E_BOUNDARY:
             meta["e2e_boundary"] = True
         if float(holder["best"]) - float(holder["default"]) > 0.01 * abs(float(holder["default"])):

@@ -40,6 +40,28 @@ fn handlers() -> Vec<(&'static str, Handler)> {
     .concat()
 }
 
+/// Cases that once failed a nightly run although the cause was the statsmodels reference, kept
+/// with the metadata the generator now records (`tests/differential/regressions/`, taken from
+/// the CI runner's own inputs, see tools/differential/findings/README.md (f)). Runs on every
+/// `cargo test`, so that a change to the comparison rules is checked against them.
+#[test]
+fn differential_regressions() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/differential/regressions");
+    let (summary, report, failures) = run_dir(&dir, &handlers());
+    for model in ["arima", "glm", "sarimax"] {
+        let row = summary
+            .lines()
+            .find(|l| l.starts_with(&format!("{model} ")));
+        assert!(
+            row.is_some_and(|l| l.split_whitespace().nth(1) == Some("1")),
+            "expected one {model} case in {}:\n{summary}",
+            dir.display()
+        );
+    }
+    assert_eq!(failures, 0, "{summary}\n{report}");
+}
+
 #[test]
 fn differential() {
     let Some(dir) = std::env::var_os("FERROMETRICS_DIFF_DIR") else {

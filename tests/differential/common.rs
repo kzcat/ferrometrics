@@ -48,27 +48,34 @@ pub fn cond2_tol(cond: f64) -> f64 {
     (COND2_FACTOR * cond * cond).max(cond_tol(cond))
 }
 
-/// Absolute error of `t_i = b_i / se_i` that an absolute error `se_abs` in `se_i` causes:
-/// `|b_i| se_abs / se_i^2`. The `bse` fields pass on a norm-wise absolute floor (by default
-/// [`ABS_FLOOR`] times the largest standard error), so a standard error that is rounding
-/// noise next to the others passes there, and its t value needs the same allowance. Seed
-/// 20261221, glm index 59 (binomial, Cauchy link, HAC, n = 9): bse 1.2e-11 next to 0.24, a
-/// variance 2.6e-21 times the largest; from the same inputs and pinned versions statsmodels
-/// gives t = -7.163751e10 on the CI runner and -7.163641e10 (ferrometrics' value) on another
-/// machine.
+/// Largest change of `t_i = b_i / se_i` when `se_i` is off by up to `se_abs`:
+/// `|b_i| / (se_i - se_abs) - |b_i| / se_i = |b_i| se_abs / (se_i (se_i - se_abs))`, and
+/// infinite (not comparable) when `se_abs >= se_i`. The `bse` fields pass on a norm-wise
+/// absolute floor (by default [`ABS_FLOOR`] times the largest standard error), so a standard
+/// error that is rounding noise next to the others passes there, and its t value (and p
+/// value) needs the same allowance. Seed 20261221, glm index 59 (binomial, Cauchy link, HAC,
+/// n = 9): bse 1.2e-11 next to 0.24, a variance 2.6e-21 times the largest; from the same
+/// inputs and pinned versions statsmodels gives t = -7.163751e10 on the CI runner and
+/// -7.163641e10 (ferrometrics' value) on another machine. Zero for ordinary coefficients.
 pub fn t_abs_from_bse(params: &[f64], bse: &[f64], se_abs: f64) -> Vec<f64> {
     params
         .iter()
         .zip(bse)
-        .map(|(b, se)| {
-            if *se > 0.0 {
-                b.abs() * se_abs / (se * se)
-            } else {
+        .map(|(b, &se)| {
+            if se <= 0.0 || se_abs <= 0.0 || !se.is_finite() || b.abs() == 0.0 {
                 0.0
+            } else if se_abs >= se {
+                f64::INFINITY
+            } else {
+                b.abs() * (se_abs / se) / (se - se_abs)
             }
         })
         .collect()
 }
+
+/// Largest slope of a two-sided p-value in its t statistic: `2 * phi(0)` for the normal
+/// distribution, which bounds the t distributions too.
+pub const P_SLOPE: f64 = 0.8;
 
 /// Largest magnitude in `vals` (finite entries), used for norm-wise absolute floors.
 pub fn max_abs(vals: &[f64]) -> f64 {

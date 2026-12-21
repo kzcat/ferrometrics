@@ -198,11 +198,22 @@ case.
   1.7e-4 (index 352 with its seasonal AR coefficient varied). Index 352 regenerated on the other
   machine also failed on `loglikeobs` and `resid` (5e-7 to 5.5e-6).
 
-  Rules: the generator records `opg_step_spread`, how far statsmodels' own bse move when the
-  step is scaled by 0.1 or 10 (about 1e-11 in ordinary cases), and `tests/differential/tsa.rs`
-  compares bse no tighter than twice that, skipping the field above 5%. Cases with
-  |lambda + 1| < 1e-3 and a stationary initialization are gray (`STATIONARY_NEAR_MINUS_ONE` in
-  `tools/differential/models/tsa.py`).
+  The distance to -1 alone does not predict that error. In the 33 non-concentrated cases with
+  |lambda + 1| < 1e-2 from three seed runs, it went from 1e-13 (at |lambda + 1| = 9e-5) to
+  1 (at 2e-8). It was 2e-4 at 3e-4, and still 7e-7 at 2.7e-3. So the generator measures it per
+  case (`stationary_init_error`). The method gives 0 to 3.5e-14 on well-conditioned cases, with
+  and without a concentrated scale.
+
+  Rules, all measurements of the reference's own precision:
+  * `opg_step_spread` (generator) is how far statsmodels' own bse move when the step is scaled
+    by 0.1 or 10, about 1e-11 in ordinary cases. `tests/differential/tsa.rs` compares bse no
+    tighter than twice that, and skips the field above 5%.
+  * `stationary_init_error` (generator): the strict layer (llf, information criteria,
+    `loglikeobs`, residuals, forecasts) is compared no tighter than ten times it
+    (`layer1_tol`). That allows for the 5.5e-6 residual error seen at an error of 1e-6.
+
+  `tests/differential/regressions/` keeps the three CI cases with this metadata, checked on
+  every `cargo test`. They fail without these rules.
 * **GLM binomial, Cauchy link, HAC (maxlags 5), n = 9, index 59.** The t value of a coefficient
   whose standard error is rounding noise: bse 1.2e-11 next to 0.24 for the largest, a variance
   2.6e-21 times the largest. From identical inputs statsmodels gives t = -7.163751e10 on the CI

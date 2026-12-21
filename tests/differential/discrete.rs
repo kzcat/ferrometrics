@@ -4,7 +4,8 @@ use ferrometrics::Error;
 use ferrometrics::discrete::{BinaryResults, Logit, Probit};
 
 use super::common::{
-    ABS_FLOOR, Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, max_abs, t_abs_from_bse,
+    ABS_FLOOR, Case, Handler, Out, P_SLOPE, TOL, clamp_tol, cond_tol, cond2_tol, max_abs,
+    t_abs_from_bse,
 };
 
 pub const HANDLERS: &[(&str, Handler)] = &[("logit", logit), ("probit", probit)];
@@ -58,7 +59,8 @@ fn check(c: &Case, res: &BinaryResults) -> Result<Out, Error> {
             .map(|(se, noise)| if *se > 0.0 { 1e-8 / se + noise } else { 0.0 })
             .collect(),
     )
-    .push_abs("pvalues", res.pvalues.iter().copied(), tol_p, 1e-12)
+    .push("pvalues", res.pvalues.iter().copied(), tol_p)
+    .with_abs_each(t_noise.iter().map(|n| (P_SLOPE * n).max(1e-12)).collect())
     .push("conf_int_lower", lo.iter().copied(), tol_cov)
     .with_abs_each(ci_abs.clone())
     .push("conf_int_upper", hi.iter().copied(), tol_cov)

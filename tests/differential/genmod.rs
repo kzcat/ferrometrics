@@ -5,7 +5,7 @@ use ferrometrics::genmod::{CovType, Family, FitOptions, Glm, HacKernel, Link, Sc
 use serde_json::Value;
 
 use super::common::{
-    ABS_FLOOR, Case, Handler, Out, clamp_tol, cond_tol, cond2_tol, max_abs, parse_f64,
+    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs, parse_f64,
     t_abs_from_bse,
 };
 
@@ -178,7 +178,8 @@ fn glm(c: &Case) -> Result<Out, Error> {
             .map(|(se, noise)| if *se > 0.0 { 1e-8 / se + noise } else { 0.0 })
             .collect(),
     )
-    .push_abs("pvalues", res.pvalues.iter().copied(), tol_p, 1e-12)
+    .push("pvalues", res.pvalues.iter().copied(), tol_p)
+    .with_abs_each(t_noise.iter().map(|n| (P_SLOPE * n).max(1e-12)).collect())
     .push("conf_int_lower", lo.iter().copied(), tol_cov)
     .with_abs_each(ci_abs.clone())
     .push("conf_int_upper", hi.iter().copied(), tol_cov)

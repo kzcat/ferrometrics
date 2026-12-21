@@ -327,6 +327,23 @@ fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
     }
 }
 
+/// Tolerance of the strict layer: [`STRICT`], or ten times the error of statsmodels' own
+/// stationary initialization when that is larger. The generator measures it
+/// (`stationary_init_error`) against the same statsmodels filter started from a
+/// doubling-algorithm solution of the Lyapunov equation; it is rounding level in ordinary cases
+/// and grows near the unit circle, most near a transition eigenvalue of -1 (seed 20261221:
+/// 1e-6 at |lambda + 1| = 2.8e-4, where that filter agreed with ferrometrics to 8e-11).
+/// Residuals and forecasts inherit the error and can lose a little more relative accuracy
+/// (5.5e-6 for a residual at an error of 1e-6), hence the factor ten.
+/// tools/differential/findings/README.md (f).
+fn layer1_tol(c: &Case) -> f64 {
+    let init_error = c
+        .meta_f64("stationary_init_error")
+        .filter(|e| e.is_finite())
+        .unwrap_or(0.0);
+    clamp_tol(STRICT.max(10.0 * init_error))
+}
+
 fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error> {
     let burn = c.meta["burn"].as_u64().unwrap_or(0);
     let integrated = c.meta["integration"].as_u64().unwrap_or(0) > 0;
@@ -335,7 +352,7 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
     } else {
         1e-10
     };
-    let tol = STRICT;
+    let tol = layer1_tol(c);
     // OPG standard errors: the cross-product of numerical scores is inverted, so a nearly
     // unidentified model (ARMA roots that almost cancel: standard errors far above 1) amplifies the
     // scores' error by about bse^2. statsmodels' own scores are only accurate to ~1e-5 relative
@@ -354,11 +371,12 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
     // generator), so the bound grows with it: seed 20261220, arima index 102 (condition 5e7,
     // bse 27% apart) and sarimax index 88 (statsmodels' covariance has a negative variance).
     let corr_cond = c.meta_f64("opg_corr_cond").unwrap_or(1.0);
-    // The reference itself can be rounding noise: near a transition eigenvalue of -1
-    // statsmodels' stationary initialization makes its complex-step scores noise, and its bse
-    // move by up to 250% when the step is scaled by 0.1 or 10 (seed 20261221, arima index 352
-    // and sarimax index 383; 1e-11 in ordinary cases). The generator records that move as
-    // `opg_step_spread`; the comparison is no tighter than twice it, and skipped above 5%.
+    // The reference itself can be rounding noise: near the unit circle (most near a transition
+    // eigenvalue of -1) statsmodels' stationary initialization makes its complex-step scores
+    // noise, and its bse move by up to 250% when the step is scaled by 0.1 or 10 (seed
+    // 20261221, arima index 352 and sarimax index 383; 1e-11 in ordinary cases). The generator
+    // records that move as `opg_step_spread`; the comparison is no tighter than twice it, and
+    // skipped above 5% (also when the generator could not measure it: infinite spread).
     // tools/differential/findings/README.md (f).
     let step_spread = c.meta_f64("opg_step_spread").unwrap_or(0.0);
     let base = if stopped_early || bse_min < 5e-3 {
@@ -408,7 +426,7 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
     o.push_abs(
         "loglikeobs",
         m.loglikeobs(&params)?.iter().copied(),
-        STRICT,
+        layer1_tol(c),
         if c.meta["burn"].as_u64().unwrap_or(0) > 1
             || c.meta["integration"].as_u64().unwrap_or(0) > 0
         {
@@ -425,6 +443,11 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
     // Near the stationarity or invertibility boundary (`e2e_boundary`, see E2E_BOUNDARY in
     // tools/differential/models/tsa.py) local optimizers end at different points, so the gap is
     // reported in the note but not compared.
+    // Only the inputs in tests/differential/regressions set this: they check the strict layer,
+    // and our own fit of a long seasonal model takes half a minute in a debug build.
+    if c.meta_bool("skip_end_to_end") {
+        return Ok(o);
+    }
     let fit = m.fit()?;
     let gap = |reference: f64| ((reference - fit.llf) / reference.abs().max(1.0)).max(0.0);
     if !c.meta_bool("e2e_boundary") {
