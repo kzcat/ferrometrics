@@ -244,6 +244,41 @@ case.
   get 0.8 times the `se` part). Entries left with an infinite floor are counted with the
   skipped fields in the run summary.
 
+## (g) Nightly seed 20261222: statsmodels' White test loses digits the design condition does not predict
+
+[Issue #47](https://github.com/kzcat/ferrometrics/issues/47). `het_white`, index 47 (n = 4, p = 2,
+explicit constant, one column 7.4e-9 from collinear, `cond` 127.65, an outlier in x). The CI runner
+of the branch run 50838035743 and another Linux machine, same inputs and pinned versions, gave
+different `lm` and `fvalue`; ferrometrics is the closest to the truth. Reproduce from the run's
+`differential-inputs-20261222` artifact (line 48 of `het_white.jsonl`), now committed as
+`tests/differential/regressions/het_white.jsonl`.
+
+* 60-digit reference (the auxiliary regression of `het_white` on the squares and cross products,
+  solved with mpmath): `lm` 0.91094446008737. ferrometrics 0.9109445205980 (6.6e-8 relative off),
+  statsmodels on the CI runner 0.9109430321060 (1.6e-6), on the other machine 0.9109443301715
+  (1.4e-7). The harness tolerance was `4e-15 * cond^4` = 1.1e-6.
+* The auxiliary design [1, x, x^2] has condition number 2.0e13 (`cond^2` is 1.6e4), so the error
+  statsmodels makes cannot be predicted from `cond`. statsmodels' own answer for this input moves
+  with the row order alone: over all 24 row permutations `lm` is between 0.9109436942 and
+  0.9109447087.
+* Over 1,730 well-posed cases (six seeds of 2,000 `het_white` cases, n up to 120, rank-complete
+  auxiliary design, non-gray) the relative error of statsmodels' `lm` or `fvalue` against the
+  60-digit reference was above 1e-12 in 215 cases and above 1e-7 in 85, up to 2.7e-2 (`cond` 5.9e6).
+  The auxiliary condition number does not predict it either: the error is up to 2.1e3 times
+  `eps * cond(aux)`, and far below it in most cases.
+* `ref_spread` (generator, `het_white_ref_spread`): the largest relative range of `lm` and
+  `fvalue` over nine presentations of the same input to statsmodels (reversed rows, six fixed
+  random row permutations, reversed columns). Its error against the 60-digit reference was at most
+  1.4 times `ref_spread` measured on the same machine in all 215 cases above 1e-12 (median 0.29,
+  99th percentile 1.01). For index 47 `ref_spread` is 5.1e-7 and the CI runner's error 1.6e-6 to
+  2.1e-6 (4 times), so a different machine can be off by several times what the same machine
+  shows.
+* Rule: `tests/differential/stats.rs` compares the White test no tighter than
+  `10 * ref_spread` (`REF_SPREAD_FACTOR`), on top of the existing `cond2_tol(cond^2)`. A missing
+  measurement leaves the comparison as strict as before. A local run of seed 20261222 (400 cases,
+  all models) and of 12,000 `het_white` cases (six other seeds) has no failure.
+* Not changed: the Breusch-Pagan test, whose auxiliary design is `exog` itself.
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,

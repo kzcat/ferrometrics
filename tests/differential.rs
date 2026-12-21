@@ -51,7 +51,12 @@ fn differential_regressions() {
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/differential/regressions");
     let (summary, report, failures) = run_dir(&dir, &handlers());
-    for (model, cases) in [("arima", "2"), ("glm", "1"), ("sarimax", "1")] {
+    for (model, cases) in [
+        ("arima", "2"),
+        ("glm", "1"),
+        ("het_white", "2"),
+        ("sarimax", "1"),
+    ] {
         let row = summary
             .lines()
             .find(|l| l.starts_with(&format!("{model} ")));
