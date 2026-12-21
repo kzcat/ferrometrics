@@ -3,7 +3,9 @@
 use ferrometrics::Error;
 use ferrometrics::regression::{CovType, Gls, Ols, RegressionResults, Wls};
 
-use super::common::{Case, Handler, Out, clamp_tol, cond_tol, cond2_tol, max_abs};
+use super::common::{
+    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs, t_abs_from_bse,
+};
 
 pub const HANDLERS: &[(&str, Handler)] = &[("ols", ols), ("wls", wls), ("gls", gls)];
 
@@ -176,7 +178,7 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
     // mpmath on a rank-3 design whose params[1] is 1e-10 times the largest parameter:
     // statsmodels' relative error there is 90%, this crate's 2e-5).
     let bmax = max_abs(res.params.as_slice());
-    let t_abs: Vec<f64> = res
+    let own: Vec<f64> = res
         .bse
         .iter()
         .map(|se| {
@@ -187,12 +189,31 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
             }
         })
         .collect();
-    o.push("tvalues", res.tvalues.iter().copied(), tol_t);
-    if normwise {
-        o.with_abs_each(t_abs.clone());
-    }
-    // |dp/dt| <= 0.4 for the normal and t densities.
-    let p_abs: Vec<f64> = t_abs.iter().map(|a| (0.4 * a).max(1e-300)).collect();
+    // ... and se_i only to the floor of the bse field above (`t_abs_from_bse`, joint with the
+    // `tol_t * bmax` of b in `own`; negligible unless a standard error is close to that floor,
+    // and infinite, not compared, at or below it).
+    let se_abs = if normwise { tol_cov } else { ABS_FLOOR } * max_abs(res.bse.as_slice());
+    let b_abs = if normwise { tol_t * bmax } else { 0.0 };
+    let noise = t_abs_from_bse(res.params.as_slice(), res.bse.as_slice(), b_abs, se_abs);
+    // Below cond 1e3 `own` is zero (t is compared relative to itself) and the floor stays the
+    // default one, ABS_FLOOR times the largest t, unless `noise` is larger.
+    let t_abs: Vec<f64> = own
+        .iter()
+        .zip(&noise)
+        .map(|(a, n)| {
+            let floor = if normwise { 0.0 } else { ABS_FLOOR * tmax };
+            (a + n).max(floor)
+        })
+        .collect();
+    o.push("tvalues", res.tvalues.iter().copied(), tol_t)
+        .with_abs_each(t_abs);
+    // |dp/dt| <= 0.4 for the normal and t densities; P_SLOPE (the two-sided p-value) for the
+    // rounding-noise part.
+    let p_abs: Vec<f64> = own
+        .iter()
+        .zip(&noise)
+        .map(|(a, n)| (0.4 * a + P_SLOPE * n).max(1e-300))
+        .collect();
     o.push("pvalues", res.pvalues.iter().copied(), tol_p)
         .with_abs_each(p_abs);
     o.push("conf_int_lower", lo.iter().copied(), tol_t)

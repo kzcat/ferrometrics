@@ -327,6 +327,49 @@ fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
     }
 }
 
+/// Tolerance of the strict layer: [`STRICT`], or ten times the error of statsmodels' own
+/// stationary initialization when that is larger. The generator measures it
+/// (`stationary_init_error`) against the same statsmodels filter started from a
+/// doubling-algorithm solution of the Lyapunov equation; it is rounding level in ordinary cases
+/// and grows near the unit circle, most near a transition eigenvalue of -1 (seed 20261221:
+/// 1e-6 at |lambda + 1| = 2.8e-4, where that filter agreed with ferrometrics to 8e-11).
+/// Residuals and forecasts inherit the error and can lose a little more relative accuracy (a
+/// residual of 0.204 was 5.5e-6 off, relative, at an error of 1e-6), hence the factor ten;
+/// values near zero also need the absolute floor of [`layer1_obs_abs`].
+/// tools/differential/findings/README.md (f).
+fn layer1_tol(c: &Case) -> f64 {
+    clamp_tol(STRICT.max(10.0 * init_meta(c, "stationary_init_error")))
+}
+
+/// One of the generator's measurements of statsmodels' stationary initialization
+/// (`stationary_init_error`, `stationary_init_resid_error`, `stationary_init_forecast_error`).
+/// 0 when it is missing or the measurement failed (`stationary_init_error_failed`, 1 case in
+/// 1,515 in two local seed runs: the doubling algorithm did not converge), so the comparison
+/// stays as strict as without it: a tolerance is only widened by a measurement, and a mismatch
+/// then shows the failure reason in the report's metadata.
+fn init_meta(c: &Case, key: &str) -> f64 {
+    c.meta_f64(key).filter(|e| e.is_finite()).unwrap_or(0.0)
+}
+
+/// Absolute floor of the strict layer's per-observation values and forecasts, on top of
+/// `obs_abs`: ten times what statsmodels' stationary initialization costs them, measured as for
+/// [`layer1_tol`]. The relative tolerance cannot cover it where a value is near zero: the error
+/// is spread over the series, not proportional to each value (seed 20261221 regenerated on
+/// another machine, arima index 352: residuals of 0.077 and 0.046 off by 1.2e-6 and 1.3e-6,
+/// relative 1.5e-5 and 2.7e-5, where the generator measured 9.9e-7 for the log-likelihood
+/// terms and 1.8e-6 for the residuals; the doubling-initialized filter agrees with
+/// ferrometrics to 2e-10 there). Each measurement is in the units of the values it floors:
+/// - residuals: `stationary_init_resid_error`, the largest absolute difference;
+/// - forecast means and interval bounds: `stationary_init_forecast_error`, the same;
+/// - log-likelihood terms: `stationary_init_error`, absolute for terms below 1 in magnitude.
+///
+/// The factor ten is a margin for the reference's error itself varying between machines: the
+/// CI line of index 352 measures 3.7e-7 for the residuals here, while its residuals differ
+/// from those computed here by 5.2e-7.
+fn layer1_obs_abs(c: &Case, key: &str, obs_abs: f64) -> f64 {
+    obs_abs.max(10.0 * init_meta(c, key))
+}
+
 fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error> {
     let burn = c.meta["burn"].as_u64().unwrap_or(0);
     let integrated = c.meta["integration"].as_u64().unwrap_or(0) > 0;
@@ -335,7 +378,7 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
     } else {
         1e-10
     };
-    let tol = STRICT;
+    let tol = layer1_tol(c);
     // OPG standard errors: the cross-product of numerical scores is inverted, so a nearly
     // unidentified model (ARMA roots that almost cancel: standard errors far above 1) amplifies the
     // scores' error by about bse^2. statsmodels' own scores are only accurate to ~1e-5 relative
@@ -354,19 +397,32 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
     // generator), so the bound grows with it: seed 20261220, arima index 102 (condition 5e7,
     // bse 27% apart) and sarimax index 88 (statsmodels' covariance has a negative variance).
     let corr_cond = c.meta_f64("opg_corr_cond").unwrap_or(1.0);
+    // The reference itself can be rounding noise: near the unit circle (most near a transition
+    // eigenvalue of -1) statsmodels' stationary initialization makes its complex-step scores
+    // noise, and its bse move by up to 250% when the step is scaled by 0.1 or 10 (seed
+    // 20261221, arima index 352 and sarimax index 383; 1e-11 in ordinary cases). The generator
+    // records that move as `opg_step_spread`; the comparison is no tighter than twice it, and
+    // skipped above 5% (also when the generator could not measure it: infinite spread).
+    // tools/differential/findings/README.md (f).
+    let step_spread = c.meta_f64("opg_step_spread").unwrap_or(0.0);
     let base = if stopped_early || bse_min < 5e-3 {
         1e-2
     } else {
         3e-5 * (1.0 + bse_max * bse_max)
     };
-    let bse_tol = clamp_tol(base.max(SCORE_REL_ERR * corr_cond));
+    let bse_tol = clamp_tol(base.max(SCORE_REL_ERR * corr_cond).max(2.0 * step_spread));
     o.scalar("llf", r.llf, tol)
         .scalar("aic", r.aic, tol)
         .scalar("bic", r.bic, tol)
         .scalar("hqic", r.hqic, tol)
         .scalar("nobs_effective", r.nobs_effective as f64, 0.0)
         .push_abs("bse", r.bse.iter().copied(), bse_tol, 1e-10)
-        .push_abs("resid", r.resid.iter().copied(), tol, obs_abs);
+        .push_abs(
+            "resid",
+            r.resid.iter().copied(),
+            tol,
+            layer1_obs_abs(c, "stationary_init_resid_error", obs_abs),
+        );
     let steps = c.usize("steps");
     let fc = if c.has("exog_future") {
         r.get_forecast_exog(steps, &c.matrix("exog_future"))?
@@ -374,15 +430,17 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
         r.get_forecast(steps)?
     };
     let (lo, hi) = fc.conf_int(0.05)?;
+    // Forecast variances are not near zero, so the relative tolerance covers them.
+    let fc_abs = layer1_obs_abs(c, "stationary_init_forecast_error", 1e-10);
     o.push_abs(
         "forecast_mean",
         fc.predicted_mean.iter().copied(),
         tol,
-        1e-10,
+        fc_abs,
     )
     .push_abs("forecast_var", fc.var_pred_mean.iter().copied(), tol, 1e-10)
-    .push_abs("forecast_lower", lo.iter().copied(), tol, 1e-10)
-    .push_abs("forecast_upper", hi.iter().copied(), tol, 1e-10);
+    .push_abs("forecast_lower", lo.iter().copied(), tol, fc_abs)
+    .push_abs("forecast_upper", hi.iter().copied(), tol, fc_abs);
     Ok(())
 }
 
@@ -401,14 +459,18 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
     o.push_abs(
         "loglikeobs",
         m.loglikeobs(&params)?.iter().copied(),
-        STRICT,
-        if c.meta["burn"].as_u64().unwrap_or(0) > 1
-            || c.meta["integration"].as_u64().unwrap_or(0) > 0
-        {
-            DIFFUSE_OBS_ABS
-        } else {
-            1e-10
-        },
+        layer1_tol(c),
+        layer1_obs_abs(
+            c,
+            "stationary_init_error",
+            if c.meta["burn"].as_u64().unwrap_or(0) > 1
+                || c.meta["integration"].as_u64().unwrap_or(0) > 0
+            {
+                DIFFUSE_OBS_ABS
+            } else {
+                1e-10
+            },
+        ),
     );
     // Layer 2, loose: our own fit must reach a log-likelihood at least as high as statsmodels'
     // default fit (the thing it is compared with), up to E2E_LLF, and not be catastrophically
@@ -418,6 +480,11 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
     // Near the stationarity or invertibility boundary (`e2e_boundary`, see E2E_BOUNDARY in
     // tools/differential/models/tsa.py) local optimizers end at different points, so the gap is
     // reported in the note but not compared.
+    // Only the inputs in tests/differential/regressions set this: they check the strict layer,
+    // and our own fit of a long seasonal model takes half a minute in a debug build.
+    if c.meta_bool("skip_end_to_end") {
+        return Ok(o);
+    }
     let fit = m.fit()?;
     let gap = |reference: f64| ((reference - fit.llf) / reference.abs().max(1.0)).max(0.0);
     if !c.meta_bool("e2e_boundary") {

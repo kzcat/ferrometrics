@@ -4,7 +4,10 @@ use ferrometrics::Error;
 use ferrometrics::genmod::{CovType, Family, FitOptions, Glm, HacKernel, Link, Scale};
 use serde_json::Value;
 
-use super::common::{Case, Handler, Out, clamp_tol, cond_tol, cond2_tol, max_abs, parse_f64};
+use super::common::{
+    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs, parse_f64,
+    t_abs_from_bse,
+};
 
 pub const HANDLERS: &[(&str, Handler)] = &[("glm", glm)];
 
@@ -150,6 +153,13 @@ fn glm(c: &Case) -> Result<Out, Error> {
         .map(|(b, se)| tol_cov * (b.abs() + 2.0 * se.abs()))
         .collect();
     let pmax = max_abs(res.params.as_slice());
+    // b is accurate to 1e-8 absolute (see `params` below), se to the bse field's floor.
+    let t_noise = t_abs_from_bse(
+        res.params.as_slice(),
+        res.bse.as_slice(),
+        1e-8,
+        ABS_FLOOR * max_abs(res.bse.as_slice()),
+    );
     let mut o = Out::new();
     // The stopping rule (deviance change < 1e-8, absolute) limits the absolute accuracy of
     // coefficients that are close to zero.
@@ -161,14 +171,17 @@ fn glm(c: &Case) -> Result<Out, Error> {
     )
     .push("bse", res.bse.iter().copied(), tol_cov)
     .push("tvalues", res.tvalues.iter().copied(), tol_cov)
-    // t = b / se with b only accurate to 1e-8 absolute (see params).
+    // t = b / se with b only accurate to 1e-8 absolute (see params), and se only to the bse
+    // field's norm-wise floor (`t_abs_from_bse`).
     .with_abs_each(
         res.bse
             .iter()
-            .map(|se| if *se > 0.0 { 1e-8 / se } else { 0.0 })
+            .zip(&t_noise)
+            .map(|(se, noise)| if *se > 0.0 { 1e-8 / se + noise } else { 0.0 })
             .collect(),
     )
-    .push_abs("pvalues", res.pvalues.iter().copied(), tol_p, 1e-12)
+    .push("pvalues", res.pvalues.iter().copied(), tol_p)
+    .with_abs_each(t_noise.iter().map(|n| (P_SLOPE * n).max(1e-12)).collect())
     .push("conf_int_lower", lo.iter().copied(), tol_cov)
     .with_abs_each(ci_abs.clone())
     .push("conf_int_upper", hi.iter().copied(), tol_cov)

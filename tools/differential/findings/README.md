@@ -165,6 +165,85 @@ mismatch: [issue #18](https://github.com/kzcat/ferrometrics/issues/18).
   0. Since 0.1.1 the SVD works on an exactly rescaled copy and designs whose singular values leave
   [1e-150, 1e150] return `Err` (`tests/edge_scale.rs`).
 
+## (f) Nightly seed 20261221: statsmodels' stationary initialization near an eigenvalue of -1
+
+Three mismatches on the CI runner, none of them a ferrometrics bug. Reproduce them from the run's
+`differential-inputs-<seed>` artifact rather than by regenerating: for such cases statsmodels'
+optimizer ends at different parameters on another machine, so a regenerated case is a different
+case.
+
+* **ARIMA (1,1,1)x(1,0,1,12), index 352, and SARIMAX (2,1,1)x(1,0,1,6), index 383.** OPG bse at
+  statsmodels' own parameters (layer 1) up to 7 times apart. Both have a seasonal AR coefficient
+  close to 1 and an even period, so the ARMA block of the transition matrix has an eigenvalue
+  close to -1: -0.99966 and -0.99925 (|lambda + 1| = 3.4e-4 and 7.6e-4, cond(T + I) 7.8e3 and
+  3.7e3). statsmodels' bse there are noise:
+  * multiplying the complex step of its scores by 0.1 or 10 moves them by 250% and 79%;
+  * from the same inputs and pinned versions they differ by up to 23% between the CI runner and
+    another Linux machine, and parameters perturbed by 1e-9 (relative) move them by up to 270%;
+  * with the same parameters and an approximate-diffuse or known initial covariance instead of
+    the stationary one, the step-size spread is 5e-12 to 2e-11, so the noise comes from the
+    stationary initialization. (statsmodels solves its Lyapunov equation with a bilinear
+    transformation, which inverts `T + I`; ferrometrics uses the doubling algorithm.)
+
+  Reference: 5-point central differences of statsmodels' own real-arithmetic `loglikeobs` (steps
+  1e-4 and 3e-5 relative). ARIMA: reference bse (0.07587, 0.0096-0.0099, 0.011261, 0.143884,
+  0.1825), ferrometrics (0.075905, 0.009778, 0.011261, 0.143885, 0.182434), statsmodels on the CI
+  runner (0.078221, 0.077908, 0.011235, 0.143418, 0.137207). SARIMAX: ferrometrics within 2e-3 of
+  the reference for every bse, statsmodels up to 5.6 times off (`ma.L1`: reference 0.014855,
+  ferrometrics 0.014825, statsmodels 0.105954).
+
+  The log-likelihood terms are affected too, less. The same statsmodels filter started from a
+  doubling-algorithm initialization agrees with ferrometrics to 8e-11; statsmodels' default
+  initialization is off by 6.6e-9 at |lambda + 1| = 8.4e-4, 2.7e-7 at 4.2e-4 and 1.6e-6 at
+  1.7e-4 (index 352 with its seasonal AR coefficient varied). Index 352 regenerated on the other
+  machine also failed on `loglikeobs` and `resid`: residuals up to 1.8e-6 off in absolute terms,
+  which is 2.7e-5 relative for a residual of 0.046. There the doubling-initialized filter's
+  residuals agree with ferrometrics to 2e-10.
+
+  The distance to -1 alone does not predict that error. In the 33 non-concentrated cases with
+  |lambda + 1| < 1e-2 from three seed runs, it went from 1e-13 (at |lambda + 1| = 9e-5) to
+  1 (at 2e-8). It was 2e-4 at 3e-4, and still 7e-7 at 2.7e-3. So the generator measures it per
+  case (`stationary_init_error`). The method gives 0 to 3.5e-14 on well-conditioned cases, with
+  and without a concentrated scale.
+
+  Rules, all measurements of the reference's own precision:
+  * `opg_step_spread` (generator) is how far statsmodels' own bse move when the step is scaled
+    by 0.1 or 10, about 1e-11 in ordinary cases. `tests/differential/tsa.rs` compares bse no
+    tighter than twice that, and skips the field above 5%.
+  * `stationary_init_error` (generator): the strict layer (llf, information criteria,
+    `loglikeobs`, residuals, forecasts) is compared no tighter than ten times it, relative
+    (`layer1_tol`). It is an absolute error for log-likelihood terms below 1 in magnitude, so
+    ten times it is also an absolute floor for `loglikeobs` (`layer1_obs_abs`).
+  * `stationary_init_resid_error` (generator): the largest absolute difference of the residuals
+    between the same two filters. A relative tolerance cannot cover it, because the error is
+    spread over the series while some residuals are near zero (the regenerated index 352 above:
+    measured 1.8e-6, failures at residuals of 0.077 and 0.046). Ten times it is an absolute
+    floor for `resid` (`layer1_obs_abs`). In the two local seed runs (1,514 cases measured) its
+    median is 1e-16 and its 90th percentile 1e-13. The floor is above the existing one (1e-10,
+    or 1e-6 for integrated or diffuse models) in 5 cases that are not gray: the regenerated
+    index 352 and four where it is between 1.1e-10 and 1.2e-9.
+  * `stationary_init_forecast_error` (generator): the same for the forecast means and the bounds
+    of their 95% intervals, an absolute floor for those fields. 1.7e-6 for the regenerated index
+    352, whose forecasts are near 95 and pass on the relative tolerance. In the two local seed
+    runs no case that is not gray needed it; one gray case did (seed 20261222, sarimax index
+    133: 676.7542 against 676.7541).
+  * Failed measurements (1 of 1,515 cases: the doubling algorithm did not converge) leave the
+    comparison as strict as before: a tolerance is only widened by a measurement.
+
+  `tests/differential/regressions/` keeps the three CI cases and the regenerated index 352 with
+  this metadata, checked on every `cargo test`. Each fails without the rule that covers it; the
+  forecast and `loglikeobs` floors have no such case yet.
+* **GLM binomial, Cauchy link, HAC (maxlags 5), n = 9, index 59.** The t value of a coefficient
+  whose standard error is rounding noise: bse 1.2e-11 next to 0.24 for the largest, a variance
+  2.6e-21 times the largest. From identical inputs statsmodels gives t = -7.163751e10 on the CI
+  runner and -7.163641e10 on the other machine, which is also ferrometrics' value. The bse itself
+  passed on its norm-wise floor (1e-12 times the largest bse); its t value now gets the same
+  allowance: the exact largest change of `b / se` when `b` and `se` move by their own floors,
+  `(|b| + db) / (se - dse) - |b| / se`, infinite when `dse >= se` (`t_abs_from_bse` in
+  `tests/differential/common.rs`, used for GLM, Logit/Probit and the linear models; p-values
+  get 0.8 times the `se` part). Entries left with an infinite floor are counted with the
+  skipped fields in the run summary.
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,

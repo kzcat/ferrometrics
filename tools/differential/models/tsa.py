@@ -241,6 +241,108 @@ def unit_root_distance(params, names, kind):
     return float(np.min(np.abs(roots)) - 1.0) if roots.size else float("inf")
 
 
+def _doubling_lyapunov(a, q, complex_step=False):
+    """X = A X A' + Q by the doubling algorithm (what ferrometrics uses); raises when A is not
+    stable enough for it to converge."""
+    x, ak = np.array(q, copy=True), np.array(a, copy=True)
+    for _ in range(200):
+        inc = ak @ x @ ak.T
+        x = x + inc
+        if np.max(np.abs(inc)) <= 1e-20 * np.max(np.abs(x)):
+            return x
+        ak = ak @ ak
+    raise ValueError("the doubling algorithm did not converge")
+
+
+def _largest_difference(a, b):
+    """Largest absolute difference of the entries that are finite in both (0 when none are)."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    if a.shape != b.shape:
+        raise ValueError(f"shapes {a.shape} and {b.shape} differ")
+    both = np.isfinite(a) & np.isfinite(b)
+    return float(np.max(np.abs(a[both] - b[both]), initial=0.0))
+
+
+def stationary_init_error(make, params, steps, exog_future):
+    """How much statsmodels' own stationary initialization costs its results, measured against
+    the same model started from a doubling-algorithm solution of the Lyapunov equation
+    (statsmodels' Python-level initialization with its solver swapped, entered as a known
+    initialization). Returns (errors, None), or (None, reason) when the measurement fails, with
+    errors:
+    - "loglikeobs": the largest difference of the log-likelihood terms after the burn-in,
+      relative to max(|term|, 1). Rounding level (1e-13 or less) for ordinary cases, with or
+      without a concentrated scale.
+    - "resid": the largest absolute difference of the residuals (one-step forecast errors),
+      over all observations, as `resid` is compared.
+    - "forecast": the largest absolute difference of the forecast means and the bounds of their
+      95% intervals, for the `steps` forecasts that are compared."""
+    import statsmodels.tsa.statespace.tools as sstools
+
+    try:
+        params = np.asarray(params, dtype=float)
+        model = make()
+        default = np.asarray(model.loglikeobs(params), dtype=float)
+        model.update(params)
+        solver = sstools.solve_discrete_lyapunov
+        sstools.solve_discrete_lyapunov = _doubling_lyapunov
+        try:
+            mean, diffuse_cov, stationary_cov = model.ssm.initialization(model=model.ssm)
+        finally:
+            sstools.solve_discrete_lyapunov = solver
+        reference_model = make()
+        reference_model.update(params)
+        # filter() keeps a known initialization (SARIMAX.update does not reset it)
+        reference_model.ssm.initialize_known(
+            mean, stationary_cov + reference_model.initial_variance * diffuse_cov)
+        default_res = make().filter(params, cov_type="none")
+        reference_res = reference_model.filter(params, cov_type="none")
+        reference = np.asarray(reference_res.llf_obs, dtype=float)
+        burn = int(model.loglikelihood_burn)
+        a, b = default[burn:], reference[burn:]
+        both = np.isfinite(a) & np.isfinite(b)
+        if a.shape != b.shape or not both.any():
+            return None, "no comparable log-likelihood terms"
+        errors = {"loglikeobs": float(np.max(np.abs(a[both] - b[both]) / np.maximum(np.abs(b[both]), 1.0))),
+                  "resid": _largest_difference(default_res.resid, reference_res.resid)}
+        fc = [r.get_forecast(steps, exog=exog_future) for r in (default_res, reference_res)]
+        errors["forecast"] = max(
+            _largest_difference(fc[0].predicted_mean, fc[1].predicted_mean),
+            _largest_difference(fc[0].conf_int(alpha=0.05), fc[1].conf_int(alpha=0.05)))
+        return errors, None
+    except Exception as e:  # noqa: BLE001 - recorded in the case, never fatal
+        return None, f"{type(e).__name__}: {e}"[:200]
+
+
+def opg_step_spread(model, params):
+    """How far statsmodels' own OPG standard errors move when the complex step of its scores
+    (sqrt(eps) * max(|x|, 0.1), as in MLEModel.score_obs) is multiplied by 0.1 or 10: the
+    largest relative change of any bse, with the covariance inverted as in
+    MLEResults._cov_params_opg (pinv_extended). About 1e-11 for ordinary cases. Returns
+    (spread, None), or (inf, reason) when a computation fails (the bse are then not compared)."""
+    from statsmodels.tools.numdiff import approx_fprime_cs
+    from statsmodels.tools.tools import pinv_extended
+
+    try:
+        params = np.asarray(params, dtype=float)
+        burn = int(model.loglikelihood_burn)
+
+        def bse(scale):
+            eps = np.sqrt(np.finfo(float).eps) * np.maximum(np.abs(params), 0.1) * scale
+            s = approx_fprime_cs(params, model.loglikeobs, epsilon=eps,
+                                 kwargs={"transformed": True, "includes_fixed": True, "complex_step": True})
+            s = s[burn:]
+            cov, _ = pinv_extended(s.T @ s)
+            return np.sqrt(np.diag(cov))
+
+        base = bse(1.0)
+        moves = [float(np.max(np.abs(bse(k) - base) / np.abs(base))) for k in (0.1, 10.0)]
+        if all(np.isfinite(moves)):
+            return max(moves), None
+        return float("inf"), "a standard error is zero or not finite"
+    except Exception as e:  # noqa: BLE001 - recorded in the case, never fatal
+        return float("inf"), f"{type(e).__name__}: {e}"[:200]
+
+
 def correlation_condition(res):
     """Condition number of the correlation matrix of statsmodels' OPG covariance
     (scale-free, unlike the covariance itself); inf when a variance is not
@@ -340,6 +442,8 @@ def build_sarimax(rng, index, cls):
             "llf_gap": lambda: 0.0, "llf_gap_tight": lambda: 0.0,
         })
         holder.update(opg_corr_cond=correlation_condition(res),
+                      opg_step_spread=opg_step_spread(model, res.params),
+                      init_error=stationary_init_error(mk, res.params, steps, exog_future),
                       params=np.asarray(res.params), names=list(model.param_names), best=best, default=float(res.llf),
                       converged=bool(res.mle_retvals["converged"]), errs=errs,
                       burn=int(model.loglikelihood_burn))
@@ -369,6 +473,17 @@ def build_sarimax(rng, index, cls):
             meta["gray"] = True
             meta["diffuse_ill_conditioned"] = True
         meta["opg_corr_cond"] = holder["opg_corr_cond"]
+        spread, why = holder["opg_step_spread"]
+        meta["opg_step_spread"] = spread
+        if why:
+            meta["opg_step_spread_failed"] = why
+        init_errors, why = holder["init_error"]
+        init_errors = init_errors or {}
+        meta["stationary_init_error"] = init_errors.get("loglikeobs")
+        meta["stationary_init_resid_error"] = init_errors.get("resid")
+        meta["stationary_init_forecast_error"] = init_errors.get("forecast")
+        if why:
+            meta["stationary_init_error_failed"] = why
         ar_dist = unit_root_distance(holder["params"], names, "ar")
         ma_dist = unit_root_distance(holder["params"], names, "ma")
         meta["unit_root_distance"] = {"ar": ar_dist, "ma": ma_dist}

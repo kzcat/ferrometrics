@@ -48,6 +48,65 @@ pub fn cond2_tol(cond: f64) -> f64 {
     (COND2_FACTOR * cond * cond).max(cond_tol(cond))
 }
 
+/// The part of the largest change of `t_i = b_i / se_i` that comes from `se_i` being off by up
+/// to `se_abs`, when `b_i` is off by up to `b_abs` at the same time. The largest change is
+/// `(|b_i| + b_abs) / (se_i - se_abs) - |b_i| / se_i`, which is `b_abs / se_i` (the caller's
+/// term for `b`) plus `(|b_i| + b_abs) se_abs / (se_i (se_i - se_abs))` (returned here). It is
+/// infinite (not comparable) when `se_abs >= se_i`; the NaN and infinity classes of the t
+/// values are still compared. The `bse` fields pass on a norm-wise absolute floor (by default
+/// [`ABS_FLOOR`] times the largest standard error), so a standard error that is rounding noise
+/// next to the others passes there, and its t value (and p value) needs the same allowance.
+/// Seed 20261221, glm index 59 (binomial, Cauchy link, HAC, n = 9): bse 1.2e-11 next to 0.24,
+/// a variance 2.6e-21 times the largest; from the same inputs and pinned versions statsmodels
+/// gives t = -7.163751e10 on the CI runner and -7.163641e10 (ferrometrics' value) on another
+/// machine. For ordinary coefficients it is about `se_abs / se_i` times `|t_i|`.
+pub fn t_abs_from_bse(params: &[f64], bse: &[f64], b_abs: f64, se_abs: f64) -> Vec<f64> {
+    params
+        .iter()
+        .zip(bse)
+        .map(|(b, &se)| {
+            let num = b.abs() + b_abs;
+            if se <= 0.0 || se_abs <= 0.0 || !se.is_finite() || num == 0.0 {
+                0.0
+            } else if se_abs >= se {
+                f64::INFINITY
+            } else {
+                num * (se_abs / se) / (se - se_abs)
+            }
+        })
+        .collect()
+}
+
+/// Largest slope of a two-sided p-value in its t statistic: `2 * phi(0)` = 0.798 for the
+/// normal distribution. It bounds the t distributions too: their density at 0 is lower
+/// (slope 0.637 for 1 degree of freedom, 0.778 for 10).
+pub const P_SLOPE: f64 = 0.8;
+
+#[test]
+fn t_abs_from_bse_is_the_exact_bound() {
+    let (b_abs, se_abs) = (1e-8, 1e-3);
+    let params = [2.0, -0.5, 0.0, 1.0, 1.0, 1.0];
+    let bse = [0.5, 0.01, 0.002, 1e-3, 0.0, f64::NAN];
+    let got = t_abs_from_bse(&params, &bse, b_abs, se_abs);
+    for i in 0..3 {
+        let (b, se) = (params[i], bse[i]);
+        // the worst case moves b away from zero and se down
+        let exact = (b.abs() + b_abs) / (se - se_abs) - b.abs() / se;
+        let total = b_abs / se + got[i];
+        assert!(
+            (total - exact).abs() <= 1e-12 * exact,
+            "{i}: {total} vs {exact}"
+        );
+    }
+    assert!(
+        got[2] > 0.0,
+        "a zero coefficient still moves by b_abs / (se - se_abs)"
+    );
+    assert!(got[3].is_infinite(), "se_abs >= se: not comparable");
+    assert_eq!(&got[4..], &[0.0, 0.0], "no standard error: nothing to add");
+    assert_eq!(t_abs_from_bse(&[1.0], &[0.5], 1e-8, 0.0), vec![0.0]);
+}
+
 /// Largest magnitude in `vals` (finite entries), used for norm-wise absolute floors.
 pub fn max_abs(vals: &[f64]) -> f64 {
     vals.iter()
@@ -306,7 +365,12 @@ fn compare(case: &Case, expected: &Value, out: &Out) -> Result<bool, String> {
             .filter(|v| v.is_finite())
             .fold(0.0_f64, |m, v| m.max(v.abs()));
         let abs = f.abs.unwrap_or(ABS_FLOOR * scale);
-        relaxed |= f.tol.is_infinite();
+        // An entry with an infinite absolute floor (`t_abs_from_bse`) is not compared either.
+        relaxed |= f.tol.is_infinite()
+            || abs.is_infinite()
+            || f.abs_each
+                .as_ref()
+                .is_some_and(|a| a.iter().any(|v| v.is_infinite()));
         let mut shown = 0;
         for (i, (g, e)) in f.vals.iter().zip(&exp).enumerate() {
             let abs_i = f.abs_each.as_ref().map_or(abs, |a| a[i]);
