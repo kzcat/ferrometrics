@@ -145,16 +145,28 @@ fn ztest_h(c: &Case) -> Result<Out, Error> {
     Ok(o)
 }
 
+/// Factor between the spread of statsmodels' White test under reordering and the tolerance.
+/// In 1,730 well-posed cases the error of statsmodels against a 60-digit reference was at most
+/// 1.4 times the spread measured on the same machine (215 cases above 1e-12); another machine
+/// gave 4 times it in the case that led here (findings/README.md (g)).
+const REF_SPREAD_FACTOR: f64 = 10.0;
+
 fn het(c: &Case, white: bool) -> Result<Out, Error> {
     let (e, x) = (c.dvec("resid"), c.matrix("exog"));
     let cond = c.meta_f64("cond").unwrap_or(1.0);
     // The auxiliary regression of White's test has the squares and cross products of the columns:
     // its condition number is about cond^2.
-    let tol = clamp_tol(if white {
-        cond2_tol(cond * cond)
+    let tol = if white {
+        // statsmodels solves that regression with `pinv` and loses digits the condition number
+        // does not predict (about 1e-6 at cond 128 against the 1e-15 * cond^4 above, and a
+        // different amount on another machine: seed 20261222, index 47). The generator measures
+        // how far its own answer moves under a reordering of the same input (`ref_spread`); the
+        // comparison is no tighter than ten times that, see findings/README.md (g).
+        cond2_tol(cond * cond).max(REF_SPREAD_FACTOR * c.meta_f64("ref_spread").unwrap_or(0.0))
     } else {
         cond2_tol(cond)
-    });
+    };
+    let tol = clamp_tol(tol);
     let r = if white {
         het_white(&e, &x)?
     } else {

@@ -133,6 +133,31 @@ def design_for_tests(rng, with_const=True, n_hi=1500):
     return n, X, tags
 
 
+def het_white_ref_spread(e, X):
+    """How far statsmodels' own White test moves when the same input is presented differently:
+    rows reversed, six fixed random row permutations, columns reversed. The largest relative range
+    (max - min over the 9 runs, divided by the largest magnitude) of `lm` and `fvalue`, which
+    measures the rounding noise of the reference on this input (its auxiliary regression is solved
+    by `pinv` on the squares and cross products of the columns, a design that is far worse
+    conditioned than `exog`). A fixed generator keeps the case a pure function of (seed, index)."""
+    try:
+        e, X = np.asarray(e, float), np.asarray(X, float)
+        n = len(e)
+        rng = np.random.default_rng(12345)
+        perms = [np.arange(n)[::-1]] + [rng.permutation(n) for _ in range(6)]
+        outs = [dg.het_white(e, X)] + [dg.het_white(e[p], X[p]) for p in perms] + [dg.het_white(e, X[:, ::-1])]
+        spread = 0.0
+        for k in (0, 2):  # lm, fvalue
+            v = np.array([float(o[k]) for o in outs])
+            if not np.all(np.isfinite(v)):
+                return None
+            top = np.abs(v).max()
+            spread = max(spread, float((v.max() - v.min()) / top) if top > 0 else 0.0)
+        return spread
+    except Exception:
+        return None
+
+
 def build_het(rng, index, which):
     n, X, tags = design_for_tests(rng)
     k = X.shape[1]
@@ -159,6 +184,10 @@ def build_het(rng, index, which):
         # the auxiliary design has the squares and cross products: k (k + 1) / 2 columns, more than
         # nobs means a rank-deficient auxiliary regression whose statistics are not meaningful
         meta["gray"] = bool(meta["gray"] or info["rank"] < k or k * (k + 1) // 2 >= n)
+        if expected is not None:
+            spread = het_white_ref_spread(e, X)
+            if spread is not None:
+                meta["ref_spread"] = spread
     return {"kind": f"{which}-{'robust' if robust else 'classic'}", "input": inp, "expected": expected,
             "sm_error": err, "meta": meta}
 
