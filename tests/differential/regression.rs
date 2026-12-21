@@ -189,11 +189,14 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
             }
         })
         .collect();
-    // ... and se_i only to the floor of the bse field above (`t_abs_from_bse`; zero unless
-    // a standard error is rounding noise next to the largest one).
+    // ... and se_i only to the floor of the bse field above (`t_abs_from_bse`, joint with the
+    // `tol_t * bmax` of b in `own`; negligible unless a standard error is close to that floor,
+    // and infinite, not compared, at or below it).
     let se_abs = if normwise { tol_cov } else { ABS_FLOOR } * max_abs(res.bse.as_slice());
-    let noise = t_abs_from_bse(res.params.as_slice(), res.bse.as_slice(), se_abs);
-    // Without `normwise` the floor stays the default one (ABS_FLOOR times the largest t).
+    let b_abs = if normwise { tol_t * bmax } else { 0.0 };
+    let noise = t_abs_from_bse(res.params.as_slice(), res.bse.as_slice(), b_abs, se_abs);
+    // Below cond 1e3 `own` is zero (t is compared relative to itself) and the floor stays the
+    // default one, ABS_FLOOR times the largest t, unless `noise` is larger.
     let t_abs: Vec<f64> = own
         .iter()
         .zip(&noise)

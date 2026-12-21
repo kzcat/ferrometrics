@@ -153,9 +153,11 @@ fn glm(c: &Case) -> Result<Out, Error> {
         .map(|(b, se)| tol_cov * (b.abs() + 2.0 * se.abs()))
         .collect();
     let pmax = max_abs(res.params.as_slice());
+    // b is accurate to 1e-8 absolute (see `params` below), se to the bse field's floor.
     let t_noise = t_abs_from_bse(
         res.params.as_slice(),
         res.bse.as_slice(),
+        1e-8,
         ABS_FLOOR * max_abs(res.bse.as_slice()),
     );
     let mut o = Out::new();

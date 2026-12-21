@@ -342,20 +342,30 @@ fn layer1_tol(c: &Case) -> f64 {
 }
 
 /// One of the generator's measurements of statsmodels' stationary initialization
-/// (`stationary_init_error`, `stationary_init_resid_error`); 0 when it is missing or failed.
+/// (`stationary_init_error`, `stationary_init_resid_error`, `stationary_init_forecast_error`).
+/// 0 when it is missing or the measurement failed (`stationary_init_error_failed`, 1 case in
+/// 1,515 in two local seed runs: the doubling algorithm did not converge), so the comparison
+/// stays as strict as without it: a tolerance is only widened by a measurement, and a mismatch
+/// then shows the failure reason in the report's metadata.
 fn init_meta(c: &Case, key: &str) -> f64 {
     c.meta_f64(key).filter(|e| e.is_finite()).unwrap_or(0.0)
 }
 
-/// Absolute floor of the strict layer's per-observation values, on top of `obs_abs`: ten times
-/// what statsmodels' stationary initialization costs them, measured as for [`layer1_tol`]. The
-/// relative tolerance cannot cover it where a value is near zero: the error is spread over the
-/// series, not proportional to each value (seed 20261221 regenerated on another machine, arima
-/// index 352: residuals of 0.077 and 0.046 off by 1.2e-6 and 1.3e-6, relative 1.5e-5 and 2.7e-5,
-/// where the generator measured 9.9e-7 for the log-likelihood terms and 1.8e-6 for the
-/// residuals; the doubling-initialized filter agrees with ferrometrics to 2e-10 there).
+/// Absolute floor of the strict layer's per-observation values and forecasts, on top of
+/// `obs_abs`: ten times what statsmodels' stationary initialization costs them, measured as for
+/// [`layer1_tol`]. The relative tolerance cannot cover it where a value is near zero: the error
+/// is spread over the series, not proportional to each value (seed 20261221 regenerated on
+/// another machine, arima index 352: residuals of 0.077 and 0.046 off by 1.2e-6 and 1.3e-6,
+/// relative 1.5e-5 and 2.7e-5, where the generator measured 9.9e-7 for the log-likelihood
+/// terms and 1.8e-6 for the residuals; the doubling-initialized filter agrees with
+/// ferrometrics to 2e-10 there). Each measurement is in the units of the values it floors:
 /// - residuals: `stationary_init_resid_error`, the largest absolute difference;
+/// - forecast means and interval bounds: `stationary_init_forecast_error`, the same;
 /// - log-likelihood terms: `stationary_init_error`, absolute for terms below 1 in magnitude.
+///
+/// The factor ten is a margin for the reference's error itself varying between machines: the
+/// CI line of index 352 measures 3.7e-7 for the residuals here, while its residuals differ
+/// from those computed here by 5.2e-7.
 fn layer1_obs_abs(c: &Case, key: &str, obs_abs: f64) -> f64 {
     obs_abs.max(10.0 * init_meta(c, key))
 }
@@ -420,15 +430,17 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
         r.get_forecast(steps)?
     };
     let (lo, hi) = fc.conf_int(0.05)?;
+    // Forecast variances are not near zero, so the relative tolerance covers them.
+    let fc_abs = layer1_obs_abs(c, "stationary_init_forecast_error", 1e-10);
     o.push_abs(
         "forecast_mean",
         fc.predicted_mean.iter().copied(),
         tol,
-        1e-10,
+        fc_abs,
     )
     .push_abs("forecast_var", fc.var_pred_mean.iter().copied(), tol, 1e-10)
-    .push_abs("forecast_lower", lo.iter().copied(), tol, 1e-10)
-    .push_abs("forecast_upper", hi.iter().copied(), tol, 1e-10);
+    .push_abs("forecast_lower", lo.iter().copied(), tol, fc_abs)
+    .push_abs("forecast_upper", hi.iter().copied(), tol, fc_abs);
     Ok(())
 }
 

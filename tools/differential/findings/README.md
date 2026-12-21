@@ -222,16 +222,27 @@ case.
     median is 1e-16 and its 90th percentile 1e-13. The floor is above the existing one (1e-10,
     or 1e-6 for integrated or diffuse models) in 5 cases that are not gray: the regenerated
     index 352 and four where it is between 1.1e-10 and 1.2e-9.
+  * `stationary_init_forecast_error` (generator): the same for the forecast means and the bounds
+    of their 95% intervals, an absolute floor for those fields. 1.7e-6 for the regenerated index
+    352, whose forecasts are near 95 and pass on the relative tolerance. In the two local seed
+    runs no case that is not gray needed it; one gray case did (seed 20261222, sarimax index
+    133: 676.7542 against 676.7541).
+  * Failed measurements (1 of 1,515 cases: the doubling algorithm did not converge) leave the
+    comparison as strict as before: a tolerance is only widened by a measurement.
 
   `tests/differential/regressions/` keeps the three CI cases and the regenerated index 352 with
-  this metadata, checked on every `cargo test`. They fail without these rules.
+  this metadata, checked on every `cargo test`. Each fails without the rule that covers it; the
+  forecast and `loglikeobs` floors have no such case yet.
 * **GLM binomial, Cauchy link, HAC (maxlags 5), n = 9, index 59.** The t value of a coefficient
   whose standard error is rounding noise: bse 1.2e-11 next to 0.24 for the largest, a variance
   2.6e-21 times the largest. From identical inputs statsmodels gives t = -7.163751e10 on the CI
   runner and -7.163641e10 on the other machine, which is also ferrometrics' value. The bse itself
   passed on its norm-wise floor (1e-12 times the largest bse); its t value now gets the same
-  allowance, `|b| * floor / se^2` (`t_abs_from_bse` in `tests/differential/common.rs`, used for
-  GLM, Logit/Probit and the linear models).
+  allowance: the exact largest change of `b / se` when `b` and `se` move by their own floors,
+  `(|b| + db) / (se - dse) - |b| / se`, infinite when `dse >= se` (`t_abs_from_bse` in
+  `tests/differential/common.rs`, used for GLM, Logit/Probit and the linear models; p-values
+  get 0.8 times the `se` part). Entries left with an infinite floor are counted with the
+  skipped fields in the run summary.
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 

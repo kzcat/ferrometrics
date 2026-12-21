@@ -37,9 +37,11 @@ fn check(c: &Case, res: &BinaryResults) -> Result<Out, Error> {
         .zip(res.bse.iter())
         .map(|(b, se)| tol_cov * (b.abs() + 2.0 * se.abs()))
         .collect();
+    // b is accurate to 1e-8 absolute (see `params` below), se to the bse field's floor.
     let t_noise = t_abs_from_bse(
         res.params.as_slice(),
         res.bse.as_slice(),
+        1e-8,
         ABS_FLOOR * max_abs(res.bse.as_slice()),
     );
     let mut o = Out::new();

@@ -43,8 +43,9 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// Cases that once failed a differential run although the cause was the statsmodels reference,
 /// kept with the metadata the generator now records (`tests/differential/regressions/`: the CI
 /// runner's own inputs, plus the second arima line, the same case regenerated on another machine;
-/// see tools/differential/findings/README.md (f)). Runs on every `cargo test`, so that a change
-/// to the comparison rules is checked against them.
+/// see tools/differential/findings/README.md (f); `meta.source` says which is which). Runs on
+/// every `cargo test`, so that a change to the comparison rules is checked against them. The
+/// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]
 fn differential_regressions() {
     let dir =
