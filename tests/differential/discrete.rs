@@ -3,7 +3,9 @@
 use ferrometrics::Error;
 use ferrometrics::discrete::{BinaryResults, Logit, Probit};
 
-use super::common::{Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, max_abs};
+use super::common::{
+    ABS_FLOOR, Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, max_abs, t_abs_from_bse,
+};
 
 pub const HANDLERS: &[(&str, Handler)] = &[("logit", logit), ("probit", probit)];
 
@@ -34,6 +36,11 @@ fn check(c: &Case, res: &BinaryResults) -> Result<Out, Error> {
         .zip(res.bse.iter())
         .map(|(b, se)| tol_cov * (b.abs() + 2.0 * se.abs()))
         .collect();
+    let t_noise = t_abs_from_bse(
+        res.params.as_slice(),
+        res.bse.as_slice(),
+        ABS_FLOOR * max_abs(res.bse.as_slice()),
+    );
     let mut o = Out::new();
     o.push_abs(
         "params",
@@ -43,10 +50,12 @@ fn check(c: &Case, res: &BinaryResults) -> Result<Out, Error> {
     )
     .push("bse", res.bse.iter().copied(), tol_cov)
     .push("tvalues", res.tvalues.iter().copied(), tol_cov)
+    // t = b / se: the absolute accuracy of b (1e-8) and the bse field's floor (`t_abs_from_bse`).
     .with_abs_each(
         res.bse
             .iter()
-            .map(|se| if *se > 0.0 { 1e-8 / se } else { 0.0 })
+            .zip(&t_noise)
+            .map(|(se, noise)| if *se > 0.0 { 1e-8 / se + noise } else { 0.0 })
             .collect(),
     )
     .push_abs("pvalues", res.pvalues.iter().copied(), tol_p, 1e-12)

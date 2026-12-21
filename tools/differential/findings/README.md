@@ -165,6 +165,52 @@ mismatch: [issue #18](https://github.com/kzcat/ferrometrics/issues/18).
   0. Since 0.1.1 the SVD works on an exactly rescaled copy and designs whose singular values leave
   [1e-150, 1e150] return `Err` (`tests/edge_scale.rs`).
 
+## (f) Nightly seed 20261221: statsmodels' stationary initialization near an eigenvalue of -1
+
+Three mismatches on the CI runner, none of them a ferrometrics bug. Reproduce them from the run's
+`differential-inputs-<seed>` artifact rather than by regenerating: for such cases statsmodels'
+optimizer ends at different parameters on another machine, so a regenerated case is a different
+case.
+
+* **ARIMA (1,1,1)x(1,0,1,12), index 352, and SARIMAX (2,1,1)x(1,0,1,6), index 383.** OPG bse at
+  statsmodels' own parameters (layer 1) up to 7 times apart. Both have a seasonal AR coefficient
+  close to 1 and an even period, so the ARMA block of the transition matrix has an eigenvalue
+  close to -1: -0.99966 and -0.99925 (|lambda + 1| = 3.4e-4 and 7.6e-4, cond(T + I) 7.8e3 and
+  3.7e3). statsmodels' bse there are noise:
+  * multiplying the complex step of its scores by 0.1 or 10 moves them by 250% and 79%;
+  * from the same inputs and pinned versions they differ by up to 23% between the CI runner and
+    another Linux machine, and parameters perturbed by 1e-9 (relative) move them by up to 270%;
+  * with the same parameters and an approximate-diffuse or known initial covariance instead of
+    the stationary one, the step-size spread is 5e-12 to 2e-11, so the noise comes from the
+    stationary initialization. (statsmodels solves its Lyapunov equation with a bilinear
+    transformation, which inverts `T + I`; ferrometrics uses the doubling algorithm.)
+
+  Reference: 5-point central differences of statsmodels' own real-arithmetic `loglikeobs` (steps
+  1e-4 and 3e-5 relative). ARIMA: reference bse (0.07587, 0.0096-0.0099, 0.011261, 0.143884,
+  0.1825), ferrometrics (0.075905, 0.009778, 0.011261, 0.143885, 0.182434), statsmodels on the CI
+  runner (0.078221, 0.077908, 0.011235, 0.143418, 0.137207). SARIMAX: ferrometrics within 2e-3 of
+  the reference for every bse, statsmodels up to 5.6 times off (`ma.L1`: reference 0.014855,
+  ferrometrics 0.014825, statsmodels 0.105954).
+
+  The log-likelihood terms are affected too, less. The same statsmodels filter started from a
+  doubling-algorithm initialization agrees with ferrometrics to 8e-11; statsmodels' default
+  initialization is off by 6.6e-9 at |lambda + 1| = 8.4e-4, 2.7e-7 at 4.2e-4 and 1.6e-6 at
+  1.7e-4 (index 352 with its seasonal AR coefficient varied). Index 352 regenerated on the other
+  machine also failed on `loglikeobs` and `resid` (5e-7 to 5.5e-6).
+
+  Rules: the generator records `opg_step_spread`, how far statsmodels' own bse move when the
+  step is scaled by 0.1 or 10 (about 1e-11 in ordinary cases), and `tests/differential/tsa.rs`
+  compares bse no tighter than twice that, skipping the field above 5%. Cases with
+  |lambda + 1| < 1e-3 and a stationary initialization are gray (`STATIONARY_NEAR_MINUS_ONE` in
+  `tools/differential/models/tsa.py`).
+* **GLM binomial, Cauchy link, HAC (maxlags 5), n = 9, index 59.** The t value of a coefficient
+  whose standard error is rounding noise: bse 1.2e-11 next to 0.24 for the largest, a variance
+  2.6e-21 times the largest. From identical inputs statsmodels gives t = -7.163751e10 on the CI
+  runner and -7.163641e10 on the other machine, which is also ferrometrics' value. The bse itself
+  passed on its norm-wise floor (1e-12 times the largest bse); its t value now gets the same
+  allowance, `|b| * floor / se^2` (`t_abs_from_bse` in `tests/differential/common.rs`, used for
+  GLM, Logit/Probit and the linear models).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,

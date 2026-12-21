@@ -3,7 +3,9 @@
 use ferrometrics::Error;
 use ferrometrics::regression::{CovType, Gls, Ols, RegressionResults, Wls};
 
-use super::common::{Case, Handler, Out, clamp_tol, cond_tol, cond2_tol, max_abs};
+use super::common::{
+    ABS_FLOOR, Case, Handler, Out, clamp_tol, cond_tol, cond2_tol, max_abs, t_abs_from_bse,
+};
 
 pub const HANDLERS: &[(&str, Handler)] = &[("ols", ols), ("wls", wls), ("gls", gls)];
 
@@ -176,20 +178,28 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
     // mpmath on a rank-3 design whose params[1] is 1e-10 times the largest parameter:
     // statsmodels' relative error there is 90%, this crate's 2e-5).
     let bmax = max_abs(res.params.as_slice());
+    // ... and se_i only to the floor of the bse field above (`t_abs_from_bse`).
+    let se_abs = if normwise { tol_cov } else { ABS_FLOOR } * max_abs(res.bse.as_slice());
+    let t_noise = t_abs_from_bse(res.params.as_slice(), res.bse.as_slice(), se_abs);
     let t_abs: Vec<f64> = res
         .bse
         .iter()
-        .map(|se| {
-            if normwise && *se > 0.0 {
+        .zip(&t_noise)
+        .map(|(se, noise)| {
+            let own = if normwise && *se > 0.0 {
                 tol_t * (bmax / se + tmax)
             } else {
                 0.0
-            }
+            };
+            own + noise
         })
         .collect();
     o.push("tvalues", res.tvalues.iter().copied(), tol_t);
     if normwise {
         o.with_abs_each(t_abs.clone());
+    } else {
+        // the default norm-wise floor, raised only where a bse is rounding noise
+        o.with_abs_each(t_abs.iter().map(|a| a.max(ABS_FLOOR * tmax)).collect());
     }
     // |dp/dt| <= 0.4 for the normal and t densities.
     let p_abs: Vec<f64> = t_abs.iter().map(|a| (0.4 * a).max(1e-300)).collect();

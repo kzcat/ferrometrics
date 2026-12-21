@@ -241,6 +241,50 @@ def unit_root_distance(params, names, kind):
     return float(np.min(np.abs(roots)) - 1.0) if roots.size else float("inf")
 
 
+def ar_distance_to_minus_one(params, names):
+    """Smallest |lambda + 1| over the eigenvalues lambda of the ARMA block of the transition
+    matrix (the inverse roots of the full AR lag polynomial) at statsmodels' estimates; inf
+    without AR terms."""
+    poly = np.array([1.0])
+    for prefix in ("ar.L", "ar.S.L"):
+        terms = [(int(n[len(prefix):]), float(params[k])) for k, n in enumerate(names)
+                 if n.startswith(prefix) and n[len(prefix):].isdigit()]
+        if terms:
+            factor = np.zeros(1 + max(lag for lag, _ in terms))
+            factor[0] = 1.0
+            for lag, v in terms:
+                factor[lag] = -v
+            poly = np.convolve(poly, factor)
+    roots = np.roots(poly[::-1]) if len(poly) > 1 else np.array([])
+    roots = roots[np.abs(roots) > 0]
+    return float(np.min(np.abs(1.0 / roots + 1.0))) if roots.size else float("inf")
+
+
+def opg_step_spread(model, params):
+    """How far statsmodels' own OPG standard errors move when the complex step of its scores
+    (sqrt(eps) * max(|x|, 0.1), as in MLEModel.score_obs) is multiplied by 0.1 or 10: the
+    largest relative change of any bse. About 1e-11 for well-behaved cases; inf when a
+    computation fails."""
+    from statsmodels.tools.numdiff import approx_fprime_cs
+
+    try:
+        params = np.asarray(params, dtype=float)
+        burn = int(model.loglikelihood_burn)
+
+        def bse(scale):
+            eps = np.sqrt(np.finfo(float).eps) * np.maximum(np.abs(params), 0.1) * scale
+            s = approx_fprime_cs(params, model.loglikeobs, epsilon=eps,
+                                 kwargs={"transformed": True, "includes_fixed": True, "complex_step": True})
+            s = s[burn:]
+            return np.sqrt(np.diag(np.linalg.pinv(s.T @ s)))
+
+        base = bse(1.0)
+        moves = [float(np.max(np.abs(bse(k) - base) / np.abs(base))) for k in (0.1, 10.0)]
+        return max(moves) if all(np.isfinite(moves)) else float("inf")
+    except Exception:  # noqa: BLE001
+        return float("inf")
+
+
 def correlation_condition(res):
     """Condition number of the correlation matrix of statsmodels' OPG covariance
     (scale-free, unlike the covariance itself); inf when a variance is not
@@ -264,6 +308,14 @@ def correlation_condition(res):
 # 60-digit solution of the Lyapunov equation showed statsmodels' log-likelihood off
 # by 3.9e-5 and 1.2e-5 (relative) and ferrometrics' by 1.8e-7 and 5.8e-10.
 STATIONARY_ILL_CONDITIONED = 1e-4
+# statsmodels' default stationary initialization also loses accuracy when the ARMA block of
+# the transition matrix has an eigenvalue close to -1 (an AR coefficient close to -1, or a
+# seasonal AR coefficient close to 1 with an even period). Against the same statsmodels filter
+# started from a doubling-algorithm initialization, its log-likelihood terms were off by
+# 6.6e-9 at |lambda + 1| = 8.4e-4, 2.7e-7 at 4.2e-4 and 1.6e-6 at 1.7e-4 (seed 20261221, arima
+# index 352, seasonal AR coefficient varied); ferrometrics agreed with the doubling-initialized
+# filter to 8e-11. Such cases are gray. tools/differential/findings/README.md (f).
+STATIONARY_NEAR_MINUS_ONE = 1e-3
 # Estimates this close to the stationarity or invertibility boundary sit on a
 # likelihood boundary or ridge, where local optimizers from the same start end at
 # different points (seed 20261219, arima index 311: MA root 1.0029, statsmodels
@@ -340,6 +392,7 @@ def build_sarimax(rng, index, cls):
             "llf_gap": lambda: 0.0, "llf_gap_tight": lambda: 0.0,
         })
         holder.update(opg_corr_cond=correlation_condition(res),
+                      opg_step_spread=opg_step_spread(model, res.params),
                       params=np.asarray(res.params), names=list(model.param_names), best=best, default=float(res.llf),
                       converged=bool(res.mle_retvals["converged"]), errs=errs,
                       burn=int(model.loglikelihood_burn))
@@ -369,12 +422,18 @@ def build_sarimax(rng, index, cls):
             meta["gray"] = True
             meta["diffuse_ill_conditioned"] = True
         meta["opg_corr_cond"] = holder["opg_corr_cond"]
+        meta["opg_step_spread"] = holder["opg_step_spread"]
         ar_dist = unit_root_distance(holder["params"], names, "ar")
         ma_dist = unit_root_distance(holder["params"], names, "ma")
         meta["unit_root_distance"] = {"ar": ar_dist, "ma": ma_dist}
         if ar_dist < STATIONARY_ILL_CONDITIONED and (cls == "ARIMA" or enforce):
             meta["gray"] = True
             meta["stationary_ill_conditioned"] = True
+        minus_one = ar_distance_to_minus_one(holder["params"], names)
+        meta["ar_distance_to_minus_one"] = minus_one
+        if minus_one < STATIONARY_NEAR_MINUS_ONE and (cls == "ARIMA" or enforce):
+            meta["gray"] = True
+            meta["stationary_near_minus_one"] = True
         if min(ar_dist, ma_dist) < E2E_BOUNDARY:
             meta["e2e_boundary"] = True
         if float(holder["best"]) - float(holder["default"]) > 0.01 * abs(float(holder["default"])):

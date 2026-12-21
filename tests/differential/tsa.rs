@@ -354,12 +354,19 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
     // generator), so the bound grows with it: seed 20261220, arima index 102 (condition 5e7,
     // bse 27% apart) and sarimax index 88 (statsmodels' covariance has a negative variance).
     let corr_cond = c.meta_f64("opg_corr_cond").unwrap_or(1.0);
+    // The reference itself can be rounding noise: near a transition eigenvalue of -1
+    // statsmodels' stationary initialization makes its complex-step scores noise, and its bse
+    // move by up to 250% when the step is scaled by 0.1 or 10 (seed 20261221, arima index 352
+    // and sarimax index 383; 1e-11 in ordinary cases). The generator records that move as
+    // `opg_step_spread`; the comparison is no tighter than twice it, and skipped above 5%.
+    // tools/differential/findings/README.md (f).
+    let step_spread = c.meta_f64("opg_step_spread").unwrap_or(0.0);
     let base = if stopped_early || bse_min < 5e-3 {
         1e-2
     } else {
         3e-5 * (1.0 + bse_max * bse_max)
     };
-    let bse_tol = clamp_tol(base.max(SCORE_REL_ERR * corr_cond));
+    let bse_tol = clamp_tol(base.max(SCORE_REL_ERR * corr_cond).max(2.0 * step_spread));
     o.scalar("llf", r.llf, tol)
         .scalar("aic", r.aic, tol)
         .scalar("bic", r.bic, tol)
