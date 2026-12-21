@@ -196,7 +196,9 @@ case.
   doubling-algorithm initialization agrees with ferrometrics to 8e-11; statsmodels' default
   initialization is off by 6.6e-9 at |lambda + 1| = 8.4e-4, 2.7e-7 at 4.2e-4 and 1.6e-6 at
   1.7e-4 (index 352 with its seasonal AR coefficient varied). Index 352 regenerated on the other
-  machine also failed on `loglikeobs` and `resid` (5e-7 to 5.5e-6).
+  machine also failed on `loglikeobs` and `resid`: residuals up to 1.8e-6 off in absolute terms,
+  which is 2.7e-5 relative for a residual of 0.046. There the doubling-initialized filter's
+  residuals agree with ferrometrics to 2e-10.
 
   The distance to -1 alone does not predict that error. In the 33 non-concentrated cases with
   |lambda + 1| < 1e-2 from three seed runs, it went from 1e-13 (at |lambda + 1| = 9e-5) to
@@ -209,11 +211,20 @@ case.
     by 0.1 or 10, about 1e-11 in ordinary cases. `tests/differential/tsa.rs` compares bse no
     tighter than twice that, and skips the field above 5%.
   * `stationary_init_error` (generator): the strict layer (llf, information criteria,
-    `loglikeobs`, residuals, forecasts) is compared no tighter than ten times it
-    (`layer1_tol`). That allows for the 5.5e-6 residual error seen at an error of 1e-6.
+    `loglikeobs`, residuals, forecasts) is compared no tighter than ten times it, relative
+    (`layer1_tol`). It is an absolute error for log-likelihood terms below 1 in magnitude, so
+    ten times it is also an absolute floor for `loglikeobs` (`layer1_obs_abs`).
+  * `stationary_init_resid_error` (generator): the largest absolute difference of the residuals
+    between the same two filters. A relative tolerance cannot cover it, because the error is
+    spread over the series while some residuals are near zero (the regenerated index 352 above:
+    measured 1.8e-6, failures at residuals of 0.077 and 0.046). Ten times it is an absolute
+    floor for `resid` (`layer1_obs_abs`). In the two local seed runs (1,514 cases measured) its
+    median is 1e-16 and its 90th percentile 1e-13. The floor is above the existing one (1e-10,
+    or 1e-6 for integrated or diffuse models) in 5 cases that are not gray: the regenerated
+    index 352 and four where it is between 1.1e-10 and 1.2e-9.
 
-  `tests/differential/regressions/` keeps the three CI cases with this metadata, checked on
-  every `cargo test`. They fail without these rules.
+  `tests/differential/regressions/` keeps the three CI cases and the regenerated index 352 with
+  this metadata, checked on every `cargo test`. They fail without these rules.
 * **GLM binomial, Cauchy link, HAC (maxlags 5), n = 9, index 59.** The t value of a coefficient
   whose standard error is rounding noise: bse 1.2e-11 next to 0.24 for the largest, a variance
   2.6e-21 times the largest. From identical inputs statsmodels gives t = -7.163751e10 on the CI

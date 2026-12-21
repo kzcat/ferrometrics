@@ -255,12 +255,16 @@ def _doubling_lyapunov(a, q, complex_step=False):
 
 
 def stationary_init_error(make, params):
-    """How much statsmodels' own stationary initialization costs its log-likelihood terms: the
-    largest relative difference between `loglikeobs` and the same filter started from a
-    doubling-algorithm solution of the Lyapunov equation (statsmodels' Python-level
-    initialization with its solver swapped, entered as a known initialization). Rounding level
-    (1e-13 or less) for ordinary cases, with or without a concentrated scale. Returns
-    (error, None), or (None, reason) when the measurement fails."""
+    """How much statsmodels' own stationary initialization costs its filter output, measured
+    against the same filter started from a doubling-algorithm solution of the Lyapunov equation
+    (statsmodels' Python-level initialization with its solver swapped, entered as a known
+    initialization). Returns ((loglikeobs error, residual error), None), or ((None, None),
+    reason) when the measurement fails:
+    - loglikeobs error: the largest difference of the log-likelihood terms after the burn-in,
+      relative to max(|term|, 1). Rounding level (1e-13 or less) for ordinary cases, with or
+      without a concentrated scale.
+    - residual error: the largest absolute difference of the residuals (one-step forecast
+      errors), over all observations, as `resid` is compared."""
     import statsmodels.tsa.statespace.tools as sstools
 
     try:
@@ -268,6 +272,7 @@ def stationary_init_error(make, params):
         model = make()
         default = np.asarray(model.loglikeobs(params), dtype=float)
         model.update(params)
+        default_resid = np.asarray(model.ssm.filter().forecasts_error[0], dtype=float)
         solver = sstools.solve_discrete_lyapunov
         sstools.solve_discrete_lyapunov = _doubling_lyapunov
         try:
@@ -278,15 +283,21 @@ def stationary_init_error(make, params):
         reference_model.update(params)
         reference_model.ssm.initialize_known(
             mean, stationary_cov + reference_model.initial_variance * diffuse_cov)
-        reference = np.asarray(reference_model.ssm.filter().llf_obs, dtype=float)
+        reference_filter = reference_model.ssm.filter()
+        reference = np.asarray(reference_filter.llf_obs, dtype=float)
+        reference_resid = np.asarray(reference_filter.forecasts_error[0], dtype=float)
         burn = int(model.loglikelihood_burn)
         a, b = default[burn:], reference[burn:]
         both = np.isfinite(a) & np.isfinite(b)
-        if a.shape != b.shape or not both.any():
-            return None, "no comparable log-likelihood terms"
-        return float(np.max(np.abs(a[both] - b[both]) / np.maximum(np.abs(b[both]), 1.0))), None
+        both_resid = np.isfinite(default_resid) & np.isfinite(reference_resid)
+        if a.shape != b.shape or default_resid.shape != reference_resid.shape or not both.any():
+            return (None, None), "no comparable log-likelihood terms"
+        llf_error = float(np.max(np.abs(a[both] - b[both]) / np.maximum(np.abs(b[both]), 1.0)))
+        resid_error = float(np.max(np.abs(default_resid[both_resid] - reference_resid[both_resid]),
+                                   initial=0.0))
+        return (llf_error, resid_error), None
     except Exception as e:  # noqa: BLE001 - recorded in the case, never fatal
-        return None, f"{type(e).__name__}: {e}"[:200]
+        return (None, None), f"{type(e).__name__}: {e}"[:200]
 
 
 def opg_step_spread(model, params):
@@ -453,8 +464,9 @@ def build_sarimax(rng, index, cls):
         meta["opg_step_spread"] = spread
         if why:
             meta["opg_step_spread_failed"] = why
-        init_error, why = holder["init_error"]
+        (init_error, init_resid_error), why = holder["init_error"]
         meta["stationary_init_error"] = init_error
+        meta["stationary_init_resid_error"] = init_resid_error
         if why:
             meta["stationary_init_error_failed"] = why
         ar_dist = unit_root_distance(holder["params"], names, "ar")

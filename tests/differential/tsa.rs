@@ -333,15 +333,31 @@ fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
 /// doubling-algorithm solution of the Lyapunov equation; it is rounding level in ordinary cases
 /// and grows near the unit circle, most near a transition eigenvalue of -1 (seed 20261221:
 /// 1e-6 at |lambda + 1| = 2.8e-4, where that filter agreed with ferrometrics to 8e-11).
-/// Residuals and forecasts inherit the error and can lose a little more relative accuracy
-/// (5.5e-6 for a residual at an error of 1e-6), hence the factor ten.
+/// Residuals and forecasts inherit the error and can lose a little more relative accuracy (a
+/// residual of 0.204 was 5.5e-6 off, relative, at an error of 1e-6), hence the factor ten;
+/// values near zero also need the absolute floor of [`layer1_obs_abs`].
 /// tools/differential/findings/README.md (f).
 fn layer1_tol(c: &Case) -> f64 {
-    let init_error = c
-        .meta_f64("stationary_init_error")
-        .filter(|e| e.is_finite())
-        .unwrap_or(0.0);
-    clamp_tol(STRICT.max(10.0 * init_error))
+    clamp_tol(STRICT.max(10.0 * init_meta(c, "stationary_init_error")))
+}
+
+/// One of the generator's measurements of statsmodels' stationary initialization
+/// (`stationary_init_error`, `stationary_init_resid_error`); 0 when it is missing or failed.
+fn init_meta(c: &Case, key: &str) -> f64 {
+    c.meta_f64(key).filter(|e| e.is_finite()).unwrap_or(0.0)
+}
+
+/// Absolute floor of the strict layer's per-observation values, on top of `obs_abs`: ten times
+/// what statsmodels' stationary initialization costs them, measured as for [`layer1_tol`]. The
+/// relative tolerance cannot cover it where a value is near zero: the error is spread over the
+/// series, not proportional to each value (seed 20261221 regenerated on another machine, arima
+/// index 352: residuals of 0.077 and 0.046 off by 1.2e-6 and 1.3e-6, relative 1.5e-5 and 2.7e-5,
+/// where the generator measured 9.9e-7 for the log-likelihood terms and 1.8e-6 for the
+/// residuals; the doubling-initialized filter agrees with ferrometrics to 2e-10 there).
+/// - residuals: `stationary_init_resid_error`, the largest absolute difference;
+/// - log-likelihood terms: `stationary_init_error`, absolute for terms below 1 in magnitude.
+fn layer1_obs_abs(c: &Case, key: &str, obs_abs: f64) -> f64 {
+    obs_abs.max(10.0 * init_meta(c, key))
 }
 
 fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error> {
@@ -391,7 +407,12 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
         .scalar("hqic", r.hqic, tol)
         .scalar("nobs_effective", r.nobs_effective as f64, 0.0)
         .push_abs("bse", r.bse.iter().copied(), bse_tol, 1e-10)
-        .push_abs("resid", r.resid.iter().copied(), tol, obs_abs);
+        .push_abs(
+            "resid",
+            r.resid.iter().copied(),
+            tol,
+            layer1_obs_abs(c, "stationary_init_resid_error", obs_abs),
+        );
     let steps = c.usize("steps");
     let fc = if c.has("exog_future") {
         r.get_forecast_exog(steps, &c.matrix("exog_future"))?
@@ -427,13 +448,17 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
         "loglikeobs",
         m.loglikeobs(&params)?.iter().copied(),
         layer1_tol(c),
-        if c.meta["burn"].as_u64().unwrap_or(0) > 1
-            || c.meta["integration"].as_u64().unwrap_or(0) > 0
-        {
-            DIFFUSE_OBS_ABS
-        } else {
-            1e-10
-        },
+        layer1_obs_abs(
+            c,
+            "stationary_init_error",
+            if c.meta["burn"].as_u64().unwrap_or(0) > 1
+                || c.meta["integration"].as_u64().unwrap_or(0) > 0
+            {
+                DIFFUSE_OBS_ABS
+            } else {
+                1e-10
+            },
+        ),
     );
     // Layer 2, loose: our own fit must reach a log-likelihood at least as high as statsmodels'
     // default fit (the thing it is compared with), up to E2E_LLF, and not be catastrophically
