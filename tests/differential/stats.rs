@@ -148,7 +148,10 @@ fn ztest_h(c: &Case) -> Result<Out, Error> {
 /// Factor between the spread of statsmodels' White test under reordering and the tolerance.
 /// In 1,730 well-posed cases the error of statsmodels against a 60-digit reference was at most
 /// 1.4 times the spread measured on the same machine (215 cases above 1e-12); another machine
-/// gave 4 times it in the case that led here (findings/README.md (g)).
+/// gave 4 times it in the case that led here (findings/README.md (g)). Ten leaves room for a
+/// machine that is further off than the one machine seen; a real error in `lm` or `fvalue` is
+/// many orders of magnitude above these tolerances, so a looser factor costs no sensitivity.
+/// A case without `ref_spread` (the measurement failed) is compared as strictly as before.
 const REF_SPREAD_FACTOR: f64 = 10.0;
 
 fn het(c: &Case, white: bool) -> Result<Out, Error> {

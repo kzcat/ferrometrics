@@ -139,7 +139,11 @@ def het_white_ref_spread(e, X):
     (max - min over the 9 runs, divided by the largest magnitude) of `lm` and `fvalue`, which
     measures the rounding noise of the reference on this input (its auxiliary regression is solved
     by `pinv` on the squares and cross products of the columns, a design that is far worse
-    conditioned than `exog`). A fixed generator keeps the case a pure function of (seed, index)."""
+    conditioned than `exog`). A fixed generator keeps the case a pure function of (seed, index).
+    The nine presentations (and the seed 12345) are part of what `meta.ref_spread` means and of the
+    evidence for the factor in tests/differential/stats.rs (findings/README.md (g)): changing them
+    needs that evidence measured again. Returns None when a run raises or gives a non-finite
+    value; the key is then left out of `meta` and the harness compares as strictly as before."""
     try:
         e, X = np.asarray(e, float), np.asarray(X, float)
         n = len(e)
