@@ -363,8 +363,10 @@ impl Glm {
     /// one must be positive (checked when fitting). A zero weight removes the
     /// observation from the fit. As in statsmodels, the observations are counted by
     /// their total weight (`wnobs`): two rows of weight 5 can fit two coefficients.
-    /// A design with no more rows than its rank and a total weight not above the
-    /// rank returns [`Error::InsufficientObservations`].
+    /// [`Error::InsufficientObservations`] is returned only when the design has
+    /// no more rows than its rank and the total weight is not above the rank; with
+    /// more rows than the rank, a total weight not above it is an error only for an
+    /// estimated scale (no residual degrees of freedom).
     pub fn freq_weights(mut self, weights: DVector<f64>) -> Result<Self> {
         self.check_len("freq_weights", &weights)?;
         if weights.iter().any(|w| *w < 0.0) {

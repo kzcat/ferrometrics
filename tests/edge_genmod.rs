@@ -843,7 +843,13 @@ fn total_frequency_weight_not_above_the_rank_is_an_error() {
         model.fit().unwrap_err(),
         Error::InsufficientObservations { nobs: 2, rank: 2 }
     ));
-    // A total just above the rank fits (statsmodels: df_resid = 0.5).
+}
+
+/// A total weight just above the rank fits (statsmodels: `df_resid = 0.5`).
+#[test]
+fn total_frequency_weight_just_above_the_rank_fits() {
+    let x = DMatrix::from_row_slice(2, 2, &[1.0, 0.0, 1.0, 1.0]);
+    let y = DVector::from_vec(vec![2.0, 4.0]);
     let model = Glm::new(y, x, Family::Poisson)
         .unwrap()
         .freq_weights(DVector::from_row_slice(&[1.0, 1.5]))
