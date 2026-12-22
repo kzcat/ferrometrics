@@ -71,6 +71,45 @@ fn response_outside_unit_interval() {
 }
 
 #[test]
+fn probit_rejects_fractional_response() {
+    // statsmodels: ValueError "endog must be binary, either 0 or 1" (issue #53).
+    let (mut y, x) = data();
+    for v in [0.25, 0.5, 0.999] {
+        y[0] = v;
+        let r = Probit::new(y.clone(), x.clone());
+        assert!(matches!(r, Err(Error::InvalidInput(_))), "{v}: {r:?}");
+        // Logit accepts it, as statsmodels does.
+        assert!(
+            Logit::new(y.clone(), x.clone()).unwrap().fit().is_ok(),
+            "{v}"
+        );
+    }
+    // The issue's example.
+    let x6 = DMatrix::from_fn(6, 2, |i, j| if j == 0 { 1.0 } else { i as f64 });
+    let y6 = DVector::from_vec(vec![0.0, 0.25, 0.5, 1.0, 0.25, 0.0]);
+    assert!(Probit::new(y6, x6).is_err());
+}
+
+#[test]
+fn fractional_response_without_null_model_is_rejected() {
+    // Every response is above 0.5 and none equals 0.5: the supremum of the null
+    // log-likelihood is 0 (a perfect null fit), so prsquared would be infinite, as for
+    // a constant response.
+    let (_, x) = data();
+    let y = DVector::from_vec(vec![
+        0.6, 0.7, 0.8, 0.9, 0.95, 1.0, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99,
+    ]);
+    assert!(matches!(
+        Logit::new(y.clone(), x.clone()),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(
+        Logit::new(y.map(|v| 1.0 - v), x),
+        Err(Error::InvalidInput(_))
+    ));
+}
+
+#[test]
 fn constant_response_is_rejected() {
     // statsmodels fits this without converging and reports prsquared = inf.
     let (_, x) = data();

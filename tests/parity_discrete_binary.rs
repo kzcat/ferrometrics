@@ -29,6 +29,10 @@ struct Fixture {
     nobs: f64,
     converged: bool,
     iterations: usize,
+    /// Only the fractional-response fixtures: `llnull` of the same Nelder-Mead fit with
+    /// xtol=1e-12 and ftol=1e-14, i.e. the maximum of the null objective.
+    #[serde(default)]
+    llnull_tight: Option<f64>,
 }
 
 /// Relative tolerance for Newton-Raphson MLE results.
@@ -87,6 +91,15 @@ fn run(name: &str) {
             );
         }
     }
+    if let Some(tight) = f.llnull_tight {
+        // The default statsmodels llnull stops within 2e-9 of the maximum (Nelder-Mead
+        // with xtol=ftol=1e-4); ferrometrics computes the maximum itself.
+        assert!(
+            approx::relative_eq!(res.llnull, tight, max_relative = 1e-11, epsilon = 1e-12),
+            "llnull: got {}, maximum {tight}",
+            res.llnull
+        );
+    }
     for (n, g, w) in [
         ("llf", res.llf, f.llf),
         ("llnull", res.llnull, f.llnull),
@@ -131,6 +144,33 @@ fn logit_without_constant() {
 #[test]
 fn probit_without_constant() {
     run("probit_noconst_synthetic");
+}
+
+#[test]
+fn logit_fractional_issue_54() {
+    // llnull is above llf, so llr is negative and llr_pvalue is 1.
+    run("logit_fractional_issue");
+}
+
+#[test]
+fn logit_fractional_interior() {
+    run("logit_fractional_interior");
+}
+
+#[test]
+fn logit_fractional_mixed_with_zeros_and_ones() {
+    run("logit_fractional_mixed");
+}
+
+#[test]
+fn logit_fractional_without_constant() {
+    run("logit_fractional_noconst");
+}
+
+#[test]
+fn logit_fractional_without_null_maximum() {
+    // Every response is at least 0.5: llnull is the supremum, (number of 0.5) * ln(0.5).
+    run("logit_fractional_no_null_maximum");
 }
 
 #[test]

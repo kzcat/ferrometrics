@@ -3,7 +3,8 @@
 //! [`Logit`] and [`Probit`] are fitted by Newton-Raphson maximum likelihood and
 //! mirror `sm.Logit(y, X).fit()` / `sm.Probit(y, X).fit()` with default options.
 //!
-//! The response must lie in `[0, 1]` (normally 0/1) and `x` needs an explicit
+//! The response must lie in `[0, 1]` (normally 0/1; only [`Logit`] accepts fractional
+//! values, as in statsmodels) and `x` needs an explicit
 //! intercept column ([`crate::tools::add_constant`]). Fitting can succeed without a
 //! usable estimate when the classes are perfectly separated; check
 //! [`BinaryResults::perfect_separation`] and [`BinaryResults::converged`].

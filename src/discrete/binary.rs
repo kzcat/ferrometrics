@@ -35,6 +35,35 @@ struct BinaryModel {
 /// `x` must already contain an intercept column if one is wanted
 /// (see [`crate::tools::add_constant`]).
 ///
+/// Like statsmodels, `Logit` also accepts a fractional response in `[0, 1]`. The
+/// estimates are then the quasi-maximum-likelihood ones (the score is `X'(y - p)`).
+/// statsmodels' `llf` is `sum(ln Lambda(q x'b))` with `q = 2y - 1`, which is not the
+/// binomial log-likelihood, and its `llnull` is the maximum of that same function over
+/// a constant (not the value at the sample mean), so `llnull` can be above `llf` and
+/// `llr` negative. `llnull` is computed the same way here. When no maximum exists
+/// (every response is at least 0.5, or every one is at most 0.5) statsmodels returns the
+/// supremum, `ln(0.5)` times the number of responses equal to 0.5, and so does
+/// ferrometrics; if none equals 0.5 that is 0 and the model is rejected like a constant
+/// response. [`Probit`] accepts only 0 and 1.
+///
+/// ```
+/// use ferrometrics::discrete::{Logit, Probit};
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: r = sm.Logit(y, sm.add_constant(np.arange(6.0))).fit(disp=False)
+/// let x = DMatrix::from_fn(6, 2, |i, j| if j == 0 { 1.0 } else { i as f64 });
+/// let y = DVector::from_vec(vec![0.0, 0.25, 0.5, 1.0, 0.25, 0.0]);
+/// let r = Logit::new(y.clone(), x.clone())?.fit()?;
+/// assert!((r.llf - -3.656_408_653_461_414).abs() < 1e-9);
+/// assert!((r.llnull - -3.556_113_284_5).abs() < 1e-9); // above llf
+/// assert!((r.llr - -0.200_590_737_9).abs() < 1e-8);
+/// // Python: sm.Probit(y, X) raises "endog must be binary, either 0 or 1"
+/// assert!(Probit::new(y, x).is_err());
+/// # Ok(())
+/// # }
+/// ```
+///
 /// # Examples
 ///
 /// ```
@@ -163,11 +192,17 @@ pub struct BinaryResults {
 macro_rules! binary_model {
     ($name:ident, $kind:expr) => {
         impl $name {
-            /// Create a model. `y` must lie in the unit interval (normally 0/1), as in statsmodels.
+            /// Create a model. `y` must lie in the unit interval, as in statsmodels.
+            ///
+            /// [`Probit`] accepts only 0 and 1 (statsmodels: "endog must be binary,
+            /// either 0 or 1"). [`Logit`] also accepts fractional responses; see
+            /// [`Logit`] for how its null log-likelihood is then defined.
             ///
             /// Divergence from statsmodels: a constant response of all zeros or all
             /// ones is rejected with [`Error::InvalidInput`]. statsmodels fits it
-            /// (without convergence) and reports an infinite `prsquared`.
+            /// (without convergence) and reports an infinite `prsquared`. For a
+            /// fractional [`Logit`] response the same holds when the supremum of the
+            /// null log-likelihood is 0 (see [`Logit`]).
             pub fn new(y: DVector<f64>, x: DMatrix<f64>) -> Result<Self> {
                 BinaryModel::new(y, x, $kind).map(Self)
             }
@@ -213,6 +248,62 @@ fn log_logistic(z: f64) -> f64 {
     }
 }
 
+/// `llnull` of a Logit model with a fractional response, `None` for a 0/1 response.
+///
+/// statsmodels' `llnull` fits the constant-only `Logit` with Nelder-Mead, and the BFGS
+/// call after it cannot move (its gradient `y - Lambda(c)` is not the gradient of the
+/// objective `sum(ln Lambda(q c))`, `q = 2y - 1`, once `y` is fractional). So `llnull`
+/// is the maximum over `c` of that objective, to the precision of Nelder-Mead
+/// (`xtol=ftol=1e-4`; measured at most 2e-9 below the maximum on the parity fixtures).
+/// The objective is concave in `c`, with derivative `sum(q Lambda(-q c))`.
+///
+/// When all `q` are `>= 0` (or all `<= 0`) there is no finite maximum. Nelder-Mead then
+/// expands without bound and statsmodels returns the supremum, `ln(0.5)` times the
+/// number of responses equal to 0.5.
+fn null_loglike_fractional(y: &DVector<f64>) -> Option<f64> {
+    if y.iter().all(|&v| v == 0.0 || v == 1.0) {
+        return None;
+    }
+    let q: Vec<f64> = y.iter().map(|v| 2.0 * v - 1.0).collect();
+    let supremum = |q: &[f64]| q.iter().filter(|&&v| v == 0.0).count() as f64 * 0.5_f64.ln();
+    if q.iter().all(|&v| v >= 0.0) || q.iter().all(|&v| v <= 0.0) {
+        return Some(supremum(&q));
+    }
+    // d/dc sum(ln Lambda(q c)) = sum(q / (1 + exp(q c))), decreasing in c.
+    let slope = |c: f64| q.iter().map(|&v| v / (1.0 + (v * c).exp())).sum::<f64>();
+    let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
+    let mut width = 1.0;
+    if slope(0.0) > 0.0 {
+        hi = width;
+        while slope(hi) > 0.0 && width < 1e300 {
+            lo = hi;
+            width *= 2.0;
+            hi = width;
+        }
+    } else if slope(0.0) < 0.0 {
+        lo = -width;
+        while slope(lo) < 0.0 && width < 1e300 {
+            hi = lo;
+            width *= 2.0;
+            lo = -width;
+        }
+    }
+    // Bisection on the sign of the slope down to adjacent floats.
+    for _ in 0..2000 {
+        let mid = 0.5 * (lo + hi);
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if slope(mid) > 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let c = 0.5 * (lo + hi);
+    Some(q.iter().map(|&v| log_logistic(v * c)).sum())
+}
+
 impl BinaryModel {
     fn new(y: DVector<f64>, x: DMatrix<f64>, kind: Kind) -> Result<Self> {
         crate::validate::check_design(&y, &x)?;
@@ -221,11 +312,27 @@ impl BinaryModel {
                 "endog must be in the unit interval".into(),
             ));
         }
+        // statsmodels BinaryModel: `np.any(endog != np.round(endog))` unless the
+        // subclass sets `_continuous_ok` (Logit does, Probit does not). Within [0, 1]
+        // that is every value other than 0 and 1.
+        if kind == Kind::Probit && y.iter().any(|&v| v != 0.0 && v != 1.0) {
+            return Err(Error::InvalidInput(
+                "endog must be binary, either 0 or 1".into(),
+            ));
+        }
         let ysum = y.sum();
         if ysum == 0.0 || ysum == y.len() as f64 {
             return Err(Error::InvalidInput(
                 "endog is constant (all zeros or all ones): the model is perfectly \
                  predicted and the null log-likelihood is 0, so the pseudo R-squared is undefined"
+                    .into(),
+            ));
+        }
+        if null_loglike_fractional(&y) == Some(0.0) {
+            return Err(Error::InvalidInput(
+                "endog is on one side of 0.5 and never equal to it: the null \
+                 log-likelihood has the supremum 0 (perfectly predicted), so the pseudo \
+                 R-squared is undefined"
                     .into(),
             ));
         }
@@ -373,11 +480,18 @@ impl BinaryModel {
         let pvalues = tvalues.map(|z| 2.0 * normal.cdf(-z.abs()));
 
         let llf = self.loglike(&params);
-        // The intercept-only MLE is the sample mean, so llnull has a closed form.
+        // For a 0/1 response the intercept-only MLE is the sample mean, so llnull has a
+        // closed form. A fractional Logit response needs the constant-only fit of the
+        // objective that statsmodels' `llnull` optimizes.
         let ysum = self.y.sum();
-        let p = ysum / nobs;
-        let xlogy = |a: f64, b: f64| if a == 0.0 { 0.0 } else { a * b.ln() };
-        let llnull = xlogy(ysum, p) + xlogy(nobs - ysum, 1.0 - p);
+        let llnull = match null_loglike_fractional(&self.y) {
+            Some(v) => v,
+            None => {
+                let p = ysum / nobs;
+                let xlogy = |a: f64, b: f64| if a == 0.0 { 0.0 } else { a * b.ln() };
+                xlogy(ysum, p) + xlogy(nobs - ysum, 1.0 - p)
+            }
+        };
 
         let df_model = rank as f64 - 1.0;
         let df_resid = nobs - rank as f64;
