@@ -29,6 +29,9 @@ def fractional_case(name, y, X):
             method="nm", xtol=1e-12, ftol=1e-14, maxiter=20000, disp=0, warn_convergence=False
         )
     d["llnull_tight"] = float(null.llf)
+    # JSON has no infinity: prsquared = 1 - llf / llnull is +inf when llnull is 0.
+    if not np.isfinite(d["prsquared"]):
+        d["prsquared"] = "inf" if d["prsquared"] > 0 else "-inf"
     return name, d
 
 
@@ -61,6 +64,24 @@ def cases():
     x8 = sm.add_constant(np.arange(8.0))
     y_ge = [0.5, 0.75, 0.5, 0.9, 1.0, 0.6, 0.95, 0.8]
     yield fractional_case("logit_fractional_no_null_maximum", y_ge, x8)
+
+    # Every response on one side of 0.5 and none equal to it: the null objective has the
+    # supremum 0, statsmodels still converges (params and bse are meaningful) and reports
+    # llnull = 0, a negative llr, llr_pvalue = 1 and prsquared = inf.
+    x8 = sm.add_constant(np.arange(8.0))
+    yield fractional_case(
+        "logit_fractional_rates_below_half", [0.1, 0.2, 0.3, 0.15, 0.25, 0.05, 0.12, 0.33], x8
+    )
+    yield fractional_case(
+        "logit_fractional_rates_above_half", [0.9, 0.8, 0.7, 0.85, 0.75, 0.95, 0.6, 0.66], x8
+    )
+    yield fractional_case(
+        "logit_fractional_rates_with_zeros", [0.0, 0.2, 0.3, 0.0, 0.25, 0.05, 0.12, 0.33], x8
+    )
+    # A constant fractional response, one that has a null supremum of 0 and one equal to 0.5
+    # (llf = llnull, llr = 0).
+    yield fractional_case("logit_fractional_constant_quarter", [0.25] * 8, x8)
+    yield fractional_case("logit_fractional_constant_half", [0.5] * 8, x8)
 
     yield from probit_rejection_cases()
 

@@ -40,11 +40,14 @@ struct BinaryModel {
 /// statsmodels' `llf` is `sum(ln Lambda(q x'b))` with `q = 2y - 1`, which is not the
 /// binomial log-likelihood, and its `llnull` is the maximum of that same function over
 /// a constant (not the value at the sample mean), so `llnull` can be above `llf` and
-/// `llr` negative. `llnull` is computed the same way here. When no maximum exists
-/// (every response is at least 0.5, or every one is at most 0.5) statsmodels returns the
-/// supremum, `ln(0.5)` times the number of responses equal to 0.5, and so does
-/// ferrometrics; if none equals 0.5 that is 0 and the model is rejected like a constant
-/// response. [`Probit`] accepts only 0 and 1.
+/// `llr` negative. `llnull` is computed the same way here.
+///
+/// When no maximum exists (every response is at least 0.5, or every one is at most 0.5)
+/// statsmodels returns the supremum, `ln(0.5)` times the number of responses equal to
+/// 0.5, and so does ferrometrics. With no response equal to 0.5 (for example rates
+/// below 0.5) that is 0: the fit is still fine, but `llnull = 0`, `llr` is negative,
+/// `llr_pvalue` is 1 and `prsquared` is infinite, as in statsmodels. [`Probit`]
+/// accepts only 0 and 1.
 ///
 /// ```
 /// use ferrometrics::discrete::{Logit, Probit};
@@ -200,9 +203,8 @@ macro_rules! binary_model {
             ///
             /// Divergence from statsmodels: a constant response of all zeros or all
             /// ones is rejected with [`Error::InvalidInput`]. statsmodels fits it
-            /// (without convergence) and reports an infinite `prsquared`. For a
-            /// fractional [`Logit`] response the same holds when the supremum of the
-            /// null log-likelihood is 0 (see [`Logit`]).
+            /// (without convergence) and reports an infinite `prsquared`. A fractional
+            /// [`Logit`] response is fitted like in statsmodels (see [`Logit`]).
             pub fn new(y: DVector<f64>, x: DMatrix<f64>) -> Result<Self> {
                 BinaryModel::new(y, x, $kind).map(Self)
             }
@@ -267,7 +269,8 @@ fn null_loglike_fractional(y: &DVector<f64>) -> Option<f64> {
         return None;
     }
     let q: Vec<f64> = y.iter().map(|v| 2.0 * v - 1.0).collect();
-    let supremum = |q: &[f64]| q.iter().filter(|&&v| v == 0.0).count() as f64 * 0.5_f64.ln();
+    // `0.0 +` turns the -0.0 of `0 * ln(0.5)` into +0.0, so that `prsquared` is +inf, not -inf.
+    let supremum = |q: &[f64]| 0.0 + q.iter().filter(|&&v| v == 0.0).count() as f64 * 0.5_f64.ln();
     if q.iter().all(|&v| v >= 0.0) || q.iter().all(|&v| v <= 0.0) {
         return Some(supremum(&q));
     }
@@ -327,14 +330,6 @@ impl BinaryModel {
             return Err(Error::InvalidInput(
                 "endog is constant (all zeros or all ones): the model is perfectly \
                  predicted and the null log-likelihood is 0, so the pseudo R-squared is undefined"
-                    .into(),
-            ));
-        }
-        if null_loglike_fractional(&y) == Some(0.0) {
-            return Err(Error::InvalidInput(
-                "endog is on one side of 0.5 and never equal to it: the null \
-                 log-likelihood has the supremum 0 (perfectly predicted), so the pseudo \
-                 R-squared is undefined"
                     .into(),
             ));
         }

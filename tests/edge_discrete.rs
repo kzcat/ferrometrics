@@ -91,25 +91,6 @@ fn probit_rejects_fractional_response() {
 }
 
 #[test]
-fn fractional_response_without_null_model_is_rejected() {
-    // Every response is above 0.5 and none equals 0.5: the supremum of the null
-    // log-likelihood is 0 (a perfect null fit), so prsquared would be infinite, as for
-    // a constant response.
-    let (_, x) = data();
-    let y = DVector::from_vec(vec![
-        0.6, 0.7, 0.8, 0.9, 0.95, 1.0, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99,
-    ]);
-    assert!(matches!(
-        Logit::new(y.clone(), x.clone()),
-        Err(Error::InvalidInput(_))
-    ));
-    assert!(matches!(
-        Logit::new(y.map(|v| 1.0 - v), x),
-        Err(Error::InvalidInput(_))
-    ));
-}
-
-#[test]
 fn fractional_responses_at_the_edges_of_the_unit_interval() {
     // Responses next to 0 and 1 and values with q = 2y - 1 near zero must give finite
     // statistics or an `Err`, never NaN or a hang.

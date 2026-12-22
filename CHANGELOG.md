@@ -14,8 +14,10 @@ All notable changes to this project are documented here. The format follows
 - `Logit` with a fractional response: `llnull` is now the value statsmodels reports, the maximum
   over a constant of `sum(ln Lambda(q c))` with `q = 2y - 1` (it was the closed form for a 0/1
   response). It can be above `llf`, so `llr` can be negative; `llr`, `llr_pvalue` and
-  `prsquared` follow. When all responses are on one side of 0.5, the supremum is used, as in
-  statsmodels. 0/1 responses are unchanged (#54).
+  `prsquared` follow. When all responses are on one side of 0.5 there is no maximum and the
+  supremum is used, as in statsmodels (`llnull = 0`, `llr < 0`, `llr_pvalue = 1` and an infinite
+  `prsquared` for rates that never reach 0.5; the fit itself is unaffected). 0/1 responses are
+  unchanged (#54).
 - `Sarimax` / `Arima` with leading missing observations on a stationary start: the Kalman filter
   took the unchanged covariance during the missing period for the steady state and reused it for
   the observed periods that followed, which kept the unconditional variance. The log-likelihood

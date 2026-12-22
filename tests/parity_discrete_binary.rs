@@ -19,6 +19,7 @@ struct Fixture {
     cov_params: Vec<Vec<f64>>,
     llf: f64,
     llnull: f64,
+    #[serde(deserialize_with = "number_or_inf")]
     prsquared: f64,
     llr: f64,
     llr_pvalue: f64,
@@ -33,6 +34,17 @@ struct Fixture {
     /// xtol=1e-12 and ftol=1e-14, i.e. the maximum of the null objective.
     #[serde(default)]
     llnull_tight: Option<f64>,
+}
+
+/// JSON has no infinity: the fixtures write an infinite `prsquared` as `\"inf\"`.
+fn number_or_inf<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    use serde::de::Error;
+    match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Number(n) => n.as_f64().ok_or_else(|| D::Error::custom("not an f64")),
+        serde_json::Value::String(s) if s == "inf" => Ok(f64::INFINITY),
+        serde_json::Value::String(s) if s == "-inf" => Ok(f64::NEG_INFINITY),
+        other => Err(D::Error::custom(format!("unexpected {other}"))),
+    }
 }
 
 /// Relative tolerance for Newton-Raphson MLE results.
@@ -171,6 +183,32 @@ fn logit_fractional_without_constant() {
 fn logit_fractional_without_null_maximum() {
     // Every response is at least 0.5: llnull is the supremum, (number of 0.5) * ln(0.5).
     run("logit_fractional_no_null_maximum");
+}
+
+#[test]
+fn logit_fractional_rates_below_half() {
+    // llnull = 0 (the supremum), llr < 0, llr_pvalue = 1, prsquared = inf.
+    run("logit_fractional_rates_below_half");
+}
+
+#[test]
+fn logit_fractional_rates_above_half() {
+    run("logit_fractional_rates_above_half");
+}
+
+#[test]
+fn logit_fractional_rates_with_zeros() {
+    run("logit_fractional_rates_with_zeros");
+}
+
+#[test]
+fn logit_fractional_constant_quarter() {
+    run("logit_fractional_constant_quarter");
+}
+
+#[test]
+fn logit_fractional_constant_half() {
+    run("logit_fractional_constant_half");
 }
 
 #[test]
