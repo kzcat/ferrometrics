@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax` / `Arima` with leading missing observations on a stationary start: the Kalman filter
+  took the unchanged covariance during the missing period for the steady state and reused it for
+  the observed periods that followed, which kept the unconditional variance. The log-likelihood
+  and the forecast variance now match statsmodels (#49).
 - A formula with nothing after `~` (`y ~`, `y~`, `~`) is now an `Error::Formula`, as in
   patsy ("expected a noun, but instead the expression ended"). It was accepted as an
   intercept-only model. `y ~ 1`, `y ~ + 1` and `~ x` are unchanged.
