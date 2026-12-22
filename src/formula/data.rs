@@ -15,9 +15,11 @@ use crate::error::{Error, Result};
 pub enum Column {
     /// Floating point values. `NaN` marks a missing value.
     Float(Vec<f64>),
-    /// Integers (no missing values). Behaves like `Float` as a numeric regressor, but
-    /// `C(x)` keeps the integers themselves as levels (so values above 2^53 stay
-    /// distinct) and names them `2` rather than `2.0`, as pandas integer columns do.
+    /// Integers (no missing values). Behaves like `Float` as a numeric regressor, except
+    /// that `+`, `-` and `*` between integers stay integer and wrap around on overflow, as
+    /// numpy's `int64` does. `C(x)` keeps the integers themselves as levels (so values
+    /// above 2^53 stay distinct) and names them `2` rather than `2.0`, as pandas integer
+    /// columns do.
     Int(Vec<i64>),
     /// Strings (or any labelled factor). `None` marks a missing value.
     Categorical {
