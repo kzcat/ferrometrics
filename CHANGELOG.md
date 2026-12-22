@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::fit` (and `Arima::fit`) could end at a worse point than statsmodels when the
+  likelihood has a maximum near the stationarity or invertibility boundary: on one SARIMAX
+  (2,0,2)x(1,1,0,12) series it ran to the boundary where the AR and MA factors cancel and
+  returned an error there (#45), on an ARIMA (0,2,2) series it stopped at llf -102.36 against
+  statsmodels' -99.01 (#18). The L-BFGS optimizer now uses the line search of scipy's
+  L-BFGS-B, which statsmodels calls (Moré-Thuente `dcsrch` with scipy's parameters, a first
+  step scaled to unit length, a memory reset when the search fails and scipy's rule for skipping an
+  update), instead of a doubling strong-Wolfe search. Both series now reach statsmodels'
+  log-likelihood or slightly above it.
 - `Probit::new` now rejects a response that is not 0 or 1 (`Error::InvalidInput`), as
   statsmodels does ("endog must be binary, either 0 or 1"). It accepted fractional responses
   such as 0.25 and fitted them, reporting `converged` (#53).
