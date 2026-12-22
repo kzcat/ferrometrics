@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Glm::fit` compared the number of rows with the rank of the design before the frequency
+  weights were counted, so a fit with fewer rows than coefficients but a total `freq_weights`
+  above the rank (two rows of weight 5 for two coefficients) returned
+  `InsufficientObservations`. statsmodels has no such check and counts
+  `wnobs = freq_weights.sum()` observations; the fit now compares `wnobs` with the rank and
+  matches statsmodels (and the same data with the rows repeated) for `params`, `bse`,
+  `df_resid` and the other results (#52).
 - `Sarimax` / `Arima` with leading missing observations on a stationary start: the Kalman filter
   took the unchanged covariance during the missing period for the steady state and reused it for
   the observed periods that followed, which kept the unconditional variance. The log-likelihood
