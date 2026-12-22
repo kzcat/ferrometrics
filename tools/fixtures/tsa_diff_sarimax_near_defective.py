@@ -12,9 +12,10 @@ The statsmodels numbers at this point are not a reference. Its bilinear Lyapunov
 12% off the exact solution of the equation (measured against a 100-digit solve; the condition
 number of the system is 4e21), its log-likelihood is -38.3 where a 100-digit Kalman filter
 started from the exact solution gives -131.5, and the forecast variances it returns are
-negative (recorded as `sm_forecast_var`). The test asserts what is well defined: `fit()` and
-`results_at` return a result at the point, with finite numbers and positive forecast variances,
-and `fit()` stays at statsmodels' parameters.
+negative (recorded as `sm_forecast_var`). The test asserts what is well defined: `fit()`
+returns a result, with finite numbers and positive forecast variances, and stays at
+statsmodels' parameters. (`results_at` at those parameters is not tested: the point is
+sensitive to the last bit of a parameter, see the test.)
 """
 import sys
 import warnings

@@ -422,15 +422,33 @@ fn transpose<T: Scalar>(a: &[T], n: usize) -> Vec<T> {
 /// iterate leaves the finite range, as it does at a nearly defective `A` with
 /// eigenvalues within 1e-7 of the unit circle) the linear system
 /// `(I - A (x) A) vec(X) = vec(Q)` is solved in double-double arithmetic, which
-/// carries the 1e20 condition number of such a system. Returns `None` if
-/// neither method gives a finite covariance with a non-negative diagonal.
+/// carries the 1e20 condition number of such a system. The fallback serves
+/// real evaluations with at most 20 states (see [`kron_lyapunov`]).
+///
+/// Returns `None` if neither method gives a finite result. The fallback's
+/// result must also look like a covariance matrix (non-negative diagonal,
+/// `|X_ij| <= sqrt(X_ii X_jj)`), which rejects the indefinite solution that an
+/// unstable `A` has.
 pub(crate) fn solve_discrete_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
-    if let Some(x) = doubling_lyapunov(a, q, n) {
+    let finite = |x: &[T]| x.iter().all(|v| v.mag().is_finite());
+    if let Some(x) = doubling_lyapunov(a, q, n).filter(|x| finite(x)) {
         return Some(x);
     }
     let x = kron_lyapunov(a, q, n)?;
-    let sane = x.iter().all(|v| v.mag().is_finite()) && (0..n).all(|i| x[i * n + i].re() >= 0.0);
-    sane.then_some(x)
+    (finite(&x) && looks_like_covariance(&x, n)).then_some(x)
+}
+
+/// Necessary conditions for a positive semidefinite matrix: a non-negative
+/// diagonal and `|X_ij| <= sqrt(X_ii X_jj)` (to a relative 1e-6, far above the
+/// 1e-9 accuracy of the double-double solve of a 1e21-conditioned system).
+fn looks_like_covariance<T: Scalar>(x: &[T], n: usize) -> bool {
+    (0..n).all(|i| x[i * n + i].re() >= 0.0)
+        && (0..n).all(|i| {
+            (0..i).all(|j| {
+                let bound = (x[i * n + i].re() * x[j * n + j].re()).sqrt();
+                x[i * n + j].modulus() <= bound * (1.0 + 1e-6)
+            })
+        })
 }
 
 /// Doubling algorithm: `X_{k+1} = X_k + A_k X_k A_k'`, `A_{k+1} = A_k^2`.
@@ -587,7 +605,12 @@ const KRON_MAX_ORDER: usize = 400;
 /// there (#69).
 fn kron_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
     let nn = n * n;
-    if n == 0 || nn > KRON_MAX_ORDER || a.iter().chain(q).any(|v| v.im() != 0.0) {
+    if n == 0
+        || nn > KRON_MAX_ORDER
+        || a.iter()
+            .chain(q)
+            .any(|v| v.im() != 0.0 || !v.re().is_finite())
+    {
         return None;
     }
     // K = I - A (x) A with row-major vec: K[(i,j),(k,l)] = delta - A[i,k] A[j,l].
@@ -691,6 +714,25 @@ mod tests {
         for k in 0..4 {
             assert!((kron[k] - doubling[k]).abs() < 1e-14);
         }
+    }
+
+    #[test]
+    fn indefinite_solution_of_an_unstable_matrix_is_rejected() {
+        // A = R diag(2, 0.4) R' with a 45 degree rotation: the solution of X = A X A' + I is
+        // R diag(-1/3, 25/21) R' = [[0.4286, -0.7619], [-0.7619, 0.4286]], with a positive
+        // diagonal but indefinite.
+        let a = vec![1.2, 0.8, 0.8, 1.2];
+        let q = vec![1.0, 0.0, 0.0, 1.0];
+        assert!(doubling_lyapunov(&a, &q, 2).is_none());
+        let x = kron_lyapunov(&a, &q, 2).unwrap();
+        let (d, o) = (
+            (-1.0 / 3.0 + 25.0 / 21.0) / 2.0,
+            (-1.0 / 3.0 - 25.0 / 21.0) / 2.0,
+        );
+        assert!((x[0] - d).abs() < 1e-12 && (x[1] - o).abs() < 1e-12);
+        assert!(solve_discrete_lyapunov(&a, &q, 2).is_none());
+        // A non-finite input is rejected, not solved.
+        assert!(solve_discrete_lyapunov(&[f64::NAN, 0.0, 0.0, 0.5], &q, 2).is_none());
     }
 
     #[test]
