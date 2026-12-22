@@ -24,8 +24,9 @@ pub enum ConfintMethod {
     /// `agresti_coull`: the Agresti-Coull interval, clipped to `[0, 1]`.
     AgrestiCoull,
     /// `beta`: the Clopper-Pearson interval, from beta quantiles with `alpha / 2` in each
-    /// tail. The limit is 0 for a count of 0 and 1 for a count equal to `nobs`, and alpha is
-    /// not adjusted there, so the coverage at these counts is only `1 - alpha / 2`.
+    /// tail. The lower limit is 0 for a count of 0 and the upper limit is 1 for a count equal
+    /// to `nobs` (the other limit is the quantile as usual), and alpha is not adjusted there,
+    /// so the coverage at these counts is only `1 - alpha / 2`.
     Beta,
     /// `wilson`: the Wilson score interval (not clipped).
     Wilson,
@@ -49,7 +50,7 @@ fn check_counts(count: f64, nobs: f64) -> Result<()> {
     }
     if !(count.is_finite() && count >= 0.0 && count <= nobs) {
         return Err(Error::InvalidInput(format!(
-            "count must be between 0 and nobs ({nobs}), got {count}"
+            "count must be in [0, nobs] with nobs = {nobs}, got {count}"
         )));
     }
     Ok(())
@@ -66,7 +67,8 @@ fn check_counts(count: f64, nobs: f64) -> Result<()> {
 /// limit conservative, and the symmetry `count -> nobs - count`).
 ///
 /// Returns an error if `nobs` is not finite and positive, `count` is not in `[0, nobs]`,
-/// `alpha` is not in `(0, 1)`, `nobs` is above 2^53 for `beta` and `jeffreys`, `count` or `nobs`
+/// `alpha` is not in `(0, 1)`, `nobs` is above 2^53 for `beta` and `jeffreys` (statsmodels
+/// accepts it, but the beta functions are no longer accurate there), `count` or `nobs`
 /// is not a whole number (or `nobs` is above 2^53) for `binom_test`, or the root finder of
 /// `binom_test` fails (statsmodels raises in these cases too; its documentation notes it for
 /// small samples with a limit close to 0 or 1). statsmodels does not check `count`, `nobs` and
