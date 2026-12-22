@@ -6,27 +6,26 @@
 #     "scipy==1.17.1",
 #     "pandas==3.1.2",
 #     "patsy==1.0.3",
-#     "mpmath",
+#     "mpmath==1.4.1",
 # ]
 # ///
-"""Rounding error of statsmodels' GLM HC standard errors, against `robust_ref_spread`.
+"""Rounding error of statsmodels' GLM HC covariance, against `robust_ref_spread`.
 
 For every non-gray HC0-HC3 case of the given `glm.jsonl` files, refits statsmodels, takes its own
 per-observation factors at its own parameters (`hessian_factor`, `score_factor / sqrt(freq_weights)`)
 and computes the sandwich `H^-1 (X' diag(s^2) X) H^-1`, `H = -X' diag(h) X`, with 40-digit mpmath:
-the exact value of what statsmodels computes in floating point (`cov_white_simple`). The error of
-statsmodels' `bse` against it is printed next to the case's `meta.robust_ref_spread`
-(models/genmod.py) and the condition number of statsmodels' Hessian; the error of `cov_params`
-(each entry relative to itself, with the harness's absolute floor) next to
-`meta.robust_ref_spread_cov`. Rounding the factors themselves moves this reference by about
-4e-16 (seed 302, index 423: random relative perturbations of 2.2e-16), so the reference measures
-the linear algebra only. Evidence for `REF_SPREAD_FACTOR` in tests/differential/genmod.rs; see
-findings/README.md (h). Not part of the nightly run:
+a high-precision evaluation, on statsmodels' own rounded factors, of what `cov_white_simple`
+computes in floating point. The error of each `bse` and `cov_params` entry of statsmodels against
+it (relative; for `cov_params` with the floor of `meta.robust_ref_spread_cov`) is set against
+that entry's own spread (`meta.robust_ref_spread`, `meta.robust_ref_spread_cov`,
+models/genmod.py). Rounding the factors themselves moves this reference by about 4e-16 (seed 302,
+index 423: random relative perturbations of 2.2e-16), so the reference measures the linear algebra
+only. Evidence for `REF_SPREAD_FACTOR` in tests/differential/genmod.rs; see findings/README.md
+(h). Not part of the nightly run:
 
     uv run tools/differential/glm_sandwich_ref.py <dir>/glm.jsonl [...]
 """
 import json
-import math
 import sys
 import warnings
 from pathlib import Path
@@ -80,18 +79,29 @@ def case_error(c):
     C = Hi * S * Hi.T
     ref = np.array([float(mp.sqrt(C[j, j])) if C[j, j] > 0 else np.nan for j in range(k)])
     bse = np.asarray(res.bse, float)
-    err = float(np.nanmax(np.abs(bse - ref) / np.abs(ref)))
-    # every cov_params entry, relative to itself with the harness's absolute floor
-    # (ABS_FLOOR = 1e-12 times the largest entry, tests/differential/common.rs)
+    err = np.abs(bse - ref) / np.abs(ref)
+    # every cov_params entry, relative to itself with the floor of `robust_ref_spread_cov`
     cov = np.asarray(res.cov_params(), float)
     cref = np.array([[float(C[a, b]) for b in range(k)] for a in range(k)])
-    floor = 1e-12 * np.abs(cref).max()
-    err_cov = float(np.max(np.abs(cov - cref) / np.maximum(np.abs(cref), floor)))
-    return err, err_cov, float(np.linalg.cond(model.hessian(p)))
+    err_cov = np.abs(cov - cref) / np.maximum(np.abs(cref), 1e-12 * np.abs(cref).max())
+    return err, err_cov.ravel(), float(np.linalg.cond(model.hessian(p)))
+
+
+def summarize(name, pairs):
+    """pairs: (error, spread) of every entry of one field over all cases."""
+    big = [(e, s) for e, s in pairs if e > 1e-12]
+    ratios = sorted(e / s for e, s in big if s > 0)
+    print(f"{name}: {len(pairs)} entries, error above 1e-12: {len(big)}, above 1e-7: "
+          f"{sum(e > 1e-7 for e, _ in pairs)}; of those above 1e-12, spread 0: {sum(s == 0 for _, s in big)}")
+    if ratios:
+        print(f"  error / own spread: max {ratios[-1]:.3g}, median {ratios[len(ratios) // 2]:.3g}, "
+              f"99th percentile {ratios[int(0.99 * (len(ratios) - 1))]:.3g}")
+    print(f"  entries above max(10 * spread, 1e-6), the loosest the harness can allow: "
+          f"{sum(e > max(10 * s, 1e-6) for e, s in pairs)}")
 
 
 def main(paths):
-    rows = []
+    rows, bse_pairs, cov_pairs = [], [], []
     for path in paths:
         for line in open(path):
             c = json.loads(line)
@@ -104,22 +114,20 @@ def main(paths):
                 except Exception as e:  # noqa: BLE001
                     print(f"seed {c['seed']} index {c['index']}: {type(e).__name__}: {e}", file=sys.stderr)
                     continue
-            spread = float(c["meta"].get("robust_ref_spread", "nan"))
-            spread_cov = float(c["meta"].get("robust_ref_spread_cov", "nan"))
-            rows.append((c["seed"], c["index"], c["kind"], err, spread, cond_h, err_cov, spread_cov))
-    big = [r for r in rows if r[3] > 1e-12]
-    print(f"{len(rows)} cases, error above 1e-12: {len(big)}, above 1e-7: {sum(r[3] > 1e-7 for r in rows)}")
-    ratios = sorted(r[3] / r[4] if r[4] > 0 else math.inf for r in big)
-    if ratios:
-        print(f"error / robust_ref_spread above 1e-12: max {ratios[-1]:.3g}, median {ratios[len(ratios) // 2]:.3g}")
-    big_cov = [r for r in rows if r[6] > 1e-12]
-    ratios = sorted(r[6] / r[7] if r[7] > 0 else math.inf for r in big_cov)
-    if ratios:
-        print(f"cov_params error above 1e-12: {len(big_cov)}; error / robust_ref_spread_cov: max {ratios[-1]:.3g}, "
-              f"median {ratios[len(ratios) // 2]:.3g}")
-    for seed, index, kind, err, spread, cond_h, _, _ in sorted(big, key=lambda r: -r[3])[:20]:
-        print(f"seed {seed} index {index} {kind}: error {err:.3g}, spread {spread:.3g}, "
-              f"ratio {err / spread if spread > 0 else math.inf:.2f}, Hessian condition {cond_h:.3g}")
+            meta = c["meta"]
+            k = len(err)
+            s = arr(meta["robust_ref_spread"]) if "robust_ref_spread" in meta else np.full(k, np.nan)
+            sc = arr(meta["robust_ref_spread_cov"]).ravel() if "robust_ref_spread_cov" in meta else np.full(k * k, np.nan)
+            bse_pairs += [(float(e), float(v)) for e, v in zip(err, s) if np.isfinite(e)]
+            cov_pairs += [(float(e), float(v)) for e, v in zip(err_cov, sc) if np.isfinite(e)]
+            j = int(np.nanargmax(err))
+            rows.append((c["seed"], c["index"], c["kind"], float(err[j]), float(s[j]), cond_h))
+    print(f"{len(rows)} cases")
+    summarize("bse", bse_pairs)
+    summarize("cov_params", cov_pairs)
+    for seed, index, kind, err, spread, cond_h in sorted(rows, key=lambda r: -r[3])[:10]:
+        print(f"seed {seed} index {index} {kind}: largest bse error {err:.3g}, its spread {spread:.3g}, "
+              f"Hessian condition {cond_h:.3g}")
 
 
 if __name__ == "__main__":

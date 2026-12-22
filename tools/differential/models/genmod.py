@@ -125,11 +125,12 @@ def robust_ref_spread(fit, n, k, bse, cov):
     rows reversed, six fixed random row permutations, columns reversed (the same nine presentations
     as `het_white_ref_spread` in models/stats.py).
 
-    Returns `((bse_spread, cov_spread), None)`. `bse_spread` is the largest relative range
-    (max - min over the 9 runs, divided by the largest magnitude) over the coefficients' `bse`;
-    `cov_spread` is the same over the entries of `cov_params`, each divided by the larger of its
-    largest magnitude and 1e-12 times the largest entry (the harness's `ABS_FLOOR`), because an
-    off-diagonal entry near zero moves far more, relative to itself, than the standard errors do.
+    Returns `((bse_spread, cov_spread), None)`, one number per entry: `bse_spread[i]` is the
+    relative range of `bse[i]` (max - min over the 9 runs, divided by its largest magnitude), and
+    `cov_spread[i][j]` that of `cov_params[i][j]`, divided by the larger of its largest magnitude
+    and 1e-12 times the largest entry (the harness's `ABS_FLOOR`). Per entry, because one unstable
+    coefficient or an off-diagonal entry near zero moves far more, relative to itself, than the
+    others, and must not loosen the comparison of the stable ones.
 
     statsmodels' GLM sandwich (`cov_white_simple`, which is also what HC1-HC3 give for GLM)
     inverts the observed Hessian `X' diag(w) X` with `numpy.linalg.inv`. Its rounding error grows
@@ -155,8 +156,8 @@ def robust_ref_spread(fit, n, k, bse, cov):
 
         def spread(v, floor):
             top = np.maximum(np.abs(v).max(axis=0), floor)
-            rel = np.where(top > 0, (v.max(axis=0) - v.min(axis=0)) / np.where(top > 0, top, 1.0), 0.0)
-            return float(rel.max())
+            positive = top > 0
+            return np.where(positive, (v.max(axis=0) - v.min(axis=0)) / np.where(positive, top, 1.0), 0.0)
 
         return (spread(b, 0.0), spread(c, 1e-12 * float(np.abs(c).max()))), None
     except Exception as e:  # noqa: BLE001 - a failed measurement leaves the comparison strict

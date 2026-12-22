@@ -307,29 +307,32 @@ of `tests/differential/regressions/glm.jsonl`.
   value; perturbing those factors by random relative 2.2e-16 moves it by 4e-16. The design `cond` (71) does not see any of this.
 * statsmodels' answer moves with the presentation of the same input: over nine presentations
   (rows reversed, six fixed random row permutations, columns reversed) its `bse[0]` is between
-  11702.2 and 11808.1. The largest relative range of the `bse` is 9.0e-3 (`robust_ref_spread`),
-  that of the `cov_params` entries 1.8e-2 (`robust_ref_spread_cov`, each entry divided by the
-  larger of its own magnitude and the harness's `ABS_FLOOR` of 1e-12 times the largest entry).
+  11702.2 and 11808.1. The relative range of each `bse` (`robust_ref_spread`, one per
+  coefficient) is 8.8e-3 to 9.0e-3, that of each `cov_params` entry 1.8e-2
+  (`robust_ref_spread_cov`, each entry divided by the larger of its own magnitude and the
+  harness's `ABS_FLOOR` of 1e-12 times the largest entry).
 * Over 1,501 non-gray HC0-HC3 cases (glm seeds 301-312, 1,000 cases each), against the exact
-  sandwich on statsmodels' own factors (`tools/differential/glm_sandwich_ref.py`): the error of
-  statsmodels' `bse` was above 1e-12 in 48 cases and above 1e-7 in 2 (index 423 and one at
-  1.0e-7), and at most 1.07 times `robust_ref_spread` (median 0.42, 99th percentile 0.99); the
-  error of its `cov_params` entries (relative, with the same floor) was above 1e-12 in 129 cases
-  and at most 1.36 times `robust_ref_spread_cov` (median 0.35). The `bse` spread does not bound
-  the `cov_params` error: off-diagonal entries near zero are up to 1.3e3 times it, hence the
-  second measurement. The `bse` error was at most 6.5 times `eps * cond(H)`; the design `cond`
-  does not bound it: index 423 is 4e9 times `eps * cond^2`.
+  sandwich on statsmodels' own factors (`tools/differential/glm_sandwich_ref.py`): 232 `bse`
+  entries had an error above 1e-12 (4 above 1e-7: the three of index 423 and one at 1.0e-7),
+  at most 1.07 times their own spread (median 0.40, 99th percentile 0.94); 1,824 `cov_params`
+  entries had an error above 1e-12 (relative, with the same floor), at most 1.36 times their own
+  spread (median 0.38). None of them had a spread of 0. The spreads are per entry because one number per case
+  does not bound them: the largest `bse` spread of a case was up to 1.3e3 times smaller than the
+  error of one of its `cov_params` entries near zero, and in seed 301 index 637 the `bse` spreads
+  range over 5e4. The `bse` error was at most 6.5 times `eps * cond(H)`; the design `cond` does
+  not bound it: index 423 is 4e9 times `eps * cond^2`.
 * Rule: the generator records both spreads for HC0-HC3 (`robust_ref_spread` in models/genmod.py;
   not for HAC, whose estimator depends on the row order; `meta.robust_ref_spread_failed` says why
-  when the measurement fails). `tests/differential/genmod.rs` compares `bse`, `tvalues`,
-  `pvalues` and the confidence limits no tighter than `10 * robust_ref_spread` and `cov_params`
-  no tighter than `10 * robust_ref_spread_cov` (`REF_SPREAD_FACTOR`, as for the White test in
-  (g)), on top of the existing rule. Of the 1,501 cases this loosens the standard errors of index
-  423 only and `cov_params` of three cases (index 423, seed 301 index 637 and seed 304 index 508,
-  the last two to 2.8e-5 and 2.6e-6). For index 423 both are above 5%, so its covariance fields
-  are skipped; its parameters, fitted values and likelihoods are still compared. No comparison
-  of a floating-point sandwich with any reference can be tighter there than `eps * cond(H)`,
-  1.3e-2. A missing measurement leaves the comparison as strict as before.
+  when the measurement fails). `tests/differential/genmod.rs` compares each `bse` entry, and the
+  `tvalues`, `pvalues` and confidence limits of that coefficient, no tighter than `10` times its
+  spread, and each `cov_params` entry no tighter than `10` times its own (`REF_SPREAD_FACTOR`, as
+  for the White test in (g)); an entry whose allowance is above 5% is skipped. Entries the spread
+  does not loosen keep exactly their earlier comparison. Of the 1,501 cases this loosens the
+  three `bse` of index 423 and 24 `cov_params` entries in three cases (index 423, seed 301
+  index 637 and seed 304 index 508); 9 entries, all of index 423, are skipped. The parameters,
+  fitted values and likelihoods of index 423 are still compared. No comparison of a
+  floating-point sandwich with any reference can be tighter there than `eps * cond(H)`, 1.3e-2.
+  A missing measurement leaves the comparison as strict as before.
 * A local run of the 12,000 glm cases of seeds 301-312 has three failures, none of them HC and none
   touched by this rule (their cases carry no `robust_ref_spread`): seed 304 index 448
   (negative binomial / cloglog / HAC, n = 3, `params` 1.7e-3 apart), seed 305 index 77 (Tweedie /

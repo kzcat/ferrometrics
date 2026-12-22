@@ -5,8 +5,8 @@ use ferrometrics::genmod::{CovType, Family, FitOptions, Glm, HacKernel, Link, Sc
 use serde_json::Value;
 
 use super::common::{
-    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs, parse_f64,
-    t_abs_from_bse,
+    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, flatten, max_abs,
+    parse_f64, t_abs_from_bse,
 };
 
 pub const HANDLERS: &[(&str, Handler)] = &[("glm", glm)];
@@ -77,17 +77,28 @@ fn scale_of(c: &Case) -> Scale {
     }
 }
 
-/// Factor between the spread of statsmodels' HC covariance under reordering
-/// (`meta.robust_ref_spread` for the standard errors, `meta.robust_ref_spread_cov` for the
-/// entries of `cov_params`; tools/differential/models/genmod.py) and the tolerance of those
-/// fields. In 1,501 non-gray HC cases (glm seeds 301-312, 1,000 cases each), against an exact
-/// evaluation of statsmodels' own sandwich (tools/differential/glm_sandwich_ref.py), the error of
-/// its `bse` was at most 1.07 times the `bse` spread measured on the same machine (48 cases above
-/// 1e-12, median 0.42) and the error of its `cov_params` at most 1.36 times the covariance spread
-/// (129 cases, median 0.35). Ten, as for the White test (stats.rs, findings/README.md (g)),
-/// leaves room for a machine that is further off than the one measured.
-/// A case without the measurement (it failed, HAC, non-robust) is compared as strictly as
-/// before. See tools/differential/findings/README.md (h).
+/// The absolute allowance that is the same as a relative tolerance `r` for a value `g`:
+/// `|g - e| <= r * max(|g|, |e|)` holds exactly when `|g - e| <= r |g| / (1 - r)`. Infinite (the
+/// entry is not compared) when `r` is.
+fn rel_as_abs(r: f64, g: f64) -> f64 {
+    if r.is_infinite() {
+        f64::INFINITY
+    } else {
+        r * g.abs() / (1.0 - r)
+    }
+}
+
+/// Factor between the spread of an entry of statsmodels' HC covariance under reordering
+/// (`meta.robust_ref_spread` per standard error, `meta.robust_ref_spread_cov` per entry of
+/// `cov_params`; tools/differential/models/genmod.py) and the tolerance of that entry. In 1,501
+/// non-gray HC cases (glm seeds 301-312, 1,000 cases each), against an exact evaluation of
+/// statsmodels' own sandwich (tools/differential/glm_sandwich_ref.py), the error of a `bse` entry
+/// was at most 1.07 times its own spread measured on the same machine (232 entries above 1e-12,
+/// median 0.40) and that of a `cov_params` entry at most 1.36 times its own (1,824 entries,
+/// median 0.38); no entry with an error above 1e-12 had a spread of 0. Ten, as for the White test
+/// (stats.rs, findings/README.md (g)), leaves room for a machine that is further off than the
+/// one measured. A case without the measurement (it failed, HAC, non-robust) is compared as
+/// strictly as before. See tools/differential/findings/README.md (h).
 const REF_SPREAD_FACTOR: f64 = 10.0;
 
 fn glm(c: &Case) -> Result<Out, Error> {
@@ -152,17 +163,46 @@ fn glm(c: &Case) -> Result<Out, Error> {
     };
     // The Hessian is weighted by the IRLS weights, which can make it far worse conditioned than
     // the design (`cond`). For HC0-HC3 the generator measures how far statsmodels' own `bse` and
-    // `cov_params` move under a reordering of the same input (`robust_ref_spread`,
-    // `robust_ref_spread_cov`); the comparison is no tighter than `REF_SPREAD_FACTOR` times that.
-    // The standard errors and what is derived from them (t, p, confidence limits) use the `bse`
-    // spread, the covariance matrix its own: an off-diagonal entry near zero moves far more,
-    // relative to itself, than the standard errors.
-    let spread_floor = |key: &str| REF_SPREAD_FACTOR * c.meta_f64(key).unwrap_or(0.0);
-    let tol_se = clamp_tol(tol_cov.max(spread_floor("robust_ref_spread")));
-    let tol_cov_params = clamp_tol(tol_cov.max(spread_floor("robust_ref_spread_cov")));
+    // `cov_params` move, entry by entry, under a reordering of the same input
+    // (`robust_ref_spread`, `robust_ref_spread_cov`); each entry is compared no tighter than
+    // `REF_SPREAD_FACTOR` times its own spread, and skipped above 5% (`clamp_tol`). Per entry,
+    // because one unstable coefficient or an off-diagonal entry near zero moves far more than the
+    // others. The t statistics, p-values and confidence limits take the spread of their `bse`.
+    // The allowance enters as a per-entry absolute floor equal to that relative tolerance.
+    let k = res.params.len();
+    let rel_each = |key: &str, len: usize| -> Vec<f64> {
+        let v = &c.meta[key];
+        let s = if v.is_array() { flatten(v) } else { Vec::new() };
+        if s.len() == len {
+            s.iter()
+                .map(|s| clamp_tol(tol_cov.max(REF_SPREAD_FACTOR * s)))
+                .collect()
+        } else {
+            vec![tol_cov; len]
+        }
+    };
+    let rel_se = rel_each("robust_ref_spread", k);
+    let rel_cov = rel_each("robust_ref_spread_cov", k * k);
+    // The extra allowance of an entry whose spread loosens it; nothing for the others, which keep
+    // exactly the comparison they had (`tol_cov` and the field's default floor).
+    let extra = |r: f64, g: f64| if r > tol_cov { rel_as_abs(r, g) } else { 0.0 };
+    // The default absolute floor of a field (`compare` in common.rs): ABS_FLOOR times the largest
+    // finite expected magnitude.
+    let default_floor = |name: &str| {
+        let e = c
+            .expected
+            .as_ref()
+            .filter(|e| !e[name].is_null())
+            .map(|e| flatten(&e[name]))
+            .unwrap_or_default();
+        ABS_FLOOR
+            * e.iter()
+                .filter(|v| v.is_finite())
+                .fold(0.0_f64, |m, v| m.max(v.abs()))
+    };
     // p-values in the tail: d ln p / d t = -t, so a relative error in t becomes `t^2` times that in p.
     let tmax = max_abs(res.tvalues.as_slice());
-    let tol_p = clamp_tol(tol_se * (1.0 + tmax * tmax));
+    let tol_p = clamp_tol(tol_cov * (1.0 + tmax * tmax));
     // Tweedie 1 < p < 2 without `eql`: statsmodels evaluates the log-likelihood series with
     // `scipy.special.wright_bessel`, whose accuracy limits it to 1e-6 (see
     // tests/parity_genmod_glm_families.rs, WRIGHT_BESSEL_LLF_TOL).
@@ -173,7 +213,15 @@ fn glm(c: &Case) -> Result<Out, Error> {
         .params
         .iter()
         .zip(res.bse.iter())
-        .map(|(b, se)| tol_se * (b.abs() + 2.0 * se.abs()))
+        .zip(&rel_se)
+        .map(|((b, se), r)| {
+            let r = if *r > tol_cov { *r } else { tol_cov };
+            if r.is_infinite() {
+                f64::INFINITY
+            } else {
+                r * (b.abs() + 2.0 * se.abs())
+            }
+        })
         .collect();
     let pmax = max_abs(res.params.as_slice());
     // b is accurate to 1e-8 absolute (see `params` below), se to the bse field's floor.
@@ -192,24 +240,61 @@ fn glm(c: &Case) -> Result<Out, Error> {
         tol,
         (tol * pmax).max(1e-8),
     )
-    .push("bse", res.bse.iter().copied(), tol_se)
-    .push("tvalues", res.tvalues.iter().copied(), tol_se)
+    .push("bse", res.bse.iter().copied(), tol_cov)
+    .with_abs_each(
+        res.bse
+            .iter()
+            .zip(&rel_se)
+            .map(|(se, r)| extra(*r, *se).max(default_floor("bse")))
+            .collect(),
+    )
+    .push("tvalues", res.tvalues.iter().copied(), tol_cov)
     // t = b / se with b only accurate to 1e-8 absolute (see params), and se only to the bse
     // field's norm-wise floor (`t_abs_from_bse`).
     .with_abs_each(
         res.bse
             .iter()
             .zip(&t_noise)
-            .map(|(se, noise)| if *se > 0.0 { 1e-8 / se + noise } else { 0.0 })
+            .zip(res.tvalues.iter().zip(&rel_se))
+            .map(|((se, noise), (t, r))| {
+                let b_noise = if *se > 0.0 { 1e-8 / se + noise } else { 0.0 };
+                b_noise + extra(*r, *t)
+            })
             .collect(),
     )
     .push("pvalues", res.pvalues.iter().copied(), tol_p)
-    .with_abs_each(t_noise.iter().map(|n| (P_SLOPE * n).max(1e-12)).collect())
-    .push("conf_int_lower", lo.iter().copied(), tol_se)
+    .with_abs_each(
+        t_noise
+            .iter()
+            .zip(res.tvalues.iter().zip(res.pvalues.iter()))
+            .zip(&rel_se)
+            .map(|((n, (t, p)), r)| {
+                // the p-value of an entry loosened by its spread, as `tol_p` for the field
+                let rp = if *r > tol_cov {
+                    clamp_tol(r * (1.0 + t * t))
+                } else {
+                    0.0
+                };
+                (P_SLOPE * n).max(1e-12) + if rp > 0.0 { rel_as_abs(rp, *p) } else { 0.0 }
+            })
+            .collect(),
+    )
+    .push("conf_int_lower", lo.iter().copied(), tol_cov)
     .with_abs_each(ci_abs.clone())
-    .push("conf_int_upper", hi.iter().copied(), tol_se)
+    .push("conf_int_upper", hi.iter().copied(), tol_cov)
     .with_abs_each(ci_abs)
-    .matrix("cov_params", &res.cov_params, tol_cov_params)
+    .matrix("cov_params", &res.cov_params, tol_cov)
+    .with_abs_each({
+        let cmax = max_abs(res.cov_params.as_slice());
+        // row-major, like `Out::matrix` and the generator's list of rows
+        (0..k)
+            .flat_map(|i| (0..k).map(move |j| (i, j)))
+            .zip(&rel_cov)
+            .map(|((i, j), r)| {
+                rel_as_abs(*r, res.cov_params[(i, j)].abs().max(1e-12 * cmax)).max(ABS_FLOOR * cmax)
+            })
+            .collect()
+    })
     .push("fittedvalues", res.fittedvalues.iter().copied(), tol);
     for (name, v) in [
         ("llf", res.llf),
