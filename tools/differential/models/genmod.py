@@ -24,6 +24,19 @@ LINK_CLASSES = {
 # findings/README.md (j)
 CLOGLOG_NEAR_ONE = 1e-10
 
+# statsmodels' IRLS rejects a non-finite weight or working response in its weighted least-squares
+# step (`_MinimalWLS(check_endog=True, check_weights=True)`, statsmodels/regression/_tools.py), with
+# these two messages, whichever row it comes from. A row with a zero weight takes no part in the fit,
+# yet its mean can run to the boundary of the family (seed 305 index 77: mu = 2e-109, the Tweedie
+# variance mu**3 underflows, the weight is inf, and 0 * inf is NaN). When some row has a zero total
+# weight (freq_weights * var_weights, the `iweights` that statsmodels multiplies into the weights;
+# `n_trials` of a binomial count is at least 1), the generator refits without those rows.
+# findings/README.md (l)
+ZERO_WEIGHT_REFIT_ERRORS = (
+    "ValueError: NaN, inf or invalid value detected in weights",
+    "ValueError: NaN, inf or invalid value detected in endog",
+)
+
 # links allowed per family, as in statsmodels (`family.links`)
 POWER_CLASS = ["log", "identity", "sqrt", "inverse_power", "inverse_squared", "power"]
 ALLOWED = {
@@ -290,10 +303,14 @@ def build_glm(rng, index):
         if v is not None:
             inp[k] = v
 
-    def fit(rows=None, cols=None, mult=1.0):
+    def fit(rows=None, cols=None, mult=1.0, keep=None):
         """The statsmodels fit of this case; `rows` / `cols` present the same input in another
-        order, `mult` multiplies the design (`robust_ref_spread`)."""
-        r = slice(None) if rows is None else rows
+        order, `mult` multiplies the design (`robust_ref_spread`); `keep` (row indices) fits only
+        those rows (`ZERO_WEIGHT_REFIT_ERRORS`)."""
+        if keep is None:
+            r = slice(None) if rows is None else rows
+        else:
+            r = keep if rows is None else keep[rows]
         c = slice(None) if cols is None else cols
         endog = np.column_stack(counts)[r] if counts is not None else y[r]
         kw = {k: np.asarray(inp[k])[r] for k in ("offset", "exposure", "freq_weights", "var_weights") if k in inp}
@@ -309,8 +326,8 @@ def build_glm(rng, index):
             fit_kw["scale"] = scale
         return m.fit(**fit_kw)
 
-    def go():
-        res = fit()
+    def go(keep=None):
+        res = fit(keep=keep)
         ci = lambda: np.asarray(res.conf_int(0.05))  # noqa: E731
         fields, errs = collect_fields({
             "params": lambda: res.params, "bse": lambda: res.bse, "tvalues": lambda: res.tvalues,
@@ -324,6 +341,13 @@ def build_glm(rng, index):
             "nobs": lambda: res.nobs, "converged": lambda: float(res.converged),
             "iterations": lambda: float(res.fit_history["iteration"]),
         })
+        if keep is not None:
+            # the rows left out are predicted by the fit of the others, with their own offset and
+            # exposure (`predict` ignores the model's when it is given `exog`); `nobs` counts rows
+            # of the input, as the result of statsmodels' fit of the whole input would
+            fields["fittedvalues"] = np.asarray(res.predict(X, offset=inp.get("offset"),
+                                                           exposure=inp.get("exposure")), dtype=float)
+            fields["nobs"] = np.asarray(float(n))
         hist = [np.asarray(h, float) for h in res.fit_history["params"][2:]]
         dev_hist = [float(d) for d in res.fit_history["deviance"][2:]]
         holder["dev_increases"] = sum(1 for a, b in zip(dev_hist, dev_hist[1:]) if b > 1.5 * a + 1e-9)
@@ -334,9 +358,27 @@ def build_glm(rng, index):
 
     errors, holder = {}, {}
     expected, err = run_sm(go)
-    info = design_info(X)
+    refit_rows = None
+    if err is not None and err.startswith(ZERO_WEIGHT_REFIT_ERRORS):
+        # statsmodels' weighted least-squares step rejects a non-finite weight, or working
+        # response, of a row that takes no part in the fit (findings/README.md (l))
+        total = np.ones(n) * np.asarray(inp.get("freq_weights", 1.0)) * np.asarray(inp.get("var_weights", 1.0))
+        keep = np.flatnonzero(total != 0)
+        if len(keep) < n:
+            refit, _ = run_sm(lambda: go(keep))
+            if refit is not None:
+                expected, refit_rows, refit_error, err = refit, keep, err, None
+    fit_used, n_used = fit, n
+    if refit_rows is not None:
+        fit_used, n_used = (lambda **kw: fit(keep=refit_rows, **kw)), len(refit_rows)
+    # the design of the rows that take part in the fit: `cond` and `rank` decide the tolerance and
+    # the rank cut-off, and rows of weight 0 do not enter the weighted least-squares step
+    info = design_info(X if refit_rows is None else X[refit_rows])
     meta = {"n": n, "p": X.shape[1], "cond": info["cond"], "rank": info["rank"], "gray": info["gray"],
             "link": lname, "family": name, "bad_y": bad_y, "scales": scales, **tags}
+    if refit_rows is not None:
+        meta["sm_refit_without_zero_weight_rows"] = n - len(refit_rows)
+        meta["sm_refit_error"] = refit_error
     if expected is not None and not float(expected["converged"]):
         meta["not_converged"] = True
     if expected is not None and fam["name"] == "tweedie":
@@ -396,6 +438,8 @@ def build_glm(rng, index):
         meta["zero_weight_robust"] = True
     if expected is not None:
         mu_hat = np.asarray(expected["fittedvalues"])
+        if refit_rows is not None:
+            mu_hat = mu_hat[refit_rows]  # a row left out is an extrapolation, not a boundary of the fit
         ref = float(np.mean(np.abs(y))) if counts is None else 1.0
         lo = mu_hat.min() / (ref or 1.0) if fam["name"] != "gaussian" else 1.0
         if name == "binomial":
@@ -408,7 +452,7 @@ def build_glm(rng, index):
             # (`1 - mu` is 0 when mu rounds to 1; the binomial is gray there by the rule above).
             # Seven extra fits for the 58 of 12,000 cases of seeds 301-312 that get here.
             # findings/README.md (j)
-            spread, why = params_ref_spread(fit, n, np.asarray(expected["params"], float))
+            spread, why = params_ref_spread(fit_used, n_used, np.asarray(expected["params"], float))
             if spread is not None:
                 meta["params_ref_spread"] = spread
             else:
@@ -434,7 +478,7 @@ def build_glm(rng, index):
         meta["err_ok"] = ("robust covariance of a rank-deficient design: statsmodels inverts the singular "
                           "Hessian with numpy.linalg.inv and returns arbitrary values")
     if expected is not None and cov != "nonrobust":
-        spreads, why = robust_ref_spread(fit, n, X.shape[1], np.asarray(expected["bse"], float),
+        spreads, why = robust_ref_spread(fit_used, n_used, X.shape[1], np.asarray(expected["bse"], float),
                                          np.asarray(expected["cov_params"], float), hac=cov == "HAC")
         if spreads is not None:
             meta["robust_ref_spread"], meta["robust_ref_spread_cov"] = spreads
