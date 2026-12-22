@@ -46,7 +46,7 @@ the other models take milliseconds. The Rust side takes seconds.
 Models: `ols wls gls` (nonrobust, HC0-HC3, HAC), `glm` (all families and links, offset, exposure,
 freq/var weights, scale options, HC/HAC), `logit probit`, `durbin_watson jarque_bera omni_normtest
 ttest_ind ztest het_breuschpagan het_white vif anova` (types 1-3, robust), `acf pacf adfuller kpss
-ljungbox autoreg arima sarimax`, `formula` (patsy design matrices and OLS through the formula API).
+ljungbox autoreg hpfilter arima sarimax`, `formula` (patsy design matrices and OLS through the formula API).
 
 ## Case format and verdicts
 
