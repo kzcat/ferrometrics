@@ -473,6 +473,39 @@ fn multipletests_maxiter_values() {
     }
 }
 
+/// The check of the two-stage methods that the number of rejections does not fall between stages
+/// (`Error::ConvergenceFailure`, a `RuntimeError` in statsmodels) is never hit: full iteration
+/// on pseudo-random vectors of several shapes always returns `Ok`.
+#[test]
+fn multipletests_full_iteration_never_fails() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    for case in 0..3000 {
+        let n = 2 + case % 60;
+        let effects = (next() * n as f64) as usize;
+        let p: Vec<f64> = (0..n)
+            .map(|i| {
+                if i < effects {
+                    next().powi(4) * 0.05
+                } else {
+                    next()
+                }
+            })
+            .collect();
+        for m in [MultiTestMethod::FdrTsbh, MultiTestMethod::FdrTsbky] {
+            for alpha in [0.01, 0.05, 0.3] {
+                let r = multipletests_with_maxiter(&v(&p), alpha, m, -1, false, false);
+                assert!(r.is_ok(), "case {case} {m:?} alpha {alpha}: {r:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn multipletests_order_and_sortedness() {
     // Results come back in the order of the input, or sorted with `returnsorted`.

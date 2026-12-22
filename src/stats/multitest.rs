@@ -482,6 +482,8 @@ fn fdr_two_stage(p: &[f64], alpha: f64, bky: bool, maxiter: i64) -> Result<(Vec<
     let (mut reject, mut corrected) = fdr(p, alpha_prime, false);
     let r1 = count(&reject);
     if r1 == 0 || r1 == n {
+        // Nothing to iterate on: the first stage is final and only `fact` is applied (the
+        // factor `n0 / n` of the other branch is 1 here).
         for v in &mut corrected {
             *v *= fact;
         }

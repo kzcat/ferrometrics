@@ -62,10 +62,10 @@ pub enum Error {
     /// [`Glm`](crate::genmod::Glm), [`Logit`](crate::discrete::Logit),
     /// [`Probit`](crate::discrete::Probit) and the time series models do not return it: they
     /// return `Ok` and report the outcome in the `converged` field of the results, as statsmodels
-    /// does with a warning. The only source is the check of the two-stage methods of
-    /// [`multipletests`](crate::stats::multitest::multipletests) that the number of rejections
-    /// does not fall between stages (a `RuntimeError` in statsmodels), which cannot fail for
-    /// valid input.
+    /// does with a warning. The only source is a defensive check in the two-stage methods
+    /// (`FdrTsbh`, `FdrTsbky`) of [`multipletests`](crate::stats::multitest::multipletests) that
+    /// the number of rejections does not fall between stages (a `RuntimeError` in statsmodels).
+    /// It cannot fail: the level of a stage does not fall and the rejections grow with it.
     #[error("did not converge after {iterations} iterations")]
     ConvergenceFailure {
         /// Iterations performed.
