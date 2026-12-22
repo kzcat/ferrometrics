@@ -811,3 +811,48 @@ fn hypothesis_tests_reject_invalid_restrictions() {
     assert!(bad.t_test(&ok, None, None).is_err());
     assert!(bad.wald_test(&ok, None, None).is_err());
 }
+
+/// statsmodels counts `wnobs = freq_weights.sum()` observations, not rows: with no more rows than
+/// the rank of the design, a total weight that does not exceed the rank is still
+/// `InsufficientObservations`, and a total above it is accepted (issue #52).
+#[test]
+fn total_frequency_weight_not_above_the_rank_is_an_error() {
+    let x = DMatrix::from_row_slice(2, 2, &[1.0, 0.0, 1.0, 1.0]);
+    let y = DVector::from_vec(vec![2.0, 4.0]);
+    for (label, weights) in [
+        ("unit weights, 2 rows for 2 coefficients", [1.0, 1.0]),
+        ("weights 1 and 0.5", [1.0, 0.5]),
+        ("weights 0.5 and 0.5", [0.5, 0.5]),
+        ("weights 2 and 0 (total equals the rank)", [2.0, 0.0]),
+    ] {
+        for family in [Family::Poisson, Family::Gaussian] {
+            let model = Glm::new(y.clone(), x.clone(), family)
+                .unwrap()
+                .freq_weights(DVector::from_row_slice(&weights))
+                .unwrap();
+            let err = model.fit().unwrap_err();
+            assert!(
+                matches!(err, Error::InsufficientObservations { rank: 2, .. }),
+                "{label}, {family:?}: {err:?}"
+            );
+        }
+    }
+    // Without frequency weights, as many rows as coefficients.
+    let model = Glm::new(y.clone(), x.clone(), Family::Poisson).unwrap();
+    assert!(matches!(
+        model.fit().unwrap_err(),
+        Error::InsufficientObservations { nobs: 2, rank: 2 }
+    ));
+}
+
+/// A total weight just above the rank fits (statsmodels: `df_resid = 0.5`).
+#[test]
+fn total_frequency_weight_just_above_the_rank_fits() {
+    let x = DMatrix::from_row_slice(2, 2, &[1.0, 0.0, 1.0, 1.0]);
+    let y = DVector::from_vec(vec![2.0, 4.0]);
+    let model = Glm::new(y, x, Family::Poisson)
+        .unwrap()
+        .freq_weights(DVector::from_row_slice(&[1.0, 1.5]))
+        .unwrap();
+    assert_eq!(model.fit().unwrap().df_resid, 0.5);
+}

@@ -1,0 +1,134 @@
+{
+ "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
+ "family": {
+  "name": "gaussian"
+ },
+ "x": [
+  [
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   1.0
+  ],
+  [
+   1.0,
+   1.0
+  ],
+  [
+   1.0,
+   1.0
+  ],
+  [
+   1.0,
+   1.0
+  ],
+  [
+   1.0,
+   1.0
+  ]
+ ],
+ "cov_type": "nonrobust",
+ "cov_kwds": {},
+ "scale_arg": null,
+ "params": [
+  2.0,
+  2.0
+ ],
+ "bse": [
+  6.280369834735101e-16,
+  8.881784197001254e-16
+ ],
+ "tvalues": [
+  3184525836262886.0,
+  2251799813685247.5
+ ],
+ "pvalues": [
+  0.0,
+  0.0
+ ],
+ "conf_int_lower": [
+  1.9999999999999987,
+  1.9999999999999982
+ ],
+ "conf_int_upper": [
+  2.0000000000000013,
+  2.0000000000000018
+ ],
+ "cov_params": [
+  [
+   3.944304526105059e-31,
+   -3.944304526105061e-31
+  ],
+  [
+   -3.944304526105061e-31,
+   7.888609052210123e-31
+  ]
+ ],
+ "fittedvalues": [
+  2.0,
+  2.0,
+  2.0,
+  2.0,
+  2.0,
+  4.0,
+  4.0,
+  4.0,
+  4.0,
+  4.0
+ ],
+ "llf": null,
+ "llnull": -2.535301200456459e+30,
+ "aic": null,
+ "bic": -18.420680743952367,
+ "bic_deviance": -18.420680743952367,
+ "bic_llf": null,
+ "deviance": 0.0,
+ "null_deviance": 10.0,
+ "pearson_chi2": 0.0,
+ "scale": 1.9721522630525295e-30,
+ "df_model": 1.0,
+ "df_resid": 8.0,
+ "nobs": 10.0,
+ "pseudo_rsquared_cs": null,
+ "converged": true,
+ "iterations": 3,
+ "summary": "                 Generalized Linear Model Regression Results                  \n==============================================================================\nDep. Variable:                      y   No. Observations:                   10\nModel:                            GLM   Df Residuals:                        8\nModel Family:                Gaussian   Df Model:                            1\nLink Function:               Identity   Scale:                      1.9722e-30\nMethod:                          IRLS   Log-Likelihood:                    nan\nDate:                Thu, 01 Jan 1970   Deviance:                       0.0000\nTime:                        00:00:00   Pearson chi2:                     0.00\nNo. Iterations:                     3   Pseudo R-squ. (CS):                nan\nCovariance Type:            nonrobust                                         \n==============================================================================\n                 coef    std err          z      P>|z|      [0.025      0.975]\n------------------------------------------------------------------------------\nconst          2.0000   6.28e-16   3.18e+15      0.000       2.000       2.000\nx1             2.0000   8.88e-16   2.25e+15      0.000       2.000       2.000\n==============================================================================",
+ "y": [
+  2.0,
+  2.0,
+  2.0,
+  2.0,
+  2.0,
+  4.0,
+  4.0,
+  4.0,
+  4.0,
+  4.0
+ ]
+}
