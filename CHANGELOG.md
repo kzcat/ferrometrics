@@ -16,6 +16,13 @@ All notable changes to this project are documented here. The format follows
   inside `C()` (`C(group + 1)`, which wraps around like numpy's `int64`) match patsy over the
   whole `i64` range. An integer literal that does not fit in 64 bits is an `Error::Formula`
   instead of silently becoming `i64::MAX` (#51).
+- `Glm::fit` compared the number of rows with the rank of the design before the frequency
+  weights were counted, so a fit with fewer rows than coefficients but a total `freq_weights`
+  above the rank (two rows of weight 5 for two coefficients) returned
+  `InsufficientObservations`. statsmodels has no such check and counts
+  `wnobs = freq_weights.sum()` observations; the fit now compares `wnobs` with the rank and
+  matches statsmodels (and the same data with the rows repeated) for `params`, `bse`,
+  `df_resid` and the other results (#52).
 - `RegressionResults::get_robustcov_results(cov_type, None)` (OLS, WLS, GLS) now keeps the
   `use_t` of the fitted results, as statsmodels does, instead of switching to the normal
   distribution for every robust `cov_type`. On a plain fit the p-values, confidence
