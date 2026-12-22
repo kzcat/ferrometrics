@@ -88,7 +88,9 @@ pub struct Arima {
 
 impl Arima {
     /// `ARIMA(endog, order=(p, d, q), seasonal_order=(P, D, Q, s), trend=trend)`;
-    /// `trend=None` picks statsmodels' default.
+    /// `trend=None` picks statsmodels' default. A lag that is in both the
+    /// seasonal and the non-seasonal AR (or MA) polynomial is an error, as in
+    /// [`Sarimax::new`].
     pub fn new(
         endog: &[f64],
         order: (usize, usize, usize),
@@ -122,7 +124,10 @@ impl Arima {
     /// `sigma2`. The default treatment of `exog` is the same as for
     /// [`Sarimax`]: it sits in the observation intercept, so with `d > 0`
     /// the regression applies to the level and only the errors are
-    /// differenced.
+    /// differenced. As in statsmodels, a constant nonzero `exog` column is an
+    /// error when the trend has a constant term, which is the default without
+    /// integration; pass `Some(Trend::N)` to use such a column instead of the
+    /// intercept.
     pub fn with_exog(mut self, exog: &nalgebra::DMatrix<f64>) -> Result<Self> {
         self.model = self.model.with_exog(exog)?;
         Ok(self)

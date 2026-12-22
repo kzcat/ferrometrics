@@ -16,6 +16,15 @@ All notable changes to this project are documented here. The format follows
   p-value is 0.0995, not 0.0326). `fit_cov` is unchanged and still matches
   `fit(cov_type=...)`, which uses the normal distribution. Pass `Some(false)` to get the
   normal distribution from a plain fit. The signature is unchanged (#50).
+- `Sarimax` / `Arima` now reject a lag that is in both the seasonal and the non-seasonal AR
+  polynomial, or in both MA polynomials, as statsmodels does at construction
+  (`(4, 0, 0)` with `(1, 0, 0, 4)`). The overlapping specification was accepted and gave
+  duplicated terms such as `ar.L4` and `ar.S.L4` (#56).
+- `Arima::with_exog` (and `Sarimax::with_exog` with `Trend::C` or `Trend::Ct`) now returns an
+  error for an `exog` column that is a nonzero constant when the trend already has a constant
+  term, as statsmodels does. The default trend of `Arima` without integration is a constant,
+  so a column of ones was accepted and only the sum of the two coefficients was identified
+  (#55).
 - `Sarimax` / `Arima` with leading missing observations on a stationary start: the Kalman filter
   took the unchanged covariance during the missing period for the steady state and reused it for
   the observed periods that followed, which kept the unconditional variance. The log-likelihood
