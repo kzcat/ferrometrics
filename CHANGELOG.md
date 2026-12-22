@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `RegressionResults::get_robustcov_results(cov_type, None)` (OLS, WLS, GLS) now keeps the
+  `use_t` of the fitted results, as statsmodels does, instead of switching to the normal
+  distribution for every robust `cov_type`. On a plain fit the p-values, confidence
+  intervals and `wald_test` / `t_test` / `f_test` statistics of the default call therefore
+  use Student t and the F distribution, and change to match statsmodels (the issue's HC1 slope
+  p-value is 0.0995, not 0.0326). `fit_cov` is unchanged and still matches
+  `fit(cov_type=...)`, which uses the normal distribution. Pass `Some(false)` to get the
+  normal distribution from a plain fit. The signature is unchanged (#50).
 - `Sarimax` / `Arima` with leading missing observations on a stationary start: the Kalman filter
   took the unchanged covariance during the missing period for the steady state and reused it for
   the observed periods that followed, which kept the unconditional variance. The log-likelihood
