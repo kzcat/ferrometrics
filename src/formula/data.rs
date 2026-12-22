@@ -16,10 +16,13 @@ pub enum Column {
     /// Floating point values. `NaN` marks a missing value.
     Float(Vec<f64>),
     /// Integers (no missing values). Behaves like `Float` as a numeric regressor, except
-    /// that `+`, `-` and `*` between integers stay integer and wrap around on overflow, as
-    /// numpy's `int64` does. `C(x)` keeps the integers themselves as levels (so values
-    /// above 2^53 stay distinct) and names them `2` rather than `2.0`, as pandas integer
-    /// columns do.
+    /// that `+`, `-`, `*`, `**` and unary `-` between integer operands stay integer and wrap
+    /// around on overflow, as numpy's `int64` does, and that an integer raised to a negative
+    /// integer power is an error, as in numpy. An integer literal in a formula is a Python
+    /// `int` (any size up to 127 bits): it must fit `int64` to meet an `int64` column, and
+    /// a literal-only subexpression such as `4000000000 * 4000000000` is exact. `C(x)` keeps
+    /// the integers themselves as levels (so values above 2^53 stay distinct) and names them
+    /// `2` rather than `2.0`, as pandas integer columns do.
     Int(Vec<i64>),
     /// Strings (or any labelled factor). `None` marks a missing value.
     Categorical {

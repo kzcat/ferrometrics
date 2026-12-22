@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Formula arithmetic on integers now follows patsy's rules for Python ints and NumPy `int64`
+  arrays (#85, #87, #88). A literal-only subexpression is a Python `int`, so
+  `I(x / (4000000000 * 4000000000))` divides by 1.6e19 instead of by the product wrapped to a
+  negative `i64`; against an `int64` column a Python `int` that does not fit `int64` is an
+  error, as NumPy's `OverflowError` is, except in a division. Unary minus of `i64::MIN` gives
+  the same negative number to a numeric regressor as to `C()` (the float copy was negated
+  separately and had the opposite sign). `**` on integer operands stays `int64` and wraps, so
+  `C(I(g ** 1))` keeps the levels above 2^53 and `C(I(x ** 2))` names a level `[T.4]` rather than
+  `[T.4.0]`, and an `int64` raised to a negative integer is an error, where it returned
+  reciprocals. A division by zero and `0 ** -1` between literals are errors, as in Python.
+  Python ints are held in 127 bits, so a literal-only subexpression beyond that is an error
+  where patsy carries on with a longer integer.
 - `Sarimax::results_at`, `Sarimax::fit` and `Arima::fit` returned an error where a lag polynomial
   has a root on the unit circle, although the log-likelihood is finite there (#69, a follow-up of
   #45): the complex step of the OPG scores moves the roots past the circle, where the stationary

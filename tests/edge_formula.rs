@@ -707,3 +707,102 @@ fn integer_literals_beyond_64_bits_are_errors() {
             .collect();
     assert_eq!(dummies, [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
 }
+
+/// Integer arithmetic follows NumPy and Python (issues #85, #87, #88): an int64 column
+/// raised to a negative integer, a Python int that int64 cannot hold, and Python's own
+/// errors for a literal-only subexpression are all errors, never a wrapped or infinite value.
+#[test]
+fn integer_arithmetic_errors() {
+    let df = DataFrame::from_columns([
+        ("y", Column::float([1.0, 3.2, 2.9, 5.1])),
+        ("f", Column::float([1.0, 2.0, 3.0, 4.0])),
+        ("i", Column::int([1, 2, 3, 4])),
+        ("neg", Column::int([0, -1, 2, 3])),
+        ("g", Column::categorical(["a", "b", "a", "b"])),
+    ])
+    .unwrap();
+    for f in [
+        // negative integer powers
+        "I(i ** -1)",
+        "I(i ** neg)",
+        "I(2 ** neg)",
+        "I(1 ** neg)",
+        "I(i ** (0 - 1))",
+        // a Python int beyond int64 against an int64 column
+        "I(i + 4000000000 * 4000000000)",
+        "I(i * 9223372036854775808)",
+        "I(-9223372036854775809 + i)",
+        "I(i ** 9223372036854775808)",
+        "I(i ** -9223372036854775809)",
+        // Python's errors for literals
+        "I(f + 1 / 0)",
+        "I(f * (1.0 / 0))",
+        "I(f + 0 ** -1)",
+        "I(f + 0.0 ** -1.5)",
+        "I(f + 10.0 ** 400)",
+        "I(f + (-8) ** 0.5)",
+        // no rows
+        "I(4000000000 * 4000000000)",
+        "I(2 ** -1)",
+        // a categorical column is not a number
+        "I(-g)",
+        "I(g ** 2)",
+        "I(2 * g)",
+    ] {
+        for formula in [f.to_string(), format!("y ~ {f}")] {
+            let r = if formula.contains('~') {
+                dmatrices(&formula, &df).map(|_| ())
+            } else {
+                dmatrix(&formula, &df).map(|_| ())
+            };
+            assert!(is_formula_err(r), "{formula}");
+        }
+    }
+}
+
+/// A Python int is held in 127 bits plus a sign. patsy carries on with a longer one
+/// where it can (against a float column, or when the result is a float); here such a
+/// literal-only subexpression is an error rather than a rounded value.
+#[test]
+fn literals_beyond_127_bits_are_errors() {
+    let df = DataFrame::from_columns([
+        ("y", Column::float([1.0, 3.2, 2.9, 5.1])),
+        ("f", Column::float([1.0, 2.0, 3.0, 4.0])),
+    ])
+    .unwrap();
+    for f in [
+        "I(f * 10 ** 39)",
+        "I(f * 100000000000000000000000000000000000000000)",
+        "I(f * (2 ** 100 * 2 ** 100))",
+        "I(f * (-(2 ** 127)))",
+        "I(f + 3 ** 100)",
+        "I(f * 2 ** (2 ** 40))",
+    ] {
+        assert!(is_formula_err(dmatrix(f, &df)), "{f}");
+    }
+    // 127 bits still work.
+    let d = dmatrix("I(f * (2 ** 126))", &df).unwrap();
+    assert_eq!(d.x[(1, 1)], 2.0 * 2f64.powi(126));
+}
+
+/// An int64 column keeps int64 semantics in every operator: wrapping, and a float copy
+/// that equals the integer.
+#[test]
+fn int64_arithmetic_wraps_and_the_float_copy_agrees() {
+    let df = DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 3.0, 4.0])),
+        ("m", Column::int([i64::MIN, i64::MAX, 2, 3])),
+    ])
+    .unwrap();
+    let col = |f: &str| -> Vec<f64> {
+        let d = dmatrix(f, &df).unwrap();
+        d.x.column(1).iter().copied().collect()
+    };
+    let min = i64::MIN as f64;
+    assert_eq!(col("I(-m)"), [min, -(i64::MAX as f64), -2.0, -3.0]);
+    assert_eq!(col("I(m * -1)"), [min, -(i64::MAX as f64), -2.0, -3.0]);
+    assert_eq!(col("I(m ** 2)"), [0.0, 1.0, 4.0, 9.0]);
+    assert_eq!(col("I(m ** 1)"), [min, i64::MAX as f64, 2.0, 3.0]);
+    assert_eq!(col("I(m + 1)"), [min + 1.0, min, 3.0, 4.0]);
+    assert_eq!(col("I(m ** 63)")[3], 3i64.wrapping_pow(63) as f64);
+}

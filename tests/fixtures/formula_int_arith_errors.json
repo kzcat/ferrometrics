@@ -1,0 +1,325 @@
+{
+ "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
+ "data": [
+  {
+   "name": "y",
+   "kind": "float",
+   "values": [
+    -1.738266398496882,
+    -1.3366427931811324,
+    -1.361106708564987,
+    -0.35161713127840977,
+    -2.3125815796967033,
+    -0.18889719608460778,
+    -0.957229228096346,
+    0.8936001849299788
+   ]
+  },
+  {
+   "name": "f",
+   "kind": "float",
+   "values": [
+    0.874,
+    2.176,
+    1.345,
+    1.4,
+    1.147,
+    1.179,
+    3.348,
+    1.98
+   ]
+  },
+  {
+   "name": "i",
+   "kind": "int",
+   "values": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "name": "g",
+   "kind": "int",
+   "values": [
+    9007199254740992,
+    9007199254740993,
+    9007199254740992,
+    9007199254740993,
+    9007199254740993,
+    9007199254740992,
+    9007199254740993,
+    9007199254740992
+   ]
+  },
+  {
+   "name": "mn",
+   "kind": "int",
+   "values": [
+    -9223372036854775808,
+    1,
+    2,
+    3,
+    -4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "name": "mx",
+   "kind": "int",
+   "values": [
+    9223372036854775807,
+    1,
+    -2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "name": "w",
+   "kind": "int",
+   "values": [
+    4611686018427387904,
+    4611686018427387905,
+    3,
+    2147483648,
+    4294967296,
+    5,
+    7,
+    1099511627776
+   ]
+  },
+  {
+   "name": "z",
+   "kind": "int",
+   "values": [
+    0,
+    1,
+    2,
+    3,
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "name": "neg",
+   "kind": "int",
+   "values": [
+    0,
+    -1,
+    2,
+    3,
+    0,
+    1,
+    2,
+    3
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "formula": "I(i ** -1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** (-1))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** (0 - 1))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** -2 ** 2)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** -9223372036854775808)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(mn ** -1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(g ** -1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(1 ** neg)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** neg)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(2 ** neg)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(2 ** (0 - z))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "C(I(i ** -1))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "y ~ I(i ** -1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(w ** (0 - 1))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i + 4000000000 * 4000000000)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i * (4000000000 * 4000000000))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(4000000000 * 4000000000 - i)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i - 9223372036854775808)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i + 9223372036854775808)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(9223372036854775808 + i)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i * 18446744073709551616)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i + 18446744073709551615)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i + (-(2 ** 63) - 1))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i + (2 * 2 ** 62))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I((2 ** 63) + i)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(g * 2 ** 64)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** 9223372036854775808)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** (2 ** 70))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i ** -(2 ** 70))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I((2 ** 70) ** i)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "C(I(i + 2 ** 63))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "y ~ I(mn - 2 ** 63 - 1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f + 1 / 0)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f * (1 / 0.0))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f * (1.5 / 0))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(i / (1 / 0))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f + 0 ** -1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f + 0.0 ** -1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f + 0 ** -1.0)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f + 10.0 ** 400)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(f + (-8.0) ** 0.5)",
+   "error": "UFuncTypeError"
+  },
+  {
+   "formula": "I(f + (-8) ** (1 / 3))",
+   "error": "UFuncTypeError"
+  },
+  {
+   "formula": "I(4000000000 * 4000000000)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(-(2 ** 70))",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "I(2 ** -1)",
+   "error": "PatsyError"
+  },
+  {
+   "formula": "y ~ I(1 / 3)",
+   "error": "PatsyError"
+  }
+ ]
+}
