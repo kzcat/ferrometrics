@@ -487,6 +487,57 @@ agree.
   (#71) and seed 305 index 77 (Tweedie, statsmodels raises on non-finite weights), as before; no
   new failure. The case is kept as the third line of `tests/differential/regressions/glm.jsonl`.
 
+## (l) GLM: statsmodels rejects the whole input because of a row that has weight 0
+
+[Issue #72](https://github.com/kzcat/ferrometrics/issues/72), from the local run of glm seeds 301-312
+in (h). Tweedie (`var_power` 3) / log, seed 305 index 77: n = 6, three columns with an x outlier in
+row 3, frequency weights `(1, 1, 1, 0, 2, 5)`. statsmodels raised `NaN, inf or invalid value detected
+in weights`; `Glm::fit` returned a fit, which the harness counted as a failure (statsmodels raised,
+Rust `Ok` with non-finite `llf`).
+
+* statsmodels is the one that is off. Its IRLS passes `iweights * n_trials * family.weights(mu)`
+  to `_MinimalWLS(..., check_endog=True, check_weights=True)` (statsmodels/regression/_tools.py),
+  which raises when `sqrt(weights)` or the working response is not finite, for every row, also for
+  one that has weight 0. Row 3 (weight 0, the outlier) has `mu` falling to 2e-109 during IRLS; the
+  Tweedie variance `mu**3` underflows to 0, `family.weights(mu)` is `inf`, and `0 * inf` is NaN.
+  A row with weight 0 does not take part in the fit. statsmodels' fit of the same input without
+  that row converges (28 iterations; params 0.4220461, -12.5936502, -2389.89581), and
+  `Glm::fit` on the full input gives the same numbers. `llf` is NaN in both (the exact Tweedie
+  likelihood for `var_power = 3`, `GlmResults::llf`), which the generator already drops for Tweedie
+  (`tweedie_llf_dropped`).
+* Rule, in the generator: when statsmodels raises one of the two messages of `_MinimalWLS`
+  (`weights` or `endog`; `ZERO_WEIGHT_REFIT_ERRORS` in models/genmod.py) and some row has a zero total
+  weight, `freq_weights * var_weights` (the `iweights` statsmodels multiplies into the weights;
+  `n_trials` of a binomial count is at least 1), the generator fits statsmodels again on the rows
+  with a nonzero weight. If that succeeds, it is the expected result of the case, and
+  `meta.sm_refit_without_zero_weight_rows` (the number of rows left out) and `meta.sm_refit_error`
+  (the first message) record it. If it raises too, the case stays as before, with statsmodels'
+  error. Every expected field keeps its length: `fittedvalues` of the rows left out come from
+  `predict` of the refit on the full design with the case's own offset and exposure (on the rows
+  kept, `predict` and `fittedvalues` are identical, relative difference 0 in the three cases
+  below), and `nobs`, which counts the rows of the input (5 in the refit, 6 in the input), is the
+  input's. The other fields (`df_resid` and the likelihoods use the sum of the frequency weights,
+  the deviances and `pearson_chi2` are weighted sums) do not depend on rows of weight 0. The
+  design's `cond` and `rank`, the spread measurements (`robust_ref_spread`, `params_ref_spread`) and
+  the boundary rule (`meta.boundary`, which looks at the fitted means) use the rows that took part in
+  the fit; a mean of 2e-109 in a row that is not in the fit is an extrapolation, not a boundary
+  of the fit, and without that the case was gray.
+* How often. In the 12,000 glm cases of seeds 301-312, statsmodels raised one of the two messages in
+  748 (719 `weights`, 29 `endog`); 73 of them (57 in seeds 301-308) have a row of weight 0 (68
+  `weights`, 5 `endog`); the refit succeeds in 3: seed 305 index 77 (non-gray), seed 301 index 372
+  (binomial / logc / HAC, `endog`; gray: a design that is collinear up to rounding noise, and
+  HAC with weight 0) and seed 303 index 338 (Poisson / log / HAC, gray: diverging coefficients
+  of 1e9). The 70 others raise without the rows too. The other 11,997 cases are byte for byte the
+  same as with the generator before this change (the 12 seeds generated with both).
+* Effect in the harness: seed 305 index 77 passes (it was the one failure of seed 305), and a run of
+  all 12 seeds has no failure; the gray count grows by the one case of seed 301 that is now
+  compared (and printed) instead of counted as `statsmodels raised, Rust Err`. Changing one field of
+  the case's expected values by hand in a scratch copy makes it fail: `params[0]` or `params[1]`
+  by 1%, `fittedvalues` of a row that took part by 1e-4 (relative),
+  `deviance` and `nobs` by 0.1%. A value of the row left out (2e-109) is below the field's
+  absolute floor, as in every case: it is not compared more tightly than that floor. Seed 305
+  index 77 is the sixth line of `tests/differential/regressions/glm.jsonl`.
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
