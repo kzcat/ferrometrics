@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use super::contrast::{Contrast, Levels, Lit};
+use super::contrast::{Contrast, Levels, Lit, Num};
 use super::data::{Column, DataSource};
 use crate::error::{Error, Result};
 
@@ -190,6 +190,9 @@ pub(crate) enum Expr {
     Number {
         value: f64,
         is_int: bool,
+        /// The exact value of an integer token, which `value` cannot hold above 2^53.
+        /// `None` for a float token or an integer of more than 38 digits.
+        exact: Option<i128>,
     },
     Name(String),
     /// A string literal (quotes removed, escapes decoded).
@@ -341,9 +344,11 @@ impl P<'_> {
                 let value: f64 = s
                     .parse()
                     .map_err(|_| Error::Formula(format!("bad number {s:?}")))?;
+                let is_int = s.chars().all(|c| c.is_ascii_digit());
                 Ok(Expr::Number {
                     value,
-                    is_int: s.chars().all(|c| c.is_ascii_digit()),
+                    is_int,
+                    exact: if is_int { s.parse().ok() } else { None },
                 })
             }
             Tok::Str(s) => Ok(Expr::Str(decode_str(&s))),
@@ -459,6 +464,9 @@ pub(crate) enum Value {
         data: Vec<f64>,
         /// Came from an integer column (affects level names under `C()`).
         int: bool,
+        /// The integers themselves when `data` came from an integer column, so that
+        /// `C()` can tell apart values that round to the same `f64` (above 2^53).
+        exact: Option<Vec<i64>>,
     },
     Categorical {
         /// Index into `levels`, `None` for a missing value.
@@ -466,7 +474,7 @@ pub(crate) enum Value {
         levels: Vec<String>,
         /// Numeric value of each level when the factor was made from numbers,
         /// so that a contrast can name a level by value (`Treatment(2)`).
-        level_nums: Option<Vec<f64>>,
+        level_nums: Option<Vec<Num>>,
         /// How the factor is coded: Treatment unless `C(x, contrast)` says otherwise.
         contrast: Contrast,
     },
@@ -474,18 +482,20 @@ pub(crate) enum Value {
 
 impl Value {
     fn numeric(data: Vec<f64>) -> Self {
-        Value::Numeric { data, int: false }
+        Value::Numeric {
+            data,
+            int: false,
+            exact: None,
+        }
     }
 
     fn from_column(col: &Column) -> Result<Self> {
         Ok(match col {
-            Column::Float(v) => Value::Numeric {
-                data: v.clone(),
-                int: false,
-            },
+            Column::Float(v) => Value::numeric(v.clone()),
             Column::Int(v) => Value::Numeric {
                 data: v.iter().map(|&x| x as f64).collect(),
                 int: true,
+                exact: Some(v.clone()),
             },
             Column::Categorical { values, levels } => {
                 let levels = match levels {
@@ -531,7 +541,23 @@ impl Value {
         levels: Option<Vec<Lit>>,
     ) -> Result<Self> {
         let (codes, old_labels, old_nums, old_contrast) = match self {
-            Value::Numeric { data, int } => {
+            Value::Numeric {
+                exact: Some(ints), ..
+            } => {
+                // Integer data keeps its identity: `f64` cannot tell apart the
+                // integers above 2^53, but Python's `int64` levels can.
+                let mut distinct = ints.clone();
+                distinct.sort_unstable();
+                distinct.dedup();
+                let labels: Vec<String> = distinct.iter().map(i64::to_string).collect();
+                let codes: Vec<Option<usize>> = ints
+                    .iter()
+                    .map(|v| distinct.binary_search(v).ok())
+                    .collect();
+                let nums = distinct.iter().map(|&v| Num::Int(v)).collect();
+                (codes, labels, Some(nums), Contrast::default())
+            }
+            Value::Numeric { data, int, .. } => {
                 let mut distinct: Vec<f64> = data.iter().copied().filter(|v| !v.is_nan()).collect();
                 distinct.sort_by(f64::total_cmp);
                 distinct.dedup();
@@ -556,7 +582,8 @@ impl Value {
                         }
                     })
                     .collect();
-                (codes, labels, Some(distinct), Contrast::default())
+                let nums = distinct.iter().map(|&v| Num::Float(v)).collect();
+                (codes, labels, Some(nums), Contrast::default())
             }
             Value::Categorical {
                 codes,
@@ -578,7 +605,7 @@ impl Value {
             return err("None is not a valid level");
         }
         let new_nums = if lits.iter().all(|l| l.number().is_some()) {
-            Some(lits.iter().filter_map(Lit::number).collect::<Vec<f64>>())
+            Some(lits.iter().filter_map(Lit::num).collect::<Vec<Num>>())
         } else if lits.iter().all(|l| l.number().is_none()) {
             None
         } else {
@@ -615,7 +642,7 @@ impl Value {
 
     fn into_numeric(self, what: &str) -> Result<(Vec<f64>, bool)> {
         match self {
-            Value::Numeric { data, int } => Ok((data, int)),
+            Value::Numeric { data, int, .. } => Ok((data, int)),
             Value::Categorical { .. } => err(format!(
                 "{what} needs numeric data but got a categorical column"
             )),
@@ -623,7 +650,7 @@ impl Value {
     }
 }
 
-fn zip_with(a: Vec<f64>, b: Vec<f64>, f: impl Fn(f64, f64) -> f64) -> Result<Vec<f64>> {
+fn zip_with<T: Copy>(a: Vec<T>, b: Vec<T>, f: impl Fn(T, T) -> T) -> Result<Vec<T>> {
     if a.len() == 1 && b.len() != 1 {
         return Ok(b.iter().map(|&y| f(a[0], y)).collect());
     }
@@ -636,20 +663,41 @@ fn zip_with(a: Vec<f64>, b: Vec<f64>, f: impl Fn(f64, f64) -> f64) -> Result<Vec
     Ok(a.iter().zip(&b).map(|(&x, &y)| f(x, y)).collect())
 }
 
+/// An integer literal, possibly negated, as an exact `i64` (`-i64::MIN`'s digits
+/// do not fit, so the sign is applied before the conversion).
+fn int_literal(e: &Expr) -> Result<Lit> {
+    let (negate, number) = match e {
+        Expr::Neg(inner) => (true, &**inner),
+        other => (false, other),
+    };
+    let Expr::Number { exact: Some(v), .. } = number else {
+        return err("integer literal is too large (more than 38 digits)");
+    };
+    let v = if negate { -*v } else { *v };
+    i64::try_from(v)
+        .map(Lit::Int)
+        .map_err(|_| Error::Formula(format!("integer literal {v} does not fit in 64 bits")))
+}
+
 /// Python literal in a call argument: numbers, strings, `True`, `False`, `None`.
 fn literal(e: &Expr) -> Result<Lit> {
     match e {
-        Expr::Number { value, is_int } => Ok(if *is_int {
-            Lit::Int(*value as i64)
-        } else {
-            Lit::Float(*value)
-        }),
+        Expr::Number {
+            value,
+            is_int: false,
+            ..
+        } => Ok(Lit::Float(*value)),
+        Expr::Number { .. } => int_literal(e),
         Expr::Str(s) => Ok(Lit::Str(s.clone())),
         Expr::Pos(e) => literal(e),
-        Expr::Neg(e) => match literal(e)? {
-            Lit::Int(i) => Ok(Lit::Int(-i)),
-            Lit::Float(v) => Ok(Lit::Float(-v)),
-            _ => err("unary '-' needs a number"),
+        Expr::Neg(inner) => match &**inner {
+            // `-9223372036854775808` is an `i64` although its digits are not.
+            Expr::Number { is_int: true, .. } => int_literal(e),
+            _ => match literal(inner)? {
+                Lit::Int(i) => Ok(Lit::Int(-i)),
+                Lit::Float(v) => Ok(Lit::Float(-v)),
+                _ => err("unary '-' needs a number"),
+            },
         },
         Expr::Name(n) if n == "True" => Ok(Lit::Bool(true)),
         Expr::Name(n) if n == "False" => Ok(Lit::Bool(false)),
@@ -799,9 +847,14 @@ impl Expr {
     /// until they meet a column.
     pub(crate) fn eval<D: DataSource + ?Sized>(&self, data: &D) -> Result<Value> {
         match self {
-            Expr::Number { value, is_int } => Ok(Value::Numeric {
+            Expr::Number {
+                value,
+                is_int,
+                exact,
+            } => Ok(Value::Numeric {
                 data: vec![*value],
                 int: *is_int,
+                exact: exact.and_then(|v| i64::try_from(v).ok()).map(|v| vec![v]),
             }),
             Expr::Name(name) => match data.column(name)? {
                 Some(col) => Value::from_column(&col),
@@ -812,15 +865,42 @@ impl Expr {
             }
             Expr::Pos(e) => e.eval(data),
             Expr::Neg(e) => {
-                let (v, int) = e.eval(data)?.into_numeric("unary '-'")?;
+                let value = e.eval(data)?;
+                // Integer data stays exact; `-i64::MIN` wraps, as in numpy.
+                let exact = match &value {
+                    Value::Numeric { exact, .. } => exact
+                        .as_ref()
+                        .map(|v| v.iter().map(|x| x.wrapping_neg()).collect()),
+                    Value::Categorical { .. } => None,
+                };
+                let (v, int) = value.into_numeric("unary '-'")?;
                 Ok(Value::Numeric {
                     data: v.iter().map(|x| -x).collect(),
                     int,
+                    exact,
                 })
             }
             Expr::Bin(op, a, b) => {
-                let (x, _) = a.eval(data)?.into_numeric("arithmetic")?;
-                let (y, _) = b.eval(data)?.into_numeric("arithmetic")?;
+                let (va, vb) = (a.eval(data)?, b.eval(data)?);
+                // Integer arithmetic stays integer, as in numpy: `+ - *` on two
+                // integer operands wrap around on overflow.
+                let exact = match (op, &va, &vb) {
+                    (
+                        BinOp::Add | BinOp::Sub | BinOp::Mul,
+                        Value::Numeric { exact: Some(x), .. },
+                        Value::Numeric { exact: Some(y), .. },
+                    ) => {
+                        let f: fn(i64, i64) -> i64 = match op {
+                            BinOp::Add => i64::wrapping_add,
+                            BinOp::Sub => i64::wrapping_sub,
+                            _ => i64::wrapping_mul,
+                        };
+                        Some(zip_with(x.clone(), y.clone(), f)?)
+                    }
+                    _ => None,
+                };
+                let (x, _) = va.into_numeric("arithmetic")?;
+                let (y, _) = vb.into_numeric("arithmetic")?;
                 let f: fn(f64, f64) -> f64 = match op {
                     BinOp::Add => |a, b| a + b,
                     BinOp::Sub => |a, b| a - b,
@@ -828,7 +908,15 @@ impl Expr {
                     BinOp::Div => |a, b| a / b,
                     BinOp::Pow => f64::powf,
                 };
-                Ok(Value::numeric(zip_with(x, y, f)?))
+                Ok(match exact {
+                    // The float copy is what a numeric regressor sees.
+                    Some(ints) => Value::Numeric {
+                        data: ints.iter().map(|&v| v as f64).collect(),
+                        int: true,
+                        exact: Some(ints),
+                    },
+                    None => Value::numeric(zip_with(x, y, f)?),
+                })
             }
             Expr::Call(func, args, kwargs) => eval_call(func, args, kwargs, data),
         }
