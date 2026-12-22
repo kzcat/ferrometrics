@@ -176,7 +176,7 @@ fn nonrobust_roundtrip_restores_classical_results() {
     let back = model
         .fit_cov(CovType::Hc3)
         .unwrap()
-        .get_robustcov_results(CovType::NonRobust, None)
+        .get_robustcov_results(CovType::NonRobust, Some(true))
         .unwrap();
     check_fields(&back, &f, TOL);
 }
