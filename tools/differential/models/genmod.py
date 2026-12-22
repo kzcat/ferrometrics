@@ -120,46 +120,62 @@ def draw_response(rng, fam, mu, n):
     return mu + 0.3 * np.abs(mu) * rng.normal(size=n)
 
 
-def robust_ref_spread(fit, n, k, bse, cov):
-    """How far statsmodels' own HC covariance moves when the same input is presented differently:
-    rows reversed, six fixed random row permutations, columns reversed (the same nine presentations
-    as `het_white_ref_spread` in models/stats.py).
+def robust_ref_spread(fit, n, k, bse, cov, hac=False):
+    """How far statsmodels' own robust covariance moves when the same input is presented
+    differently. HC0-HC3: rows reversed, six fixed random row permutations, columns reversed (the
+    same nine presentations as `het_white_ref_spread` in models/stats.py). HAC: rows reversed,
+    columns reversed, both, and the design multiplied by 3 and by 0.7 (`bse` and `cov_params`
+    scaled back), presentations under which the HAC estimator is the same number in exact
+    arithmetic (its lag sums `sum_t x_t x_{t-l}' + x_{t-l} x_t'` are symmetric in time; any other
+    row permutation changes the estimator). The scaled designs are there because the three
+    reorderings can round identically (an intercept-only model).
 
     Returns `((bse_spread, cov_spread), None)`, one number per entry: `bse_spread[i]` is the
-    relative range of `bse[i]` (max - min over the 9 runs, divided by its largest magnitude), and
+    relative range of `bse[i]` (max - min over the runs, divided by its largest magnitude), and
     `cov_spread[i][j]` that of `cov_params[i][j]`, divided by the larger of its largest magnitude
     and 1e-12 times the largest entry (the harness's `ABS_FLOOR`). Per entry, because one unstable
     coefficient or an off-diagonal entry near zero moves far more, relative to itself, than the
-    others, and must not loosen the comparison of the stable ones.
+    others, and must not loosen the comparison of the stable ones. A presentation in which a
+    variance comes out negative (its `bse` is NaN, its `cov_params` finite) shows that statsmodels'
+    rounding error of that variance is at least its own size: that `bse` gets the spread 1
+    (seed 311 index 617, a variance that is exactly 0; findings/README.md (k)).
 
-    statsmodels' GLM sandwich (`cov_white_simple`, which is also what HC1-HC3 give for GLM)
-    inverts the observed Hessian `X' diag(w) X` with `numpy.linalg.inv`. Its rounding error grows
-    with the condition number of that Hessian, which the IRLS weights can make far worse than the
-    design's `cond` (seed 302, index 423: `cond` 71, Hessian condition 6e13, statsmodels' `bse`
-    4.6e-3 off an 80-digit reference); findings/README.md (h). A fixed generator keeps the case a
-    pure function of (seed, index). Returns `(None, reason)` when a run raises or gives a
-    non-finite value; the keys are then left out of `meta` and the harness compares as strictly
-    as before. Only for HC0-HC3: the HAC estimator depends on the row order."""
+    statsmodels' GLM sandwich (`cov_white_simple`, which is also what HC1-HC3 give for GLM, and
+    `cov_hac_simple`) inverts the observed Hessian `X' diag(w) X` with `numpy.linalg.inv`. Its
+    rounding error grows with the condition number of that Hessian, which the IRLS weights can make
+    far worse than the design's `cond` (seed 302, index 423: `cond` 71, Hessian condition 6e13,
+    statsmodels' `bse` 4.6e-3 off an 80-digit reference); findings/README.md (h). A fixed
+    generator keeps the case a pure function of (seed, index). Returns `(None, reason)` when a run
+    raises, gives a non-finite `cov_params` or the case's own `bse` is not finite; the keys are
+    then left out of `meta` and the harness compares as strictly as before."""
     try:
         rng = np.random.default_rng(12345)
-        perms = [np.arange(n)[::-1]] + [rng.permutation(n) for _ in range(6)]
+        rows = [np.arange(n)[::-1]] if hac else [np.arange(n)[::-1]] + [rng.permutation(n) for _ in range(6)]
+        rev = np.arange(k)[::-1]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             with np.errstate(all="ignore"):
-                runs = [fit(rows=p) for p in perms]
-                rev = fit(cols=np.arange(k)[::-1])
-        b = np.array([bse] + [np.asarray(r.bse, float) for r in runs] + [np.asarray(rev.bse, float)[::-1]])
-        c = np.array([cov] + [np.asarray(r.cov_params(), float) for r in runs]
-                     + [np.asarray(rev.cov_params(), float)[::-1, ::-1]])
-        if not (np.all(np.isfinite(b)) and np.all(np.isfinite(c))):
-            return None, "non-finite bse or cov_params in a presentation"
+                runs = [(fit(rows=p), False, 1.0) for p in rows] + [(fit(cols=rev), True, 1.0)]
+                if hac:
+                    runs.append((fit(rows=np.arange(n)[::-1], cols=rev), True, 1.0))
+                    runs += [(fit(mult=m), False, m) for m in (3.0, 0.7)]
+        b = np.array([bse] + [m * (np.asarray(r.bse, float)[rev] if flip else np.asarray(r.bse, float))
+                              for r, flip, m in runs])
+        c = np.array([cov] + [m * m * (np.asarray(r.cov_params(), float)[rev][:, rev] if flip
+                                       else np.asarray(r.cov_params(), float)) for r, flip, m in runs])
+        if not np.all(np.isfinite(c)):
+            return None, "non-finite cov_params in a presentation"
+        if not np.all(np.isfinite(b[0])):
+            return None, "non-finite bse"
+        negative = ~np.all(np.isfinite(b), axis=0)  # a variance below 0 in a presentation
+        b = np.where(np.isfinite(b), b, b[0])
 
         def spread(v, floor):
             top = np.maximum(np.abs(v).max(axis=0), floor)
             positive = top > 0
             return np.where(positive, (v.max(axis=0) - v.min(axis=0)) / np.where(positive, top, 1.0), 0.0)
 
-        return (spread(b, 0.0), spread(c, 1e-12 * float(np.abs(c).max()))), None
+        return (np.where(negative, 1.0, spread(b, 0.0)), spread(c, 1e-12 * float(np.abs(c).max()))), None
     except Exception as e:  # noqa: BLE001 - a failed measurement leaves the comparison strict
         return None, f"{type(e).__name__}: {str(e)[:200]}"
 
@@ -230,14 +246,15 @@ def build_glm(rng, index):
         if v is not None:
             inp[k] = v
 
-    def fit(rows=None, cols=None):
+    def fit(rows=None, cols=None, mult=1.0):
         """The statsmodels fit of this case; `rows` / `cols` present the same input in another
-        order (`robust_ref_spread`)."""
+        order, `mult` multiplies the design (`robust_ref_spread`)."""
         r = slice(None) if rows is None else rows
         c = slice(None) if cols is None else cols
         endog = np.column_stack(counts)[r] if counts is not None else y[r]
         kw = {k: np.asarray(inp[k])[r] for k in ("offset", "exposure", "freq_weights", "var_weights") if k in inp}
-        m = sm.GLM(endog, X[r][:, c], family=make_family(fam, link), **kw)
+        xs = X[r][:, c] if mult == 1.0 else X[r][:, c] * mult
+        m = sm.GLM(endog, xs, family=make_family(fam, link), **kw)
         fit_kw = {"cov_type": cov}
         if cov == "HAC":
             hk = {"maxlags": cov_kwds["maxlags"], "use_correction": cov_kwds["use_correction"]}
@@ -362,9 +379,9 @@ def build_glm(rng, index):
     if cov != "nonrobust" and info["rank"] < X.shape[1]:
         meta["err_ok"] = ("robust covariance of a rank-deficient design: statsmodels inverts the singular "
                           "Hessian with numpy.linalg.inv and returns arbitrary values")
-    if expected is not None and cov in ("HC0", "HC1", "HC2", "HC3"):
+    if expected is not None and cov != "nonrobust":
         spreads, why = robust_ref_spread(fit, n, X.shape[1], np.asarray(expected["bse"], float),
-                                         np.asarray(expected["cov_params"], float))
+                                         np.asarray(expected["cov_params"], float), hac=cov == "HAC")
         if spreads is not None:
             meta["robust_ref_spread"], meta["robust_ref_spread_cov"] = spreads
         else:

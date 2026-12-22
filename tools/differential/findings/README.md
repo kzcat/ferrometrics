@@ -386,6 +386,57 @@ most limits are then below 1e-4). Without the `ref_spread` rule one case fails
 loosens the comparison for most of them, and 844 of the 845 agree to 1e-7 without it. In the
 standard draw (`nobs` up to 1e6) a limit below 1e-4 is rare (count 1 to 2 and a small alpha).
 
+## (k) GLM HAC standard errors: a variance that is exactly zero, and the spread of the HAC sandwich
+
+[Issue #73](https://github.com/kzcat/ferrometrics/issues/73), from the local run of glm seeds 301-312
+in (h). Gamma / inverse-power / HAC (Bartlett, `maxlags` 7), seed 311 index 617: n = 7, an intercept
+and a 0/1 column that is 0 only in the first row, var weights, a fixed scale. `bse[0]` was 3.93e-7
+in ferrometrics and 5.18e-8 in statsmodels (87% apart), next to `bse[1]` = 0.78 on which both
+agree.
+
+* The exact value is 0. The first row alone determines `params[0]` (its fitted mean equals its
+  `y`), so its score is zero at the MLE, and the other six rows have `x = (1, 1)`: the HAC middle
+  matrix is `sigma (1, 1)' (1, 1)`, and `H^-1 (1, 1)' = (0, 1 / W)`, so `cov_params[0, 0]` and
+  `cov_params[0, 1]` are 0. 60-digit mpmath (Newton on the score to 6e-61, then the sandwich as
+  `cov_hac_simple` defines it, observed Hessian and `score_obs`): `bse = (0, 0.7805991288)`. At
+  statsmodels' own float parameters, 5.8e-15 off the MLE, the exact sandwich gives `bse[0]` =
+  5.8e-15. Both 3.9e-7 and 5.2e-8 are rounding: `cov_params[0, 0]` is 2.7e-15 in statsmodels
+  and 1.5e-13 in ferrometrics, 20 and 1,100 times `eps` times the largest entry (0.61),
+  both below the harness's absolute floor for `cov_params`, but `bse = sqrt(cov)` turns that floor
+  into 1e-6 relative to the largest `bse`.
+* Why `robust_ref_spread` (h) did not cover it: it was measured for HC0-HC3 only, because the HAC
+  estimator depends on the row order. statsmodels' own `bse[0]` moves from 5.2e-8 to 3.1e-7 with
+  the rows reversed and to 3.1e-15 with rows and columns reversed; with the columns reversed or
+  the design multiplied by 3 the variance comes out negative (`bse` NaN), which the measurement
+  treated as a failure.
+* Rule: the generator now records the spreads for HAC as well, over the presentations under which
+  the HAC estimator is the same number in exact arithmetic: rows reversed (its lag sums
+  `sum_t x_t x_{t-l}' + x_{t-l} x_t'` are symmetric in time), columns reversed, both, and the
+  design multiplied by 3 and by 0.7 (`bse` and `cov_params` scaled back). The scaled designs are
+  needed: with the three reorderings alone, seed 304 index 501 (an intercept, a uniform kernel and
+  a middle matrix that is 0 in exact arithmetic) rounded identically, spread 0, while its `bse`
+  was 1.2e-4 off the exact sandwich on statsmodels' own factors; with them the spread is 2.1e-4.
+  A presentation in which a variance comes out negative gives that `bse` the spread 1 (its
+  rounding error is at least its size); its `cov_params` entries keep their measured spread.
+  HC0-HC3 keep their nine presentations, and none of their 1,501 non-gray spreads changed.
+* Measurement (`tools/differential/glm_sandwich_ref.py --hac`, the exact sandwich on statsmodels'
+  own factors, now with the kernel, the lags and `use_correction`), over the 813 non-gray HAC cases
+  of seeds 301-312, all of which now carry the spreads: 154 `bse` entries had an error above
+  1e-12, none of them with a spread of 0; apart from the two of spread 1 (index 617 and seed 301
+  index 519, a variance that is 0 up to rounding: `bse[1]` 1.9e-10 next to 0.032, the exact
+  sandwich on statsmodels' factors 2e-18), each was at most 0.97 times
+  its own spread (median 0.39). 1,192 `cov_params` entries had an error above 1e-12, at
+  most 0.99 times their own spread, none with a spread of 0. The two entries of spread 1 are
+  skipped by the harness (an allowance of 10 is above 5%).
+* Effect in the harness (`REF_SPREAD_FACTOR` 10, as for HC): of the 813 cases the spreads loosen
+  7 `bse` and 45 `cov_params` entries in five cases (seed 302 index 240, 306 index 530, 309 index
+  551, 311 index 617 and 312 index 214) and skip 1 `bse` and 3 `cov_params` entries, all of index
+  617, with its `tvalues`, `pvalues` and confidence limits. Its parameters, fitted values,
+  likelihoods and `bse[1]` are still compared. A local run of the 12,000 glm cases of seeds
+  301-312 with the new generator: index 617 passes, the only failures are seed 304 index 448
+  (#71) and seed 305 index 77 (Tweedie, statsmodels raises on non-finite weights), as before; no
+  new failure. The case is kept as the third line of `tests/differential/regressions/glm.jsonl`.
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
