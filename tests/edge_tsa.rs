@@ -5,8 +5,8 @@
 
 use ferrometrics::tsa::{
     AcfOptions, AdfRegression, Arima, AutoLag, AutoReg, KpssLags, KpssRegression, LjungBoxLags,
-    PacfMethod, Sarimax, SarimaxResults, Trend, acf, acorr_ljungbox, adfuller, kpss, mackinnoncrit,
-    mackinnonp, pacf,
+    PacfMethod, Sarimax, SarimaxResults, Trend, acf, acorr_ljungbox, adfuller, hpfilter, kpss,
+    mackinnoncrit, mackinnonp, pacf,
 };
 use nalgebra::DMatrix;
 
@@ -862,5 +862,58 @@ fn sarimax_sweep(y: &[f64], tag: &str) {
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// hpfilter
+// ---------------------------------------------------------------------------
+
+#[test]
+fn hpfilter_rejects_too_few_observations() {
+    // statsmodels raises for 0 and 1 observations; for 2 it returns the trend x, which is no
+    // filter at all, and the issue asks for an error from 2 down.
+    for n in 0..3 {
+        assert!(hpfilter(&series(n), 1600.0).is_err(), "n = {n}");
+    }
+    assert!(hpfilter(&series(3), 1600.0).is_ok());
+}
+
+#[test]
+fn hpfilter_rejects_non_finite_values() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut x = series(10);
+        x[4] = bad;
+        assert!(hpfilter(&x, 1600.0).is_err(), "{bad}");
+    }
+    assert!(hpfilter(&with_nan(series(10)), 1600.0).is_err());
+    assert!(hpfilter(&with_inf(series(10)), 1600.0).is_err());
+}
+
+#[test]
+fn hpfilter_rejects_invalid_lamb() {
+    for bad in [-1.0, -1e-300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(hpfilter(&series(10), bad).is_err(), "{bad}");
+    }
+    // Zero is a valid lamb: the trend is the series.
+    let (cycle, trend) = hpfilter(&series(10), 0.0).unwrap();
+    assert_eq!(trend, series(10));
+    assert!(cycle.iter().all(|c| *c == 0.0));
+}
+
+#[test]
+fn hpfilter_never_returns_non_finite_values() {
+    // A lamb near the top of the range overflows the system matrix; that is an error, not NaN.
+    for lamb in [1e300, 1e307, f64::MAX] {
+        if let Ok((cycle, trend)) = hpfilter(&series(12), lamb) {
+            assert_finite("hpfilter", &cycle);
+            assert_finite("hpfilter", &trend);
+        }
+    }
+    // Large values of x with a large lamb stay finite or error out.
+    let big: Vec<f64> = series(12).iter().map(|v| v * 1e300).collect();
+    if let Ok((cycle, trend)) = hpfilter(&big, 1e10) {
+        assert_finite("hpfilter big", &cycle);
+        assert_finite("hpfilter big", &trend);
     }
 }
