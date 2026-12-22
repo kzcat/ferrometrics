@@ -120,3 +120,53 @@ fn int_levels_at_the_int64_limits_match_patsy() {
 fn int_level_references_that_are_not_levels_are_rejected() {
     run("formula_int_levels_errors");
 }
+
+// Integer arithmetic in formulas: Python ints in literal-only subexpressions, unary
+// minus and `**` (tools/fixtures/formula_int_arith.py, issues #85, #87 and #88).
+
+/// The reproduction of issue #87: the product of two literals is a Python int.
+#[test]
+fn literal_int_products_do_not_wrap() {
+    use ferrometrics::formula::{Column, DataFrame};
+    let data = DataFrame::from_columns([("x", Column::float([1., 2., 3., 4.]))]).unwrap();
+    let design = dmatrix("I(x / (4000000000 * 4000000000))", &data).unwrap();
+    assert_eq!(design.x[(0, 1)], 6.25e-20);
+}
+
+/// The reproduction of issue #88: `-i64::MIN` wraps to `i64::MIN` in the integer and in
+/// the number the regressor sees.
+#[test]
+fn negated_int64_min_has_the_sign_of_numpy() {
+    use ferrometrics::formula::{Column, DataFrame};
+    let data = DataFrame::from_columns([("i", Column::int([i64::MIN, 1, 2, 3]))]).unwrap();
+    let design = dmatrix("I(-i)", &data).unwrap();
+    assert_eq!(design.x[(0, 1)], i64::MIN as f64);
+    assert_eq!(design.x[(1, 1)], -1.0);
+}
+
+/// The reproductions of issue #85: `**` on an int64 column stays int64.
+#[test]
+fn int64_powers_keep_their_levels_and_labels() {
+    use ferrometrics::formula::{Column, DataFrame};
+    let g = 1_i64 << 53;
+    let data = DataFrame::from_columns([
+        ("g", Column::int([g, g + 1, g, g + 1])),
+        ("x", Column::int([1, 2, 3, 4])),
+    ])
+    .unwrap();
+    let design = dmatrix("C(I(g ** 1))", &data).unwrap();
+    assert_eq!(design.x.shape(), (4, 2));
+    let design = dmatrix("C(I(x ** 2))", &data).unwrap();
+    assert_eq!(design.names[3], "C(I(x ** 2))[T.16]");
+    assert!(dmatrix("I(x ** -1)", &data).is_err());
+}
+
+#[test]
+fn int_arithmetic_of_literals_matches_patsy() {
+    run("formula_int_arith_main");
+}
+
+#[test]
+fn int_arithmetic_that_patsy_rejects_is_rejected() {
+    run("formula_int_arith_errors");
+}
