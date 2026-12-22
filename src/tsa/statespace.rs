@@ -691,10 +691,10 @@ mod tests {
         // 120 digits, the Kronecker system `(I - T (x) T) vec(X) = vec(Q)`); the system's
         // condition number is 4e21.
         let exact = [
-            7.6213485550621757e17,
+            7.621_348_555_062_176e17,
             52203719508525191.0,
             12298.578209627587,
-            7.6213377920362304e17,
+            7.621_337_792_036_23e17,
             52203659662378692.0,
         ];
         for (i, e) in exact.iter().enumerate() {
