@@ -6,6 +6,7 @@ use ferrometrics::regression::CovType;
 use ferrometrics::stats::Alternative;
 use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm, anova_lm_robust};
 use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
+use ferrometrics::stats::multitest::{MultiTestMethod, multipletests};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
 use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
 use ferrometrics::stats::weightstats::{UseVar, ttest_ind, ztest};
@@ -23,6 +24,7 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("het_white", white),
     ("vif", vif),
     ("anova", anova),
+    ("multipletests", multipletests_h),
 ];
 
 /// Quantities computed from sums of squares about the mean: the relative error of a
@@ -276,5 +278,35 @@ fn anova(c: &Case) -> Result<Out, Error> {
     let _ = fmax;
     let mut o = Out::new();
     o.push("table", flat, tol);
+    Ok(o)
+}
+
+/// `reject` is compared exactly (as 0 and 1), the corrected p-values and levels at the parity
+/// tolerance without an absolute floor: both sides evaluate the same closed forms (the p-values
+/// span 1e-300 to 1).
+fn multipletests_h(c: &Case) -> Result<Out, Error> {
+    let method: MultiTestMethod = c.str("method").parse()?;
+    let r = multipletests(
+        &c.dvec("pvals"),
+        c.f64("alpha"),
+        method,
+        c.bool("is_sorted"),
+        c.bool("returnsorted"),
+    )?;
+    let mut o = Out::new();
+    o.push_abs(
+        "reject",
+        r.reject.iter().map(|&b| f64::from(u8::from(b))),
+        0.0,
+        0.0,
+    )
+    .push_abs(
+        "pvals_corrected",
+        r.pvals_corrected.iter().copied(),
+        TOL,
+        0.0,
+    )
+    .scalar("alphac_sidak", r.alphac_sidak, TOL)
+    .scalar("alphac_bonf", r.alphac_bonf, TOL);
     Ok(o)
 }
