@@ -65,8 +65,8 @@ All notable changes to this project are documented here. The format follows
   `agresti_coull`, `beta`, `wilson`, `jeffreys` and `binom_test`, as `ConfintMethod`) and
   `proportions_ztest` for one and two samples (`value`, `alternative`, `prop_var`). The
   results match statsmodels 0.14.6 to 1e-7 relative or better. A `count` outside
-  `[0, nobs]`, a `nobs` of 0, an `alpha` outside (0, 1) and a variance of zero are an `Err`
-  where statsmodels returns NaN (#39).
+  `[0, nobs]`, a `nobs` of 0, an `alpha` outside (0, 1) and a variance of zero are an `Err`;
+  statsmodels does not check them and returns NaN or an unchecked number (#39).
 - `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
   `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
   results types in the new `stats::contrast` module (`TTestResults`,

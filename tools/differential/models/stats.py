@@ -356,6 +356,10 @@ def build_proportion_confint(rng, index):
                 meta["low_alt"] = low_alt
             if upp_alt:
                 meta["upp_alt"] = upp_alt
+            if 0.0 < min(v for v in (lo, up) if v > 0.0) < 1e-4:
+                # brentq's absolute tolerance 2e-12 is relative 2e-8 or worse for such a limit:
+                # measure how far statsmodels' own limits move with it (findings/README.md (h))
+                meta["ref_spread"] = binom_roots.xtol_spread(count, nobs, alpha, lo, up)
         else:
             lo, up = sp.proportion_confint(count, nobs, alpha=alpha, method=method)
         return {"low": np.asarray(lo), "upp": np.asarray(up)}

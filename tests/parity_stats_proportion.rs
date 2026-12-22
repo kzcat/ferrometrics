@@ -6,11 +6,11 @@ use ferrometrics::stats::proportion::{ConfintMethod, proportion_confint, proport
 use serde::Deserialize;
 
 /// Relative tolerance of the project. `beta`, `jeffreys` and `binom_test` invert distribution
-/// functions (a quantile, a root of the exact test); they agree with statsmodels to 5e-12 or
+/// functions (a quantile, a root of the exact test); they agree with statsmodels to 5e-10 or
 /// better (see `worst_error_by_method`), so no looser tolerance is needed.
 const TOL: f64 = 1e-7;
-/// Absolute floor: `wilson` gives 0 or 1 at the boundaries up to rounding noise (a limit of
-/// 1e-17 where statsmodels has -1.4e-17, say), which has no relative meaning.
+/// `wilson` gives 0 or 1 at the boundaries up to rounding noise (a limit of 1e-17 where
+/// statsmodels has -1.4e-17, say), which has no relative meaning.
 const FLOOR: f64 = 1e-15;
 
 #[derive(Deserialize)]
@@ -73,10 +73,15 @@ fn alt(s: &str) -> Alternative {
     }
 }
 
-/// Relative error with the absolute floor applied: 0 when within `FLOOR`.
+/// Relative error. A value within `FLOOR` of 0 is compared absolutely (a limit that is 0 up to
+/// rounding noise has no relative meaning); every other value is compared relatively.
 fn err(g: f64, w: f64) -> f64 {
     let d = (g - w).abs();
-    if d <= FLOOR { 0.0 } else { d / w.abs() }
+    if w.abs() <= FLOOR && d <= FLOOR {
+        0.0
+    } else {
+        d / w.abs()
+    }
 }
 
 /// Error of one limit of an interval against statsmodels.
@@ -142,13 +147,14 @@ fn worst_error_by_method() {
     }
     for (m, e) in &worst {
         let bound = match m.as_str() {
-            // measured 0 (the same formulas, a few ulp at most)
+            // measured 6e-15 (agresti_coull), 4.5e-15 (normal) and 6.8e-14 (wilson, count 1 of
+            // 2.5e7 at alpha 1e-6): the same formulas, a few ulp and the error of `norm.isf`
             "normal" | "agresti_coull" | "wilson" => 1e-12,
-            // measured 3.5e-14 (beta) and 4.7e-12 (jeffreys, count 0 at alpha 1e-6)
-            "beta" => 1e-12,
-            "jeffreys" => 1e-10,
-            // measured 3.6e-12; brentq stops at xtol = 2e-12
-            _ => 1e-10,
+            // measured 4.5e-10 (beta) and 2.9e-10 (jeffreys), both for count 1 of 2.5e7: the
+            // upper tail comes from `1 - x`, which is rounded (see special.rs)
+            "beta" | "jeffreys" => 3e-9,
+            // measured 1.0e-10; brentq stops at xtol = 2e-12
+            _ => 1e-9,
         };
         eprintln!("{m}: {e:e}");
         assert!(*e <= bound, "{m}: {e:e} > {bound:e}");

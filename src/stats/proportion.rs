@@ -23,8 +23,9 @@ pub enum ConfintMethod {
     Normal,
     /// `agresti_coull`: the Agresti-Coull interval, clipped to `[0, 1]`.
     AgrestiCoull,
-    /// `beta`: the Clopper-Pearson interval, from beta quantiles. It is 0 for a count of 0
-    /// and 1 for a count equal to `nobs`.
+    /// `beta`: the Clopper-Pearson interval, from beta quantiles with `alpha / 2` in each
+    /// tail. The limit is 0 for a count of 0 and 1 for a count equal to `nobs`, and alpha is
+    /// not adjusted there, so the coverage at these counts is only `1 - alpha / 2`.
     Beta,
     /// `wilson`: the Wilson score interval (not clipped).
     Wilson,
@@ -36,9 +37,9 @@ pub enum ConfintMethod {
     BinomTest,
 }
 
-/// Beyond 2^53 a count is no longer a whole number in a double, and the beta quantile code
-/// (a continued fraction that needs about `sqrt(nobs)` terms near the mode) gives up accuracy.
-const MAX_BETA_NOBS: f64 = 9_007_199_254_740_992.0;
+/// Beyond 2^53 a count is no longer a whole number in a double, and the beta functions
+/// (a continued fraction that needs about `sqrt(nobs)` terms near the mode) lose accuracy.
+const MAX_NOBS: f64 = 9_007_199_254_740_992.0;
 
 fn check_counts(count: f64, nobs: f64) -> Result<()> {
     if !(nobs.is_finite() && nobs > 0.0) {
@@ -66,10 +67,12 @@ fn check_counts(count: f64, nobs: f64) -> Result<()> {
 ///
 /// Returns an error if `nobs` is not finite and positive, `count` is not in `[0, nobs]`,
 /// `alpha` is not in `(0, 1)`, `nobs` is above 2^53 for `beta` and `jeffreys`, `count` or `nobs`
-/// is not a whole number (or `nobs` is above 2^53) for `binom_test`, or the
-/// root finder of `binom_test` fails (statsmodels raises in these cases too; its documentation
-/// notes it for small samples with a limit close to 0 or 1). statsmodels returns NaN for the
-/// first three invalid inputs.
+/// is not a whole number (or `nobs` is above 2^53) for `binom_test`, or the root finder of
+/// `binom_test` fails (statsmodels raises in these cases too; its documentation notes it for
+/// small samples with a limit close to 0 or 1). statsmodels does not check `count`, `nobs` and
+/// `alpha`: it returns NaN for most methods and a number for some (`agresti_coull` and
+/// `wilson` for a `count` slightly above `nobs`, for example), and ferrometrics returns an `Err`
+/// for all of them.
 ///
 /// # Examples
 ///
@@ -124,7 +127,7 @@ pub fn proportion_confint(
             let dist = crit * std_c;
             (q_c - dist, q_c + dist)
         }
-        ConfintMethod::Beta | ConfintMethod::Jeffreys if nobs > MAX_BETA_NOBS => {
+        ConfintMethod::Beta | ConfintMethod::Jeffreys if nobs > MAX_NOBS => {
             return Err(Error::InvalidInput(format!(
                 "nobs must be at most 2^53 for the beta and jeffreys methods, got {nobs}"
             )));
@@ -159,7 +162,7 @@ pub fn proportion_confint(
             (beta_ppf(q1, a, b), beta_ppf(q2, a, b))
         }
         ConfintMethod::BinomTest => {
-            if count.fract() != 0.0 || nobs.fract() != 0.0 || nobs > 9_007_199_254_740_992.0 {
+            if count.fract() != 0.0 || nobs.fract() != 0.0 || nobs > MAX_NOBS {
                 return Err(Error::InvalidInput(
                     "count and nobs must be whole numbers (at most 2^53) for the binom_test method"
                         .into(),
@@ -315,13 +318,14 @@ fn binom_test_interval(count: i64, nobs: i64, alpha: f64) -> Result<(f64, f64)> 
 ///
 /// `prop_var` is the proportion used for the variance of the estimate (a common choice is the
 /// proportion under the null hypothesis); `None` uses the sample proportion, pooled over both
-/// samples. It must be in `(0, 1)`: statsmodels takes `prop_var=0` as "not given" and other
-/// values outside the interval give a NaN there.
+/// samples. A value outside `(0, 1)` is an `Err`: statsmodels takes `prop_var=0` as "not given"
+/// (`None` here) and gives NaN above 1.
 ///
 /// Returns an error for lengths other than one or two (statsmodels raises
 /// `NotImplementedError` for more samples), `count` outside `[0, nobs]`, non-positive or
-/// non-finite `nobs`, a non-finite `value`, and a variance of zero (`prop_var` unset and the
-/// pooled proportion 0 or 1), where statsmodels returns NaN or an infinite statistic.
+/// non-finite `nobs` (statsmodels does not check these and mostly returns NaN), a non-finite
+/// `value`, and a variance of zero (`prop_var` unset and the pooled proportion 0 or 1), where
+/// statsmodels returns NaN or an infinite statistic.
 ///
 /// # Examples
 ///

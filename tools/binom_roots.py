@@ -30,11 +30,14 @@ def _push_positive(func, val):
 class _Optimize:
     """Stands in for `scipy.optimize` inside statsmodels.stats.proportion."""
 
-    def __init__(self, force_positive):
+    def __init__(self, force_positive, xtol_scale=1.0):
         self.force_positive = force_positive
+        self.xtol_scale = xtol_scale
         self.roots = []  # (root, func(root)) in call order
 
     def brentq(self, func, a, b, **kwargs):
+        if self.xtol_scale != 1.0:
+            kwargs["xtol"] = 2e-12 * self.xtol_scale  # scipy's default is 2e-12
         val, info = optimize.brentq(func, a, b, **kwargs)
         f = float(func(val))
         self.roots.append((float(val), f))
@@ -43,8 +46,8 @@ class _Optimize:
         return val, info
 
 
-def _run(count, nobs, alpha, force_positive):
-    rec = _Optimize(force_positive)
+def _run(count, nobs, alpha, force_positive, xtol_scale=1.0):
+    rec = _Optimize(force_positive, xtol_scale)
     saved = sm_prop.optimize
     sm_prop.optimize = rec
     try:
@@ -75,3 +78,22 @@ def alternatives(count, nobs, alpha):
     if f_upp is not None and abs(f_upp) < NOISE:
         upp_alt = sorted({v for v in (upp_root, upp_c) if v != upp})
     return low, upp, low_alt, upp_alt
+
+
+def xtol_spread(count, nobs, alpha, low, upp):
+    """How far the limits move when `brentq`'s absolute tolerance (2e-12) is divided or multiplied
+    by 8: the largest relative change of either limit, 0 where a run fails. It measures the
+    precision of statsmodels' own answer, which is limited by that tolerance when a limit is
+    small (a limit of 1e-11 is only determined to about 2e-12 absolute by `brentq`, and the path
+    of the iteration then depends on the last bits of the p-value). The differential harness
+    compares no tighter than a multiple of it."""
+    spread = 0.0
+    for scale in (1.0 / 8.0, 8.0):
+        try:
+            (lo, up), _, _ = _run(count, nobs, alpha, False, scale)
+        except Exception:  # noqa: BLE001
+            continue
+        for ref, v in ((low, lo), (upp, up)):
+            if ref > 0:
+                spread = max(spread, abs(v - ref) / ref)
+    return spread

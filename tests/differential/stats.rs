@@ -297,21 +297,25 @@ fn prop_confint(c: &Case) -> Result<Out, Error> {
         o => panic!("method {o}"),
     };
     let (low, upp) = proportion_confint(c.f64("count"), c.f64("nobs"), c.f64("alpha"), method)?;
+    // `binom_test` limits below 1e-4 are only determined to about `brentq`'s absolute tolerance
+    // of 2e-12 (the generator measures how far statsmodels' own limits move with it,
+    // `meta.ref_spread`); the comparison is no tighter than that (findings/README.md (h)).
+    let tol = clamp_tol(TOL.max(c.meta_f64("ref_spread").unwrap_or(0.0)));
     // `binom_test`: the sign of the p-value minus alpha at the root of `brentq` decides whether
     // statsmodels takes its "conservative" step, and where that sign is rounding noise either
     // result is the algorithm's (tools/binom_roots.py). The generator lists the other results in
     // `meta.low_alt` and `meta.upp_alt`; a limit that matches one of them is compared as the
     // limit statsmodels returned.
     let accept_alt = |got: f64, field: &str, alt: &str| -> f64 {
-        let near = |r: f64| (got - r).abs() <= TOL * r.abs().max(PROP_FLOOR);
+        let near = |r: f64| (got - r).abs() <= tol * r.abs().max(PROP_FLOOR);
         match c.expected.as_ref() {
             Some(exp) if flatten(&c.meta[alt]).into_iter().any(near) => flatten(&exp[field])[0],
             _ => got,
         }
     };
     let mut o = Out::new();
-    o.push_abs("low", [accept_alt(low, "low", "low_alt")], TOL, PROP_FLOOR)
-        .push_abs("upp", [accept_alt(upp, "upp", "upp_alt")], TOL, PROP_FLOOR);
+    o.push_abs("low", [accept_alt(low, "low", "low_alt")], tol, PROP_FLOOR)
+        .push_abs("upp", [accept_alt(upp, "upp", "upp_alt")], tol, PROP_FLOOR);
     Ok(o)
 }
 
