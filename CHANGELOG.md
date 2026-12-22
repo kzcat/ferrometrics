@@ -70,6 +70,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `stats::proportion`: `proportion_confint` with the six methods of statsmodels (`normal`,
+  `agresti_coull`, `beta`, `wilson`, `jeffreys` and `binom_test`, as `ConfintMethod`) and
+  `proportions_ztest` for one and two samples (`value`, `alternative`, `prop_var`). The
+  results match statsmodels 0.14.6 to 1e-7 relative or better. A `count` outside
+  `[0, nobs]`, a `nobs` of 0, an `alpha` outside (0, 1) and a variance of zero are an `Err`;
+  statsmodels does not check them and returns NaN or an unchecked number (#39).
 - `tsa::hpfilter(x, lamb)`: the Hodrick-Prescott filter of
   `statsmodels.tsa.filters.hp_filter.hpfilter`, returning `(cycle, trend)`. statsmodels solves
   `(I + lamb K'K) trend = x` with `scipy.sparse`; the system is pentadiagonal and symmetric

@@ -2,7 +2,8 @@
 
 Triage log. Verdicts: (a) ferrometrics bug, fixed with a fixture and a test that fails without the
 fix; (b) statsmodels quirk or ill-posed input, handled in the generator or documented;
-(c) rounding noise on an ill-conditioned input, with the measurement that justifies the tolerance.
+(c) rounding noise on an ill-conditioned input, with the measurement that justifies the tolerance
+(sections (d) to (h) are the entries of individual runs and reviews).
 A reproducer is `uv run tools/differential/gen.py --seed S --models M --only-index I --out DIR`.
 
 ## (a) Bugs in ferrometrics
@@ -355,6 +356,35 @@ of `tests/differential/regressions/glm.jsonl`.
   (negative binomial / cloglog / HAC, n = 3, `params` 1.7e-3 apart), seed 305 index 77 (Tweedie /
   log, statsmodels raises on non-finite weights, ferrometrics returns non-finite `llf`) and seed 311
   index 617 (gamma / inverse-power / HAC, n = 7, a `bse` of 5e-8 next to t = 5e7, 87% apart).
+
+## (i) `proportion_confint(method="binom_test")`: limits below 1e-4 are only as exact as `brentq`'s tolerance
+
+statsmodels inverts the exact binomial test with `scipy.optimize.brentq` at its default absolute
+tolerance `xtol=2e-12`. For a limit of 1e-11 that is 20%, so the last iterate, and with it the
+branch of the "conservative" step that follows (it moves the limit down when the p-value at the
+root is above alpha), depends on the last bits of the p-value that scipy computes, which
+ferrometrics reproduces to about 1e-13 but not bit by bit. Two measures, both in the generator:
+
+* `meta.low_alt` / `meta.upp_alt` (`tools/binom_roots.py`): where `|p-value - alpha| < 1e-15` at
+  the root of `brentq`, the sign decides the branch and is rounding noise (an ulp of alpha is
+  1e-19 to 1e-17). Both results are results of statsmodels' algorithm; the generator records the
+  one it did not return (statsmodels run once as is, once with `brentq` forced to return a point
+  with `func > 0`), and `tests/differential/stats.rs` accepts either. In the fixture
+  `stats_proportion` this is 58 of the 272 limits of the 136 `binom_test` cases, in 43 cases with
+  `nobs` up to 100 (alpha 1e-6 and `nobs` 1 gives 9.990e-7 or 1.0000000000e-6).
+* `meta.ref_spread`, for a `binom_test` case with a limit in (0, 1e-4): the largest relative change
+  of a limit when `xtol` is divided or multiplied by 8 (`binom_roots.xtol_spread`), the measure of
+  how well statsmodels determines its own answer. `tests/differential/stats.rs` compares no tighter
+  than `max(1e-7, ref_spread)` (`clamp_tol`, so a field above 5% is skipped).
+
+Measurement: 845 `binom_test` cases with 1-39 successes (or 0-2) in `nobs` of 1e3 to 1e12 and
+random alpha (three seeds of 900 draws of the model, with the draw of `(count, nobs)` replaced;
+most limits are then below 1e-4). Without the `ref_spread` rule one case fails
+(seed 5 index 349: count 1, nobs 588274148228, alpha 0.001, upper limit 1.7499816e-11 against
+1.7517784e-11, relative difference 1.0e-3, `ref_spread` 2.0e-2: the difference is 0.05 times
+`ref_spread`); with it none. 516 of the 845 cases have a `ref_spread` above 1e-7, so the rule
+loosens the comparison for most of them, and 844 of the 845 agree to 1e-7 without it. In the
+standard draw (`nobs` up to 1e6) a limit below 1e-4 is rare (count 1 to 2 and a small alpha).
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 

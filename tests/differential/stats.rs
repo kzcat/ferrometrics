@@ -8,11 +8,12 @@ use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm, anova_lm_robust
 use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
 use ferrometrics::stats::multitest::{MultiTestMethod, multipletests};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
+use ferrometrics::stats::proportion::{ConfintMethod, proportion_confint, proportions_ztest};
 use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
 use ferrometrics::stats::weightstats::{UseVar, ttest_ind, ztest};
 use serde_json::Value;
 
-use super::common::{Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, max_abs};
+use super::common::{Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, flatten, max_abs};
 
 pub const HANDLERS: &[(&str, Handler)] = &[
     ("durbin_watson", dw),
@@ -20,6 +21,8 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("omni_normtest", omni),
     ("ttest_ind", ttest),
     ("ztest", ztest_h),
+    ("proportion_confint", prop_confint),
+    ("proportions_ztest", prop_ztest),
     ("het_breuschpagan", bp),
     ("het_white", white),
     ("vif", vif),
@@ -278,6 +281,62 @@ fn anova(c: &Case) -> Result<Out, Error> {
     let _ = fmax;
     let mut o = Out::new();
     o.push("table", flat, tol);
+    Ok(o)
+}
+
+/// A confidence limit is compared to 1e-7 relative, with an absolute floor of 1e-15 for the
+/// boundaries that are 0 or 1 up to rounding (the Wilson limit of a count of 0).
+const PROP_FLOOR: f64 = 1e-15;
+
+fn prop_confint(c: &Case) -> Result<Out, Error> {
+    let method = match c.str("method") {
+        "normal" => ConfintMethod::Normal,
+        "agresti_coull" => ConfintMethod::AgrestiCoull,
+        "beta" => ConfintMethod::Beta,
+        "wilson" => ConfintMethod::Wilson,
+        "jeffreys" => ConfintMethod::Jeffreys,
+        "binom_test" => ConfintMethod::BinomTest,
+        o => panic!("method {o}"),
+    };
+    let (low, upp) = proportion_confint(c.f64("count"), c.f64("nobs"), c.f64("alpha"), method)?;
+    // `binom_test` limits below 1e-4 are only determined to about `brentq`'s absolute tolerance
+    // of 2e-12 (the generator measures how far statsmodels' own limits move with it,
+    // `meta.ref_spread`); the comparison is no tighter than that (findings/README.md (i)).
+    let tol = clamp_tol(TOL.max(c.meta_f64("ref_spread").unwrap_or(0.0)));
+    // `binom_test`: the sign of the p-value minus alpha at the root of `brentq` decides whether
+    // statsmodels takes its "conservative" step, and where that sign is rounding noise either
+    // result is the algorithm's (tools/binom_roots.py). The generator lists the other results in
+    // `meta.low_alt` and `meta.upp_alt`; a limit that matches one of them is compared as the
+    // limit statsmodels returned.
+    let accept_alt = |got: f64, field: &str, alt: &str| -> f64 {
+        let near = |r: f64| (got - r).abs() <= tol * r.abs().max(PROP_FLOOR);
+        match c.expected.as_ref() {
+            Some(exp) if flatten(&c.meta[alt]).into_iter().any(near) => flatten(&exp[field])[0],
+            _ => got,
+        }
+    };
+    let mut o = Out::new();
+    o.push_abs("low", [accept_alt(low, "low", "low_alt")], tol, PROP_FLOOR)
+        .push_abs("upp", [accept_alt(upp, "upp", "upp_alt")], tol, PROP_FLOOR);
+    Ok(o)
+}
+
+fn prop_ztest(c: &Case) -> Result<Out, Error> {
+    let r = proportions_ztest(
+        &c.vec("count"),
+        &c.vec("nobs"),
+        c.opt_f64("value"),
+        alt(c),
+        c.opt_f64("prop_var"),
+    )?;
+    let mut o = Out::new();
+    // The relative error of a normal tail is about z^2 times that of z (a few ulp).
+    o.scalar("statistic", r.statistic, TOL).push_abs(
+        "pvalue",
+        [r.pvalue],
+        clamp_tol(TOL.max(1e-13 * (1.0 + r.statistic * r.statistic))),
+        1e-300,
+    );
     Ok(o)
 }
 
