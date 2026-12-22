@@ -65,6 +65,8 @@ def case_error(c):
     hac = inp["cov_type"] == "HAC"
     kw_hac = inp.get("cov_kwds") or {}
     if hac:
+        if kw_hac.get("kernel", "bartlett") not in ("bartlett", "uniform"):
+            raise ValueError(f"kernel {kw_hac['kernel']!r}: only bartlett and uniform (statsmodels' kernel_dict)")
         fit_kw["cov_kwds"] = {"maxlags": kw_hac["maxlags"], "use_correction": kw_hac["use_correction"]}
         if kw_hac.get("kernel") == "uniform":
             fit_kw["cov_kwds"]["kernel"] = "uniform"

@@ -88,18 +88,19 @@ fn rel_as_abs(r: f64, g: f64) -> f64 {
     }
 }
 
-/// Factor between the spread of an entry of statsmodels' robust covariance under reordering
-/// (`meta.robust_ref_spread` per standard error, `meta.robust_ref_spread_cov` per entry of
-/// `cov_params`; tools/differential/models/genmod.py) and the tolerance of that entry. In 1,501
-/// non-gray HC cases (glm seeds 301-312, 1,000 cases each), against an exact evaluation of
-/// statsmodels' own sandwich (tools/differential/glm_sandwich_ref.py), the error of a `bse` entry
-/// was at most 1.07 times its own spread measured on the same machine (232 entries above 1e-12,
-/// median 0.40) and that of a `cov_params` entry at most 1.36 times its own (1,824 entries,
-/// median 0.38); no entry with an error above 1e-12 had a spread of 0. Ten, as for the White test
-/// (stats.rs, findings/README.md (g)), leaves room for a machine that is further off than the
-/// one measured. HAC cases carry a spread over the three presentations that leave the HAC
-/// estimator unchanged (findings/README.md (k), with its own measurement). A case without the
-/// measurement (it failed, non-robust) is compared as strictly as before. See
+/// Factor between the spread of an entry of statsmodels' robust covariance over equivalent
+/// presentations of the same input (`meta.robust_ref_spread` per standard error,
+/// `meta.robust_ref_spread_cov` per entry of `cov_params`; tools/differential/models/genmod.py) and
+/// the tolerance of that entry. In 1,501 non-gray HC cases (glm seeds 301-312, 1,000 cases each),
+/// against an exact evaluation of statsmodels' own sandwich
+/// (tools/differential/glm_sandwich_ref.py), the error of a `bse` entry was at most 1.07 times its
+/// own spread measured on the same machine (232 entries above 1e-12, median 0.40) and that of a
+/// `cov_params` entry at most 1.36 times its own (1,824 entries, median 0.38); no entry with an
+/// error above 1e-12 had a spread of 0. Ten, as for the White test (stats.rs, findings/README.md
+/// (g)), leaves room for a machine that is further off than the one measured. HAC cases carry a
+/// spread over the five presentations that leave the HAC estimator unchanged: three reorderings and
+/// two scalings of the design (findings/README.md (k), with its own measurement). A case without
+/// the measurement (it failed, non-robust) is compared as strictly as before. See
 /// tools/differential/findings/README.md (h).
 const REF_SPREAD_FACTOR: f64 = 10.0;
 
@@ -164,9 +165,10 @@ fn glm(c: &Case) -> Result<Out, Error> {
         tol_cov
     };
     // The Hessian is weighted by the IRLS weights, which can make it far worse conditioned than
-    // the design (`cond`). For HC0-HC3 and HAC the generator measures how far statsmodels' own `bse`
-    // and `cov_params` move, entry by entry, under a reordering of the same input
-    // (`robust_ref_spread`, `robust_ref_spread_cov`); each entry is compared no tighter than
+    // the design (`cond`). For HC0-HC3 and HAC the generator measures how far statsmodels' own
+    // `bse` and `cov_params` move, entry by entry, over equivalent presentations of the same input
+    // (reorderings; for HAC also scalings of the design; `robust_ref_spread`,
+    // `robust_ref_spread_cov`); each entry is compared no tighter than
     // `REF_SPREAD_FACTOR` times its own spread, and skipped above 5% (`clamp_tol`). Per entry,
     // because one unstable coefficient or an off-diagonal entry near zero moves far more than the
     // others. The t statistics, p-values and confidence limits take the spread of their `bse`.

@@ -128,7 +128,8 @@ def robust_ref_spread(fit, n, k, bse, cov, hac=False):
     scaled back), presentations under which the HAC estimator is the same number in exact
     arithmetic (its lag sums `sum_t x_t x_{t-l}' + x_{t-l} x_t'` are symmetric in time; any other
     row permutation changes the estimator). The scaled designs are there because the three
-    reorderings can round identically (an intercept-only model).
+    reorderings can round identically (an intercept-only model); 3 and 0.7 are not powers of two,
+    so the scaled products round differently.
 
     Returns `((bse_spread, cov_spread), None)`, one number per entry: `bse_spread[i]` is the
     relative range of `bse[i]` (max - min over the runs, divided by its largest magnitude), and
@@ -168,6 +169,7 @@ def robust_ref_spread(fit, n, k, bse, cov, hac=False):
         if not np.all(np.isfinite(b[0])):
             return None, "non-finite bse"
         negative = ~np.all(np.isfinite(b), axis=0)  # a variance below 0 in a presentation
+        # those entries get the spread 1 below; the fill only keeps NaN out of the others' arithmetic
         b = np.where(np.isfinite(b), b, b[0])
 
         def spread(v, floor):
