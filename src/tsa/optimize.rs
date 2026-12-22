@@ -48,7 +48,12 @@ const STEP_MAX: f64 = 1e10;
 ///
 /// Stops when the largest gradient component falls below `gtol` (scipy's
 /// `pgtol`), when the relative decrease in the objective over an iteration
-/// falls below `ftol` (scipy's `factr * eps`), or after `maxiter` iterations.
+/// falls below `ftol` (scipy's `factr * eps`), when the line search ends on a
+/// rounding warning at a worse point (then the current point is kept and
+/// counted as converged, where scipy would move there and stop on its
+/// relative-reduction test), or after `maxiter` iterations. A line search that
+/// fails with an empty memory also ends the run, converged only if the
+/// gradient is below `sqrt(gtol)`.
 pub(crate) fn lbfgs<F>(fg: F, x0: &[f64], maxiter: usize, gtol: f64, ftol: f64) -> Minimum
 where
     F: Fn(&[f64]) -> (f64, Vec<f64>),
@@ -98,6 +103,7 @@ where
         } else {
             1.0
         };
+        // A non-finite dg (from a non-finite gradient) is no descent direction either.
         let found = if dg < 0.0 && dg.is_finite() {
             line_search(&fg, &x, f, &d, dg, step0)
         } else {

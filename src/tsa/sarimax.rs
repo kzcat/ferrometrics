@@ -1318,7 +1318,10 @@ impl Sarimax {
     /// Fit by maximum likelihood from [`Sarimax::start_params`], maximizing
     /// over unconstrained parameters with L-BFGS (statsmodels' default
     /// `method="lbfgs"`, scipy's L-BFGS-B without bounds, including its line
-    /// search). The objective is `-llf / nobs` with complex-step gradients
+    /// search; it differs only where scipy has nothing to handle: a trial
+    /// step where the likelihood is not finite is halved, and a final line
+    /// search step that ends worse than the current point is not taken).
+    /// The objective is `-llf / nobs` with complex-step gradients
     /// (statsmodels' default uses forward differences with step 1e-5) and
     /// tighter stopping rules than statsmodels' `maxiter=50`, `factr=1e7`,
     /// `pgtol=1e-5`.

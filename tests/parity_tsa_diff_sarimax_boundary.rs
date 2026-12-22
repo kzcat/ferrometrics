@@ -13,8 +13,9 @@
 use ferrometrics::tsa::{Arima, Sarimax, Trend};
 use serde::Deserialize;
 
-/// Our log-likelihood may be below the better statsmodels fit by this much (relative), as
-/// `E2E_LLF` in tests/parity_tsa_arima.rs: the stopping error of statsmodels' default fit.
+/// Our log-likelihood may be below the better of statsmodels' two fits by this much (relative to
+/// its absolute value), the same bound as `E2E_LLF` in tests/parity_tsa_arima.rs: the stopping
+/// error of statsmodels' default fit.
 const E2E_LLF: f64 = 1e-6;
 
 #[derive(Deserialize)]
@@ -88,7 +89,9 @@ fn fit_reaches_statsmodels_likelihood_near_the_boundary() {
             r.llf
         );
         assert!(
-            r.bse.iter().all(|v| v.is_finite()) && r.params.iter().all(|v| v.is_finite()),
+            r.llf.is_finite()
+                && r.bse.iter().all(|v| v.is_finite())
+                && r.params.iter().all(|v| v.is_finite()),
             "{t}: non-finite results"
         );
     }
