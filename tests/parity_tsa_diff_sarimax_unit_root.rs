@@ -25,8 +25,8 @@ use serde::Deserialize;
 /// The default relative tolerance of the parity tests.
 const TOL: f64 = 1e-7;
 /// The distance to statsmodels may be this multiple of the distance between statsmodels' default
-/// initialization and the doubling one (measured: at most 1.6 times, in the residuals of
-/// index 290, at the point where the roots are 2e-7 from the circle).
+/// initialization and the doubling one (measured: at most 2.6 times, for the forecast mean of
+/// index 290 where the roots are 2e-7 from the circle; 1.5 times for its log-likelihood).
 const GAP_FACTOR: f64 = 3.0;
 /// The forecast variance of index 290 is read after the steady-state shortcut of the filter
 /// (the covariance is frozen once it changes by less than 1e-19 per step). Near the unit root the
