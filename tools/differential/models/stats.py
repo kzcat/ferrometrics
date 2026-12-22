@@ -5,11 +5,13 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from statsmodels.stats import diagnostic as dg
 from statsmodels.stats import stattools as st
+from statsmodels.stats import proportion as sp
 from statsmodels.stats import weightstats as ws
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
-from common import Skip, collect_fields, design_info, draw_column, draw_n, make_design, run_sm
+import binom_roots
+from common import Skip, collect_fields, design_info, draw_column, draw_n, log_uniform_int, make_design, run_sm
 from models.regression import draw_p
 
 ALTS = ["two-sided", "larger", "smaller"]
@@ -284,6 +286,144 @@ def build_anova(rng, index):
     return {"kind": f"anova{typ}" + (f"-{robust}" if robust else ""), "input": inp, "expected": expected,
             "sm_error": err, "meta": meta}
 
+CONFINT_METHODS = ["normal", "agresti_coull", "beta", "wilson", "jeffreys", "binom_test"]
+# ferrometrics rejects what statsmodels turns into NaN or accepts without a check.
+BAD_ALPHA = "alpha outside (0, 1) is rejected (documented)"
+BAD_COUNT = "count outside [0, nobs] or nobs <= 0 is rejected (documented)"
+
+
+def draw_proportion_sample(rng, hi):
+    """(count, nobs) for a binomial proportion: sizes from 1 to `hi` on a log scale, and counts
+    at the boundaries and next to them as often as in the middle."""
+    nobs = log_uniform_int(rng, 1, hi)
+    kind = str(rng.choice(["mid", "zero", "all", "one", "all_but_one", "rare", "common"],
+                          p=[0.35, 0.1, 0.1, 0.1, 0.1, 0.125, 0.125]))
+    if kind == "zero":
+        count = 0
+    elif kind == "all":
+        count = nobs
+    elif kind == "one":
+        count = min(1, nobs)
+    elif kind == "all_but_one":
+        count = max(nobs - 1, 0)
+    elif kind in ("rare", "common"):
+        p = 10.0 ** rng.uniform(-6, -1)
+        count = int(np.clip(rng.binomial(nobs, p if kind == "rare" else 1 - p), 0, nobs))
+    else:
+        count = int(rng.integers(0, nobs + 1))
+    return count, nobs
+
+
+def draw_alpha(rng):
+    kind = str(rng.choice(["usual", "log", "uniform"], p=[0.5, 0.3, 0.2]))
+    if kind == "usual":
+        return float(rng.choice([0.5, 0.2, 0.1, 0.05, 0.01, 0.001, 1e-6]))
+    if kind == "log":
+        return float(10.0 ** rng.uniform(-8, -0.1))
+    return float(rng.uniform(0.01, 0.99))
+
+
+def build_proportion_confint(rng, index):
+    method = str(rng.choice(CONFINT_METHODS, p=[0.12, 0.12, 0.2, 0.12, 0.12, 0.32]))
+    count, nobs = draw_proportion_sample(rng, 1_000_000)
+    alpha = draw_alpha(rng)
+    # Fractional counts and sizes: every method but binom_test takes them.
+    if method != "binom_test" and rng.random() < 0.2:
+        nobs = float(nobs) + float(rng.uniform(0.0, 1.0))
+        count = min(float(count) + float(rng.uniform(0.0, 1.0)), nobs)
+    bad = None
+    if rng.random() < 0.04:
+        bad = str(rng.choice(["count_high", "count_low", "nobs_zero", "alpha_low", "alpha_high"]))
+        if bad == "count_high":
+            count = nobs + int(rng.integers(1, 5))
+        elif bad == "count_low":
+            count = -int(rng.integers(1, 5))
+        elif bad == "nobs_zero":
+            nobs = 0
+        elif bad == "alpha_low":
+            alpha = float(rng.choice([0.0, -0.1]))
+        else:
+            alpha = float(rng.choice([1.0, 1.5]))
+    inp = {"count": count, "nobs": nobs, "alpha": alpha, "method": method}
+    meta = {"count": count, "nobs": nobs}
+
+    def go():
+        if method == "binom_test":
+            # statsmodels' result, and the other results of its algorithm where the sign of the
+            # p-value at the root of brentq is rounding noise: see tools/binom_roots.py
+            lo, up, low_alt, upp_alt = binom_roots.alternatives(count, nobs, alpha)
+            if low_alt:
+                meta["low_alt"] = low_alt
+            if upp_alt:
+                meta["upp_alt"] = upp_alt
+        else:
+            lo, up = sp.proportion_confint(count, nobs, alpha=alpha, method=method)
+        return {"low": np.asarray(lo), "upp": np.asarray(up)}
+
+    expected, err = run_sm(go)
+    divergence = None
+    if bad is not None and bad.startswith("alpha"):
+        divergence = BAD_ALPHA
+    elif bad is not None:
+        divergence = BAD_COUNT
+    elif method in ("beta", "jeffreys") and nobs > 2 ** 53:
+        divergence = "nobs above 2^53 is rejected for the beta methods (documented)"
+    return {"kind": f"proportion_confint-{method}", "input": inp, "expected": expected, "sm_error": err,
+            "meta": meta, "divergence": divergence}
+
+
+def build_proportions_ztest(rng, index):
+    two = rng.random() < 0.6
+    k = 2 if two else 1
+    nobs = [log_uniform_int(rng, 1, 2_000_000) for _ in range(k)]
+    count = []
+    for n in nobs:
+        kind = str(rng.choice(["mid", "zero", "all", "p"], p=[0.3, 0.07, 0.07, 0.56]))
+        if kind == "zero":
+            c = 0
+        elif kind == "all":
+            c = n
+        elif kind == "mid":
+            c = int(rng.integers(0, n + 1))
+        else:
+            c = int(rng.binomial(n, float(rng.beta(2, 5))))
+        count.append(c)
+    shared = two and rng.random() < 0.15  # a single nobs for both samples
+    if shared:
+        count = [min(c, nobs[0]) for c in count]
+        nobs = nobs[:1]
+    if rng.random() < 0.15:  # fractional counts and sizes
+        count = [float(c) * float(rng.uniform(0.3, 1.0)) for c in count]
+    alt = str(rng.choice(ALTS))
+    value = None if (two and rng.random() < 0.4) else float(rng.choice([0.0, float(rng.uniform(-0.3, 0.6)), 0.5]))
+    if not two and value is None:
+        value = 0.5
+    prop_var = None
+    pv_kind = str(rng.choice(["none", "none", "valid", "bad"], p=[0.4, 0.3, 0.27, 0.03]))
+    if pv_kind == "valid":
+        prop_var = float(rng.uniform(0.01, 0.99))
+    elif pv_kind == "bad":
+        prop_var = float(rng.choice([0.0, 1.0, 1.5]))
+    inp = {"count": count, "nobs": nobs, "value": value, "alternative": alt, "prop_var": prop_var}
+
+    def go():
+        c = count[0] if len(count) == 1 else np.array(count)
+        n = nobs[0] if len(nobs) == 1 and len(count) == 1 else np.array(nobs)
+        z, p = sp.proportions_ztest(c, n, value=value, alternative=alt,
+                                    prop_var=False if prop_var is None else prop_var)
+        return {"statistic": np.asarray(z), "pvalue": np.asarray(p)}
+
+    expected, err = run_sm(go)
+    nobs_all = nobs * len(count) if len(nobs) == 1 else nobs
+    divergence = None
+    pooled = sum(count) / sum(nobs_all)
+    if prop_var is not None and not (0.0 < prop_var < 1.0):
+        divergence = "prop_var outside (0, 1) is rejected (documented)"
+    elif prop_var is None and pooled in (0.0, 1.0):
+        divergence = "a variance of zero (pooled proportion 0 or 1) is rejected (documented)"
+    return {"kind": f"proportions_ztest-{'two' if two else 'one'}-{alt}", "input": inp, "expected": expected,
+            "sm_error": err, "meta": {}, "divergence": divergence}
+
 
 MODELS = {
     "durbin_watson": lambda rng, i: build_simple(rng, i, "durbin_watson"),
@@ -291,6 +431,8 @@ MODELS = {
     "omni_normtest": lambda rng, i: build_simple(rng, i, "omni_normtest"),
     "ttest_ind": build_ttest,
     "ztest": build_ztest,
+    "proportion_confint": build_proportion_confint,
+    "proportions_ztest": build_proportions_ztest,
     "het_breuschpagan": lambda rng, i: build_het(rng, i, "het_breuschpagan"),
     "het_white": lambda rng, i: build_het(rng, i, "het_white"),
     "vif": build_vif,
