@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::results_at`, `Sarimax::fit` and `Arima::fit` returned an error where a lag polynomial
+  has a root on the unit circle, although the log-likelihood is finite there (#69, a follow-up of
+  #45): the complex step of the OPG scores moves the roots past the circle, where the stationary
+  initialization is not defined. They now return the results, which match statsmodels' (the
+  log-likelihood, the residuals and the forecasts, within the precision of statsmodels' own
+  initialization there), with `NaN` for `cov_params`, `bse`, `zvalues`, `pvalues` and the bounds
+  of `conf_int`. statsmodels returns finite standard errors at such points, but they are noise
+  (they move by a factor of 100 or more when the step of its scores is multiplied by 0.1 or 10).
 - `Sarimax::fit` (and `Arima::fit`) could end at a worse point than statsmodels when the
   likelihood has a maximum near the stationarity or invertibility boundary: on one SARIMAX
   (2,0,2)x(1,1,0,12) series it ran to the boundary where the AR and MA factors cancel and

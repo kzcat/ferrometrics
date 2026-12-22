@@ -304,10 +304,25 @@ pub struct Sarimax {
 /// `cov_type="opg"` (outer product of complex-step scores).
 ///
 /// `llf`, the information criteria, `params`, `sigma2`, `scale`,
-/// `fittedvalues` and `llf_obs` are finite. Three kinds of `NaN` remain, as
-/// in statsmodels: `resid` at missing observations; and `bse`, `zvalues`
-/// and `pvalues` of a parameter whose OPG covariance diagonal is not
-/// positive (a flat or unidentified likelihood, e.g. a redundant AR/MA pair).
+/// `fittedvalues` and `llf_obs` are finite. Three kinds of `NaN` remain.
+/// Two are as in statsmodels: `resid` at missing observations; and `bse`,
+/// `zvalues` and `pvalues` of a parameter whose OPG covariance diagonal is
+/// not positive (a flat or unidentified likelihood, e.g. a redundant AR/MA
+/// pair).
+///
+/// The third is where ferrometrics gives `NaN` and statsmodels does not:
+/// at parameters where a lag polynomial has a root on the unit circle (the
+/// cases measured are 1e-12 to 2e-7 from it), the complex step of the scores moves the roots past
+/// the circle, where the stationary initialization is not defined, so
+/// `cov_params`, `bse`, `zvalues` and `pvalues` are all `NaN` (and the
+/// bounds of [`SarimaxResults::conf_int`]). statsmodels returns finite
+/// standard errors there with its direct Lyapunov solver, but they are
+/// noise: at the end point of issue #45 they change by a factor of 100 or
+/// more when the step of the scores is multiplied by 0.1 or 10 (the
+/// fixture `tsa_diff_sarimax_unit_root` records it). Everything else,
+/// including the log-likelihood, residuals and forecasts, is returned and
+/// matches statsmodels. statsmodels itself sets `cov_params` to `NaN` when
+/// its covariance raises `LinAlgError`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SarimaxResults {
@@ -1330,7 +1345,8 @@ impl Sarimax {
     /// Errors when the sample is too short for the burn-in
     /// ([`Sarimax::loglikelihood_burn`], which is the whole state vector
     /// when `enforce_stationarity` is off) or when the likelihood is not
-    /// finite at the optimum.
+    /// finite at the optimum. An optimum with a root on the unit circle is
+    /// returned, with `NaN` standard errors (see [`SarimaxResults`]).
     pub fn fit(&self) -> Result<SarimaxResults> {
         self.check_estimable(2)?;
         self.fit_from(&self.start_params()?)
@@ -1413,11 +1429,69 @@ impl Sarimax {
     ///
     /// Errors as [`Sarimax::loglikeobs`], and additionally when fewer than
     /// two periods remain after the burn-in (`nobs_effective < 2`, where
-    /// `hqic` would be `-inf`).
+    /// `hqic` would be `-inf`). It does not fail where only the OPG
+    /// covariance cannot be computed (a root of a lag polynomial on the unit
+    /// circle): the covariance, `bse`, `zvalues` and `pvalues` are `NaN`
+    /// there, see [`SarimaxResults`].
     pub fn results_at(&self, params: &[f64]) -> Result<SarimaxResults> {
         self.check_params(params)?;
         self.check_estimable(2)?;
         self.results_at_unchecked(params)
+    }
+
+    /// OPG covariance matrix, standard errors, z-values and p-values at
+    /// `params`. Where the complex-step scores cannot be computed or are not
+    /// finite, all four are `NaN`, as statsmodels' `MLEResults` sets
+    /// `cov_params` to `NaN` when the covariance raises `LinAlgError`.
+    ///
+    /// This happens at a point with a lag polynomial root on the unit
+    /// circle: the complex step moves the roots past it, and the stationary
+    /// initialization (an analytic function of the parameters with a
+    /// singularity there) is not defined on the step. statsmodels, whose
+    /// Lyapunov solver is a direct one, returns finite numbers there, but
+    /// they are noise: they move by orders of magnitude when the step is
+    /// scaled by 0.1 or 10, and so do central differences of the real-arithmetic
+    /// likelihood.
+    fn opg_inference(
+        &self,
+        params: &[f64],
+    ) -> (DMatrix<f64>, DVector<f64>, DVector<f64>, DVector<f64>) {
+        let k = params.len();
+        let nan_all = || {
+            (
+                DMatrix::from_element(k, k, f64::NAN),
+                DVector::from_element(k, f64::NAN),
+                DVector::from_element(k, f64::NAN),
+                DVector::from_element(k, f64::NAN),
+            )
+        };
+        // A model without parameters (concentrated scale, no ARMA terms)
+        // has an empty covariance matrix.
+        let cov_params = if k == 0 {
+            DMatrix::zeros(0, 0)
+        } else {
+            let Ok(scores) = self.score_obs_unchecked(params) else {
+                return nan_all();
+            };
+            let info = scores.transpose() * &scores;
+            if info.iter().any(|v| !v.is_finite()) {
+                return nan_all();
+            }
+            let Ok(svd) = crate::linalg::svd(&info) else {
+                return nan_all();
+            };
+            let tol = 1e-15 * svd.singular_values.max();
+            match svd.pseudo_inverse(tol) {
+                Ok(c) if c.iter().all(|v| v.is_finite()) => c,
+                _ => return nan_all(),
+            }
+        };
+        let bse = cov_params.diagonal().map(f64::sqrt);
+        let pvec = DVector::from_column_slice(params);
+        let zvalues = pvec.component_div(&bse);
+        let norm = Normal::new(0.0, 1.0).expect("standard normal");
+        let pvalues = zvalues.map(|z| 2.0 * norm.cdf(-z.abs()));
+        (cov_params, bse, zvalues, pvalues)
     }
 
     /// [`Sarimax::results_at`] without parameter validation: the optimizer's
@@ -1433,29 +1507,8 @@ impl Sarimax {
             return Err(non_finite_llf());
         }
 
-        let scores = self.score_obs_unchecked(params)?;
-        let info = scores.transpose() * &scores;
-        if info.iter().any(|v| !v.is_finite()) {
-            return Err(non_finite_llf());
-        }
-        // A model without parameters (concentrated scale, no ARMA terms)
-        // has an empty covariance matrix.
-        let cov_params = if k == 0 {
-            DMatrix::zeros(0, 0)
-        } else {
-            let svd = crate::linalg::svd(&info)?;
-            let tol = 1e-15 * svd.singular_values.max();
-            svd.pseudo_inverse(tol)
-                .map_err(|e| Error::LinAlg(e.to_string()))?
-        };
-        if cov_params.iter().any(|v| !v.is_finite()) {
-            return Err(non_finite_llf());
-        }
-        let bse = cov_params.diagonal().map(f64::sqrt);
+        let (cov_params, bse, zvalues, pvalues) = self.opg_inference(params);
         let pvec = DVector::from_column_slice(params);
-        let zvalues = pvec.component_div(&bse);
-        let norm = Normal::new(0.0, 1.0).expect("standard normal");
-        let pvalues = zvalues.map(|z| 2.0 * norm.cdf(-z.abs()));
 
         let nobs_effective = n - burn;
         let ne = nobs_effective as f64;
