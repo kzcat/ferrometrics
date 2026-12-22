@@ -254,7 +254,9 @@ fn log_logistic(z: f64) -> f64 {
 /// call after it cannot move (its gradient `y - Lambda(c)` is not the gradient of the
 /// objective `sum(ln Lambda(q c))`, `q = 2y - 1`, once `y` is fractional). So `llnull`
 /// is the maximum over `c` of that objective, to the precision of Nelder-Mead
-/// (`xtol=ftol=1e-4`; measured at most 2e-9 below the maximum on the parity fixtures).
+/// (`xtol=ftol=1e-4`): statsmodels' `llnull` was below the maximum by a relative
+/// 1.3e-10 at most in a sweep of 386 random responses (6 to 1000 observations), and by
+/// 1.7e-9 (absolute) at most on the parity fixtures. `llr` inherits twice that absolute error.
 /// The objective is concave in `c`, with derivative `sum(q Lambda(-q c))`.
 ///
 /// When all `q` are `>= 0` (or all `<= 0`) there is no finite maximum. Nelder-Mead then

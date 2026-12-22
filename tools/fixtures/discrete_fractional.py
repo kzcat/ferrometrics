@@ -61,3 +61,22 @@ def cases():
     x8 = sm.add_constant(np.arange(8.0))
     y_ge = [0.5, 0.75, 0.5, 0.9, 1.0, 0.6, 0.95, 0.8]
     yield fractional_case("logit_fractional_no_null_maximum", y_ge, x8)
+
+    yield from probit_rejection_cases()
+
+
+def probit_rejection_cases():
+    """Probit(y, X) with a fractional y: the exception statsmodels raises (issue #53)."""
+    x = sm.add_constant(np.arange(6.0))
+    for name, y in [
+        ("probit_fractional_rejected_issue", [0.0, 0.25, 0.5, 1.0, 0.25, 0.0]),
+        ("probit_fractional_rejected_half", [0.0, 0.0, 0.5, 1.0, 1.0, 0.0]),
+        ("probit_fractional_rejected_near_one", [0.0, 0.0, 1.0, 0.999, 1.0, 0.0]),
+    ]:
+        try:
+            sm.Probit(np.asarray(y, float), x)
+        except Exception as e:  # noqa: BLE001 - the type and message are the reference
+            err = {"type": type(e).__name__, "message": str(e)}
+        else:
+            raise AssertionError(f"{name}: statsmodels accepted the response")
+        yield name, {"model": "probit", "y": y, "x": x.tolist(), "error": err}

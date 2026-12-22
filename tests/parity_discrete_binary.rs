@@ -178,3 +178,37 @@ fn rejects_response_outside_unit_interval() {
     let x = DMatrix::from_element(3, 1, 1.0);
     assert!(Logit::new(DVector::from_vec(vec![0.0, 1.0, 2.0]), x).is_err());
 }
+
+#[test]
+fn probit_rejects_fractional_response_like_statsmodels() {
+    #[derive(Deserialize)]
+    struct Rejected {
+        y: Vec<f64>,
+        x: Vec<Vec<f64>>,
+        error: Message,
+    }
+    #[derive(Deserialize)]
+    struct Message {
+        #[serde(rename = "type")]
+        kind: String,
+        message: String,
+    }
+    for name in [
+        "probit_fractional_rejected_issue",
+        "probit_fractional_rejected_half",
+        "probit_fractional_rejected_near_one",
+    ] {
+        let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        let f: Rejected = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(f.error.kind, "ValueError", "{name}");
+        let x = DMatrix::from_row_iterator(f.x.len(), f.x[0].len(), f.x.iter().flatten().copied());
+        let err = Probit::new(DVector::from_vec(f.y.clone()), x.clone()).unwrap_err();
+        assert!(
+            err.to_string().contains(&f.error.message),
+            "{name}: got {err}, statsmodels says {}",
+            f.error.message
+        );
+        // The same response is fine for Logit.
+        assert!(Logit::new(DVector::from_vec(f.y), x).is_ok(), "{name}");
+    }
+}

@@ -110,6 +110,30 @@ fn fractional_response_without_null_model_is_rejected() {
 }
 
 #[test]
+fn fractional_responses_at_the_edges_of_the_unit_interval() {
+    // Responses next to 0 and 1 and values with q = 2y - 1 near zero must give finite
+    // statistics or an `Err`, never NaN or a hang.
+    let (_, x) = data();
+    let y = DVector::from_vec(vec![
+        1e-300,
+        0.5,
+        0.5 + 1e-15,
+        1.0 - 1e-16,
+        0.0,
+        1.0,
+        0.5 - 1e-15,
+        0.3,
+        0.7,
+        1e-12,
+        1.0,
+        0.0,
+    ]);
+    if let Ok(r) = Logit::new(y, x).and_then(|m| m.fit()) {
+        assert!(r.llnull.is_finite() && r.llr.is_finite() && r.prsquared.is_finite());
+    }
+}
+
+#[test]
 fn constant_response_is_rejected() {
     // statsmodels fits this without converging and reports prsquared = inf.
     let (_, x) = data();
