@@ -679,3 +679,31 @@ fn odd_names_and_long_strings() {
         .is_err()
     );
 }
+
+/// An integer literal that does not fit in 64 bits cannot name a level of an
+/// integer column. It used to saturate to `i64::MAX` and silently name that level.
+#[test]
+fn integer_literals_beyond_64_bits_are_errors() {
+    let df = DataFrame::from_columns([("g", Column::int([i64::MAX, i64::MAX - 1, 1]))]).unwrap();
+    for formula in [
+        "C(g, Treatment(reference=9223372036854775808))",
+        "C(g, Sum(omit=9223372036854775808))",
+        "C(g, levels=[1, 9223372036854775808])",
+        "C(g, Treatment(reference=-9223372036854775809))",
+        "C(g, Treatment(reference=1000000000000000000000000000000000000000))",
+    ] {
+        assert!(is_formula_err(dmatrix(formula, &df)), "{formula}");
+    }
+    // `i64::MIN` itself is a valid literal although its digits alone are not.
+    let df = DataFrame::from_columns([("g", Column::int([i64::MIN, 0, 7]))]).unwrap();
+    let d = dmatrix("C(g, Treatment(reference=-9223372036854775808))", &df).unwrap();
+    assert_eq!(d.x.ncols(), 3);
+    // The reference is the lowest level, so the dummies are 0 for it and the others.
+    let dummies: Vec<f64> =
+        d.x.column(1)
+            .iter()
+            .chain(d.x.column(2).iter())
+            .copied()
+            .collect();
+    assert_eq!(dummies, [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+}

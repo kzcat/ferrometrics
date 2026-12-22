@@ -37,6 +37,15 @@ impl Lit {
         }
     }
 
+    /// The value as a level number, for literals that compare equal to numbers.
+    pub(crate) fn num(&self) -> Option<Num> {
+        match self {
+            Lit::Int(i) => Some(Num::Int(*i)),
+            Lit::Float(v) => Some(Num::Float(*v)),
+            _ => None,
+        }
+    }
+
     /// The numeric value, for literals that compare equal to numbers.
     pub(crate) fn number(&self) -> Option<f64> {
         match self {
@@ -55,13 +64,35 @@ impl Lit {
     }
 }
 
+/// The value of a numeric level. Integers stay integers because Python compares
+/// an `int` with a `float` exactly, and `f64` cannot hold every `i64`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Num {
+    Int(i64),
+    Float(f64),
+}
+
+impl Num {
+    /// Python `==` between two numbers: exact, without rounding an `int` to a float.
+    pub(crate) fn same(self, other: Num) -> bool {
+        match (self, other) {
+            (Num::Int(a), Num::Int(b)) => a == b,
+            (Num::Float(a), Num::Float(b)) => a == b,
+            (Num::Int(i), Num::Float(f)) | (Num::Float(f), Num::Int(i)) => {
+                // 2^63 is the first float above `i64::MAX`.
+                f.fract() == 0.0 && (-(2f64.powi(63))..2f64.powi(63)).contains(&f) && f as i64 == i
+            }
+        }
+    }
+}
+
 /// The levels of a categorical factor: display labels, plus the numeric values
 /// when the factor was made from numbers (so that `Treatment(2)` can name a
 /// level by value, as Python's `2 in levels` does).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Levels<'a> {
     pub labels: &'a [String],
-    pub nums: Option<&'a [f64]>,
+    pub nums: Option<&'a [Num]>,
 }
 
 impl Levels<'_> {
@@ -74,8 +105,8 @@ impl Levels<'_> {
         match (lit, self.nums) {
             (Lit::Str(s), None) => self.labels[i] == *s,
             (Lit::Bool(b), None) => self.labels[i] == if *b { "True" } else { "False" },
-            (Lit::Bool(b), Some(n)) => n[i] == f64::from(u8::from(*b)),
-            (Lit::Int(_) | Lit::Float(_), Some(n)) => lit.number() == Some(n[i]),
+            (Lit::Bool(b), Some(n)) => n[i].same(Num::Int(i64::from(*b))),
+            (Lit::Int(_) | Lit::Float(_), Some(n)) => lit.num().is_some_and(|l| l.same(n[i])),
             _ => false,
         }
     }
@@ -351,6 +382,23 @@ mod tests {
     }
 
     #[test]
+    fn int_and_float_levels_compare_exactly() {
+        let two63 = 2f64.powi(63);
+        // -2^63 is both an i64 and an f64; 2^63 is only an f64.
+        assert!(Num::Int(i64::MIN).same(Num::Float(-two63)));
+        assert!(Num::Float(-two63).same(Num::Int(i64::MIN)));
+        assert!(!Num::Int(i64::MAX).same(Num::Float(two63)));
+        assert!(!Num::Int(i64::MIN).same(Num::Float(-two63 * 2.0)));
+        // 2^53 + 1 has no f64 of its own.
+        let a = 1_i64 << 53;
+        assert!(Num::Int(a).same(Num::Float(a as f64)));
+        assert!(!Num::Int(a + 1).same(Num::Float(a as f64)));
+        assert!(!Num::Int(1).same(Num::Float(f64::NAN)));
+        assert!(!Num::Int(1).same(Num::Float(f64::INFINITY)));
+        assert!(!Num::Int(1).same(Num::Float(1.5)));
+    }
+
+    #[test]
     fn level_references() {
         let l = lv(&["a", "b", "c"]);
         let lev = Levels {
@@ -361,7 +409,7 @@ mod tests {
         assert_eq!(lev.get_level(&Lit::Int(-1)).unwrap(), 2);
         assert!(lev.get_level(&Lit::Int(3)).is_err());
         assert!(lev.get_level(&Lit::Str("z".into())).is_err());
-        let nums = [2.0, 1.0, 0.0];
+        let nums = [Num::Float(2.0), Num::Float(1.0), Num::Int(0)];
         let l = lv(&["2", "1", "0"]);
         let lev = Levels {
             labels: &l,
