@@ -70,6 +70,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `multipletests`: the methods `fdr_tsbh` (alias `fdr_2sbh`), `fdr_tsbky` (`fdr_2sbky`,
+  `fdr_twostage`) and `fdr_gbs`, so that it covers every `method` of statsmodels. They are the new
+  variants `MultiTestMethod::FdrTsbh`, `FdrTsbky` and `FdrGbs`, which `MultiTestMethod::from_str`
+  now parses instead of returning a "not implemented" error. The two-stage methods run the
+  default `maxiter=1` of statsmodels in `multipletests`; the new `multipletests_with_maxiter`
+  takes `maxiter` (0 a single stage, -1 full iteration, any other integer accepted as in
+  statsmodels) and keeps the signature of `multipletests`. The corrected p-values of the
+  two-stage methods depend on `alpha`. The results match statsmodels 0.14.6 on 22 new fixtures
+  and in the `multipletests` differential model (#63).
 - `stats::proportion`: `proportion_confint` with the six methods of statsmodels (`normal`,
   `agresti_coull`, `beta`, `wilson`, `jeffreys` and `binom_test`, as `ConfintMethod`) and
   `proportions_ztest` for one and two samples (`value`, `alternative`, `prop_var`). The
@@ -93,8 +102,7 @@ All notable changes to this project are documented here. The format follows
   `MultiTestResult` (`reject`, `pvals_corrected`, `alphac_sidak`, `alphac_bonf`). Where
   statsmodels computes with invalid input, this is an `Err`: an empty vector, a p-value that
   is NaN or outside [0, 1], an `alpha` outside (0, 1), and `is_sorted = true` for p-values that
-  are not in ascending order. The two-stage methods and `fdr_gbs` are not implemented yet
-  ([#63](https://github.com/kzcat/ferrometrics/issues/63)) (#38).
+  are not in ascending order. The two-stage methods and `fdr_gbs` follow in #63 (#38).
 - `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
   `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
   results types in the new `stats::contrast` module (`TTestResults`,
