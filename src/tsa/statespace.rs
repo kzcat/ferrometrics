@@ -287,9 +287,10 @@ pub(crate) fn kalman_filter<T: Scalar>(
                 ssm.transition_cov(&pf)
             }
         };
-        // Only an observed step can show convergence: a missing step leaves the
-        // covariance unchanged whenever it is already at the unconditional value
-        // (stationary start), which is not the fixed point of the update.
+        // Only an observed step can show convergence. A missing step skips the
+        // measurement update, so on a stationary start it leaves the covariance at
+        // the unconditional value, which is not the fixed point of the filter
+        // recursion on observed steps.
         if time_invariant && converged.is_none() && !missing && t >= 1 {
             let mut ss = T::from_f64(0.0);
             for (x, y) in p.iter().zip(&p_next) {

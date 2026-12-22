@@ -39,7 +39,7 @@ def series(name):
     y, *_ = SPECS[name]
     if y is not None:
         return np.array(y, float)
-    rng = np.random.default_rng(49 + len(name))
+    rng = np.random.default_rng(4900 + list(SPECS).index(name))
     y = rng.normal(size=40) + 0.5
     y[: LEADING[name]] = np.nan
     for i in GAPS.get(name, []):
