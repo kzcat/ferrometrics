@@ -174,8 +174,8 @@ def robust_ref_spread(fit, n, k, bse, cov):
 
 def params_ref_spread(fit, n, params):
     """How far statsmodels' own parameters move when the rows are presented in another order (the
-    reversed order and the six fixed random permutations of `robust_ref_spread`; the GLM
-    parameters do not depend on the row order). Returns `(spread, None)` with the absolute range
+    reversed order and the six fixed random permutations of `robust_ref_spread`; the exact fit
+    does not depend on the row order, statsmodels' floating-point IRLS can). Returns `(spread, None)` with the absolute range
     `max - min` of each parameter over the eight runs, or `(None, reason)` when a run raises or
     gives a non-finite parameter (the key is then left out of `meta`, and the harness compares as
     strictly as before).
@@ -380,7 +380,9 @@ def build_glm(rng, index):
             meta["boundary"] = True
         if name != "binomial" and lname == "cloglog" and 1 - mu_hat.max() < CLOGLOG_NEAR_ONE:
             # a link whose mean is below 1 for a family whose mean is not, fitted at mu -> 1
-            # (`1 - mu` is 0 when mu rounds to 1): findings/README.md (j)
+            # (`1 - mu` is 0 when mu rounds to 1; the binomial is gray there by the rule above).
+            # Seven extra fits for the 58 of 12,000 cases of seeds 301-312 that get here.
+            # findings/README.md (j)
             spread, why = params_ref_spread(fit, n, np.asarray(expected["params"], float))
             if spread is not None:
                 meta["params_ref_spread"] = spread

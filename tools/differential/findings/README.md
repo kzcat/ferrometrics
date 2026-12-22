@@ -390,7 +390,7 @@ standard draw (`nobs` up to 1e6) a limit below 1e-4 is rare (count 1 to 2 and a 
 
 [Issue #71](https://github.com/kzcat/ferrometrics/issues/71), from the local run of glm seeds 301-312
 in (h). Negative binomial (alpha 0.84) / cloglog / HAC, seed 304 index 448: an intercept and
-`y = (0, 2, 1)`. ferrometrics' `params[0]` was 4.299321, statsmodels' 4.292021 (1.7e-3 apart);
+`y = (0, 2, 1)`. ferrometrics' `params[0]` was 4.299321, statsmodels' 4.292021 (7.3e-3 apart, 1.7e-3 relative);
 both report convergence after 3 iterations, and every other field agrees (`df_resid` is 2, so the
 covariance fields are not compared).
 
@@ -420,17 +420,18 @@ covariance fields are not compared).
   `g'(mu) = 1 / (d |ln d|)` at `1 - mu = d`, 4e8 at `d = 1e-10`), the generator records
   `params_ref_spread`, the absolute range of each statsmodels parameter over the case and the seven
   row orders of `robust_ref_spread` (the GLM parameters do not depend on the row order).
-  `tests/differential/genmod.rs` allows each parameter `REF_SPREAD_FACTOR` (10) times its spread,
-  absolute, and carries the same allowance through `b` into its t statistic, p-value and
-  confidence limits. Index 448: spread 1.36e-2, so 0.136 against the 7.3e-3 difference (3.2%
-  relative, still compared); index 210: 2.5e-15 and 3.1e-15, below the existing floor of 1e-8, so
-  nothing changes. Where the measurement fails, the comparison stays as strict as before.
+  `tests/differential/genmod.rs` allows each parameter `REF_SPREAD_FACTOR` (10, as for the other
+  spreads; a different arithmetic, such as ferrometrics', is not one of the eight orders) times its
+  spread, absolute; the t statistics, p-values and confidence limits keep their comparison.
+  Index 448: spread 1.36e-2, the difference 7.3e-3 is 0.54 times it; index 210: 2.5e-15 and
+  3.1e-15, below the existing floor of 1e-8, so nothing changes. Both are kept as regression
+  lines. Where the measurement fails, the comparison stays as strict as before.
 * Over the 12,000 glm cases of seeds 301-312: 108 are a non-binomial family with the cloglog link,
-  102 with statsmodels results, 58 of these 102 with `1 - max(mu)` below 1e-10 (57 at 0 or at the
+  102 with statsmodels results (statsmodels raised in the other 6), 58 of these 102 with `1 - max(mu)` below 1e-10 (57 at 0 or at the
   clip, one at 4.3e-11), and 56 of the 58 gray already (diverging or chaotic IRLS paths). The two
   others are index 448 and seed 312 index 210. A local run of seeds 304 and 312 with the new
-  generator has no mismatch (seed 304: 808 pass, was 807 and one mismatch). Index 448 is kept as
-  the third line of `tests/differential/regressions/glm.jsonl`.
+  generator has no mismatch (seed 304: 808 pass, was 807 and one mismatch). Index 448 and seed 312
+  index 210 are the third and fourth lines of `tests/differential/regressions/glm.jsonl`.
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
