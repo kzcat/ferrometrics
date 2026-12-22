@@ -2,6 +2,7 @@
 
 use ferrometrics::Error;
 use ferrometrics::discrete::{BinaryResults, Logit, Probit};
+use ferrometrics::stats::contrast::WaldOptions;
 use ferrometrics::tools::add_constant;
 use nalgebra::{DMatrix, DVector};
 
@@ -166,5 +167,125 @@ fn perfect_separation_is_flagged() {
         assert!(r.perfect_separation);
         assert!(!r.converged);
         assert!(r.params.iter().all(|p| p.is_finite()));
+    }
+}
+
+fn rows(r: &[&[f64]]) -> DMatrix<f64> {
+    DMatrix::from_row_iterator(
+        r.len(),
+        r[0].len(),
+        r.iter().flat_map(|row| row.iter().copied()),
+    )
+}
+
+fn fitted_both() -> Vec<BinaryResults> {
+    let (y, x) = data();
+    fit_both(y, x).into_iter().map(|r| r.unwrap()).collect()
+}
+
+#[test]
+fn hypothesis_tests_reject_invalid_restrictions() {
+    for res in fitted_both() {
+        let ok = rows(&[&[0.0, 1.0]]);
+        let wide = rows(&[&[0.0, 1.0, 0.0]]);
+        let narrow = DMatrix::from_row_slice(1, 1, &[1.0]);
+        let none = DMatrix::<f64>::zeros(0, 2);
+        let nan_r = rows(&[&[0.0, f64::NAN]]);
+        let inf_r = rows(&[&[f64::INFINITY, 1.0]]);
+        assert!(res.t_test(&ok, None, None).is_ok());
+        assert!(res.f_test(&ok, None).is_ok());
+        assert!(res.wald_test(&ok, None, None).is_ok());
+        for r in [&wide, &narrow, &none, &nan_r, &inf_r] {
+            assert!(res.t_test(r, None, None).is_err());
+            assert!(res.f_test(r, None).is_err());
+            assert!(res.wald_test(r, None, None).is_err());
+            assert!(res.wald_test(r, None, Some(true)).is_err());
+        }
+        // q must have one entry per restriction and be finite.
+        for q in [
+            DVector::from_vec(vec![0.0, 0.0]),
+            DVector::zeros(0),
+            DVector::from_vec(vec![f64::NAN]),
+            DVector::from_vec(vec![f64::INFINITY]),
+        ] {
+            assert!(res.t_test(&ok, Some(&q), None).is_err());
+            assert!(res.f_test(&ok, Some(&q)).is_err());
+            assert!(res.wald_test(&ok, Some(&q), None).is_err());
+        }
+        // Linearly dependent restrictions are an error for the joint tests (#76).
+        let dup = rows(&[&[0.0, 1.0], &[0.0, 2.0]]);
+        assert!(res.f_test(&dup, None).is_err());
+        assert!(res.wald_test(&dup, None, None).is_err());
+        assert!(res.t_test(&dup, None, None).is_ok());
+    }
+}
+
+#[test]
+fn hypothesis_tests_reject_invalid_options() {
+    for res in fitted_both() {
+        let r2 = rows(&[&[1.0, 0.0], &[0.0, 1.0]]);
+        let r1 = rows(&[&[0.0, 1.0]]);
+        let good = res.cov_params.clone();
+        // cov_p: the wrong size, NaN and infinity.
+        let small = DMatrix::identity(1, 1);
+        let big = DMatrix::identity(3, 3);
+        let nan = DMatrix::from_element(2, 2, f64::NAN);
+        let inf = DMatrix::from_element(2, 2, f64::INFINITY);
+        for c in [&small, &big, &nan, &inf, &DMatrix::<f64>::zeros(0, 0)] {
+            assert!(res.t_test_with(&r1, None, None, Some(c)).is_err());
+            assert!(res.f_test_with(&r2, None, Some(c), None).is_err());
+            let o = WaldOptions::new().cov_p(c.clone());
+            assert!(res.wald_test_with(&r2, None, None, &o).is_err());
+        }
+        assert!(res.t_test_with(&r1, None, None, Some(&good)).is_ok());
+        // invcov: one row and column per restriction, finite.
+        for c in [
+            DMatrix::identity(1, 1),
+            DMatrix::identity(3, 3),
+            DMatrix::from_element(2, 2, f64::NAN),
+            DMatrix::from_element(2, 2, f64::INFINITY),
+            DMatrix::<f64>::zeros(2, 3),
+        ] {
+            assert!(res.f_test_with(&r2, None, None, Some(&c)).is_err());
+            let o = WaldOptions::new().invcov(c);
+            assert!(res.wald_test_with(&r2, None, None, &o).is_err());
+        }
+        let o = WaldOptions::new().invcov(DMatrix::identity(2, 2));
+        assert!(res.wald_test_with(&r2, None, None, &o).is_ok());
+        // cov_p and invcov together, and a zero df_constraints.
+        let both = WaldOptions::new()
+            .cov_p(good.clone())
+            .invcov(DMatrix::identity(2, 2));
+        assert!(res.wald_test_with(&r2, None, None, &both).is_err());
+        assert!(
+            res.f_test_with(&r2, None, Some(&good), Some(&DMatrix::identity(2, 2)))
+                .is_err()
+        );
+        assert!(
+            res.wald_test_with(&r2, None, None, &WaldOptions::new().df_constraints(0))
+                .is_err()
+        );
+        assert!(
+            res.wald_test_with(&r2, None, None, &WaldOptions::new().df_constraints(1))
+                .is_ok()
+        );
+    }
+}
+
+/// A covariance that is not positive definite is the caller's choice (statsmodels accepts it):
+/// the statistic is negative and the p-value 1, with no panic.
+#[test]
+fn hypothesis_tests_accept_indefinite_covariance() {
+    for res in fitted_both() {
+        let r = rows(&[&[1.0, 0.0], &[0.0, 1.0]]);
+        let neg = -DMatrix::<f64>::identity(2, 2);
+        let o = WaldOptions::new().cov_p(neg.clone());
+        for use_f in [Some(false), Some(true)] {
+            let w = res.wald_test_with(&r, None, use_f, &o).unwrap();
+            assert!(w.statistic < 0.0);
+            assert_eq!(w.pvalue, 1.0);
+        }
+        let t = res.t_test_with(&r, None, None, Some(&neg)).unwrap();
+        assert!(t.sd.iter().all(|v| v.is_nan()));
     }
 }

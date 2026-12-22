@@ -79,6 +79,18 @@ All notable changes to this project are documented here. The format follows
   statsmodels) and keeps the signature of `multipletests`. The corrected p-values of the
   two-stage methods depend on `alpha`. The results match statsmodels 0.14.6 on 22 new fixtures
   and in the `multipletests` differential model (#63).
+- `t_test`, `f_test` and `wald_test` on `BinaryResults` (Logit and Probit), in the matrix form of
+  statsmodels. Like statsmodels they use the normal and chi-squared distributions by default
+  (`use_t` is false) and `df_resid` for the t and F forms. New `t_test_with`, `f_test_with` and
+  `wald_test_with` on `RegressionResults`, `GlmResults` and `BinaryResults` take the options
+  `cov_p` (an alternative covariance of the parameters), `invcov` (the inverse covariance of the
+  restrictions) and `df_constraints` (`stats::contrast::WaldOptions`); `scalar` has no
+  counterpart, the statistic is always a number. A non-finite `cov_p` or `invcov`, a wrong shape,
+  `cov_p` together with `invcov` and `df_constraints = 0` are errors. Constraint strings, a
+  restriction matrix with dependent rows, `wald_test_terms` and `t_test_pairwise` are tracked in
+  [#75](https://github.com/kzcat/ferrometrics/issues/75),
+  [#76](https://github.com/kzcat/ferrometrics/issues/76) and
+  [#77](https://github.com/kzcat/ferrometrics/issues/77) (#43).
 - `stats::proportion`: `proportion_confint` with the six methods of statsmodels (`normal`,
   `agresti_coull`, `beta`, `wilson`, `jeffreys` and `binom_test`, as `ConfintMethod`) and
   `proportions_ztest` for one and two samples (`value`, `alternative`, `prop_var`). The
@@ -108,8 +120,9 @@ All notable changes to this project are documented here. The format follows
   results types in the new `stats::contrast` module (`TTestResults`,
   `WaldTestResults`). They use the covariance of the results, so a robust `cov_type`
   chosen at fit time applies. A restriction matrix with linearly dependent rows is an
-  error, where statsmodels lowers the degrees of freedom. Constraint strings, Logit and
-  Probit, and `cov_p` are not supported yet ([#43](https://github.com/kzcat/ferrometrics/issues/43)).
+  error, where statsmodels lowers the degrees of freedom
+  ([#76](https://github.com/kzcat/ferrometrics/issues/76)). Constraint strings are not
+  supported yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)).
 - A browser demo at <https://kzcat.github.io/ferrometrics/>: fit a model with
   ferrometrics compiled to WebAssembly and compare every number with statsmodels
   running in Pyodide. The code is in `demo/` (a separate crate, not part of the
