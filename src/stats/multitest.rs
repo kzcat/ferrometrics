@@ -13,9 +13,12 @@
 //! | `Hommel` | `hommel` (`ho`) | closed method based on Simes tests |
 //! | `FdrBh` | `fdr_bh` (`fdr_i`, `fdr_p`, `fdri`, `fdrp`) | Benjamini-Hochberg |
 //! | `FdrBy` | `fdr_by` (`fdr_n`, `fdr_c`, `fdrn`, `fdrcorr`) | Benjamini-Yekutieli |
+//! | `FdrTsbh` | `fdr_tsbh` (`fdr_2sbh`) | two-stage Benjamini-Hochberg |
+//! | `FdrTsbky` | `fdr_tsbky` (`fdr_2sbky`, `fdr_twostage`) | two-stage Benjamini-Krieger-Yekutieli |
+//! | `FdrGbs` | `fdr_gbs` | adaptive step-down of Gavrilov, Benjamini and Sarkar |
 //!
-//! The two-stage procedures (`fdr_tsbh`, `fdr_tsbky`) and `fdr_gbs` are not implemented;
-//! parsing their names gives an error.
+//! The two-stage methods take the `maxiter` argument of statsmodels' `multipletests` through
+//! [`multipletests_with_maxiter`]; [`multipletests`] uses its default, 1.
 
 use std::str::FromStr;
 
@@ -51,6 +54,21 @@ pub enum MultiTestMethod {
     /// `fdr_by`: Benjamini-Yekutieli false discovery rate (general or negatively
     /// correlated tests).
     FdrBy,
+    /// `fdr_tsbh`: two-stage Benjamini-Hochberg false discovery rate, as
+    /// `fdrcorrection_twostage(method="bh")`. The corrected p-values depend on `alpha`: the
+    /// decision is `pvals_corrected <= alpha`. [`multipletests`] runs one iteration of the second
+    /// stage, `maxiter=1` of statsmodels; [`multipletests_with_maxiter`] chooses it.
+    FdrTsbh,
+    /// `fdr_tsbky`: two-stage Benjamini-Krieger-Yekutieli false discovery rate, as
+    /// `fdrcorrection_twostage(method="bky")` (Definition 6 of the reference). The corrected
+    /// p-values depend on `alpha`: the decision is `pvals_corrected <= alpha`. `maxiter` is as
+    /// for [`MultiTestMethod::FdrTsbh`].
+    FdrTsbky,
+    /// `fdr_gbs`: the adaptive step-down procedure of Gavrilov, Benjamini and Sarkar (Annals of
+    /// Statistics, 2009), with high power and false discovery rate control for independent tests.
+    /// statsmodels notes that its p-values are derived from scratch and not verified against
+    /// another package.
+    FdrGbs,
 }
 
 impl FromStr for MultiTestMethod {
@@ -59,9 +77,9 @@ impl FromStr for MultiTestMethod {
     /// Parses a statsmodels method name or alias, ignoring letter case, as
     /// `method.lower()` does in `multipletests`.
     ///
-    /// Unknown names are an error, and so are the names of the two-stage methods
-    /// (`fdr_tsbh`, `fdr_2sbh`, `fdr_tsbky`, `fdr_2sbky`, `fdr_twostage`) and `fdr_gbs`, which
-    /// statsmodels accepts but this crate does not implement.
+    /// Unknown names are an error. The two-stage methods (`fdr_tsbh`, `fdr_2sbh`, `fdr_tsbky`,
+    /// `fdr_2sbky`, `fdr_twostage`) and `fdr_gbs` are accepted; `maxiter` is not part of the name,
+    /// see [`multipletests_with_maxiter`].
     fn from_str(s: &str) -> Result<Self> {
         Ok(match s.to_lowercase().as_str() {
             "b" | "bonf" | "bonferroni" => Self::Bonferroni,
@@ -72,15 +90,14 @@ impl FromStr for MultiTestMethod {
             "ho" | "hommel" => Self::Hommel,
             "fdr_bh" | "fdr_i" | "fdr_p" | "fdri" | "fdrp" => Self::FdrBh,
             "fdr_by" | "fdr_n" | "fdr_c" | "fdrn" | "fdrcorr" => Self::FdrBy,
-            "fdr_tsbh" | "fdr_2sbh" | "fdr_tsbky" | "fdr_2sbky" | "fdr_twostage" | "fdr_gbs" => {
-                return Err(Error::InvalidInput(format!(
-                    "method {s:?} is not implemented (the two-stage FDR methods and fdr_gbs)"
-                )));
-            }
+            "fdr_tsbh" | "fdr_2sbh" => Self::FdrTsbh,
+            "fdr_tsbky" | "fdr_2sbky" | "fdr_twostage" => Self::FdrTsbky,
+            "fdr_gbs" => Self::FdrGbs,
             _ => {
                 return Err(Error::InvalidInput(format!(
                     "method {s:?} not recognized (expected bonferroni, sidak, holm-sidak, holm, \
-                     simes-hochberg, hommel, fdr_bh or fdr_by, or an alias of statsmodels)"
+                     simes-hochberg, hommel, fdr_bh, fdr_by, fdr_tsbh, fdr_tsbky or fdr_gbs, or an \
+                     alias of statsmodels)"
                 )));
             }
         })
@@ -122,7 +139,10 @@ pub struct MultiTestResult {
 /// * `is_sorted` is `true` but `pvals` is not in ascending order (statsmodels returns numbers
 ///   that are no correction of anything).
 ///
-/// The two-stage methods are not implemented, see [`MultiTestMethod`].
+/// The two-stage methods run one iteration of the second stage here, the default `maxiter=1` of
+/// statsmodels; [`multipletests_with_maxiter`] takes another `maxiter`. Their `pvals_corrected`
+/// are specific to `alpha`, and `alphac_sidak` and `alphac_bonf` are the levels of the one-step
+/// methods, as for every method.
 ///
 /// A boundary case is decided by the same floating-point operations as in statsmodels, but the
 /// `Sidak` and `HolmSidak` thresholds use `powf`, whose last bit comes from the platform's C
@@ -153,6 +173,10 @@ pub struct MultiTestResult {
 /// let res = multipletests(&pvals, 0.05, method, false, false)?;
 /// assert_eq!(res.reject, [true, true, true, true, false]);
 ///
+/// // Python: multipletests(p, method="fdr_tsbky") -- two stages, maxiter=1
+/// let res = multipletests(&pvals, 0.05, MultiTestMethod::FdrTsbky, false, false)?;
+/// assert_eq!(res.reject, [true, true, true, true, false]);
+///
 /// // A p-value outside [0, 1] is an error.
 /// assert!(multipletests(&DVector::from_vec(vec![0.5, 1.5]), 0.05, method, false, false).is_err());
 /// # Ok(())
@@ -162,6 +186,53 @@ pub fn multipletests(
     pvals: &DVector<f64>,
     alpha: f64,
     method: MultiTestMethod,
+    is_sorted: bool,
+    returnsorted: bool,
+) -> Result<MultiTestResult> {
+    multipletests_with_maxiter(pvals, alpha, method, 1, is_sorted, returnsorted)
+}
+
+/// [`multipletests`] with the `maxiter` argument of statsmodels' `multipletests`, the maximum
+/// number of iterations of the two-stage methods ([`MultiTestMethod::FdrTsbh`] and
+/// [`MultiTestMethod::FdrTsbky`]); the other methods ignore it, as in statsmodels.
+///
+/// `maxiter = 1` (the default of [`multipletests`]) is the two-stage method, 0 a single stage
+/// with the prior fraction of true hypotheses of Benjamini and Hochberg or of Benjamini, Krieger
+/// and Yekutieli, and -1 full iteration: the second stage is repeated until the number of
+/// rejections stops changing, at most `pvals.len()` times. `maxiter` is an integer, so the
+/// non-integer values that statsmodels rejects with a `TypeError` cannot be passed; every integer
+/// is accepted, as in statsmodels, where a negative value other than -1 runs no iteration (like
+/// 0) and a value above `pvals.len()` is like -1.
+///
+/// When the iteration rejects every hypothesis, the estimated number of true hypotheses is 0
+/// and the level of the next stage is infinite (a division by zero, a warning in numpy);
+/// statsmodels then returns corrected p-values of 0, and so does this function.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::stats::multitest::{MultiTestMethod, multipletests_with_maxiter};
+/// use nalgebra::DVector;
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: reject, p_adj, _, _ = multipletests(p, alpha=0.05, method="fdr_tsbh", maxiter=-1)
+/// let pvals = DVector::from_vec(vec![
+///     0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205, 0.212, 0.216, 0.222, 0.25, 0.5,
+/// ]);
+/// let res = multipletests_with_maxiter(&pvals, 0.05, MultiTestMethod::FdrTsbh, -1, false, false)?;
+/// assert_eq!(res.reject.iter().filter(|&&r| r).count(), 2);
+/// assert!((res.pvals_corrected[0] - 0.011).abs() < 1e-12);
+/// // Python: multipletests(p, method="fdr_tsbh", maxiter=0): a single stage
+/// let res = multipletests_with_maxiter(&pvals, 0.05, MultiTestMethod::FdrTsbh, 0, false, false)?;
+/// assert_eq!(res.reject.iter().filter(|&&r| r).count(), 1);
+/// # Ok(())
+/// # }
+/// ```
+pub fn multipletests_with_maxiter(
+    pvals: &DVector<f64>,
+    alpha: f64,
+    method: MultiTestMethod,
+    maxiter: i64,
     is_sorted: bool,
     returnsorted: bool,
 ) -> Result<MultiTestResult> {
@@ -262,6 +333,20 @@ pub fn multipletests(
         }
         MultiTestMethod::FdrBh => fdr(&sorted, alpha, false),
         MultiTestMethod::FdrBy => fdr(&sorted, alpha, true),
+        MultiTestMethod::FdrTsbh => fdr_two_stage(&sorted, alpha, false, maxiter)?,
+        MultiTestMethod::FdrTsbky => fdr_two_stage(&sorted, alpha, true, maxiter)?,
+        MultiTestMethod::FdrGbs => {
+            // `q = (n + 1 - i) / i * p / (1 - p)`, made monotone as in statsmodels; p = 1 gives
+            // infinity (clipped to 1 below) and p = 0 gives 0.
+            let mut raw: Vec<f64> = sorted
+                .iter()
+                .enumerate()
+                .map(|(k, &p)| (nf + 1.0 - (k + 1) as f64) / (k + 1) as f64 * p / (1.0 - p))
+                .collect();
+            cummax(&mut raw);
+            reverse_cummin(&mut raw);
+            (raw.iter().map(|&v| v <= alpha).collect(), raw)
+        }
     };
     for v in &mut corrected {
         if *v > 1.0 {
@@ -348,7 +433,8 @@ fn hommel(p: &[f64]) -> Vec<f64> {
 }
 
 /// `fdrcorrection(pvals, alpha, method, is_sorted=True)` for sorted p-values; `negcorr`
-/// selects Benjamini-Yekutieli (`method='n'`), otherwise Benjamini-Hochberg (`'indep'`).
+/// selects Benjamini-Yekutieli (`method='n'`), otherwise Benjamini-Hochberg (`'indep'`). The
+/// corrected p-values are clipped at 1, as `fdrcorrection` does.
 fn fdr(p: &[f64], alpha: f64, negcorr: bool) -> (Vec<bool>, Vec<f64>) {
     let n = p.len();
     let nf = n as f64;
@@ -368,7 +454,76 @@ fn fdr(p: &[f64], alpha: f64, negcorr: bool) -> (Vec<bool>, Vec<f64>) {
     fill_before_last_true(&mut reject);
     let mut corrected: Vec<f64> = p.iter().zip(&ecdf).map(|(&v, &e)| v / e).collect();
     reverse_cummin(&mut corrected);
+    for v in &mut corrected {
+        if *v > 1.0 {
+            *v = 1.0;
+        }
+    }
     (reject, corrected)
+}
+
+/// `fdrcorrection_twostage(pvals, alpha, method, maxiter, is_sorted=True)[:2]` for sorted
+/// p-values; `bky` selects `method='bky'`, otherwise `'bh'`.
+///
+/// The operations and their order are those of statsmodels, so that the floating-point results
+/// are the same: the level of stage `k` is `alpha' * n / n0` with `n0 = n - r` for the `r`
+/// rejections of the stage before, and the corrected p-values of the last stage are scaled by
+/// `n0 / n` (and by `1 + alpha` for `bky`) after the clipping at 1 of `fdrcorrection`.
+fn fdr_two_stage(p: &[f64], alpha: f64, bky: bool, maxiter: i64) -> Result<(Vec<bool>, Vec<f64>)> {
+    let n = p.len();
+    let nf = n as f64;
+    let (fact, alpha_prime) = if bky {
+        let fact = 1.0 + alpha;
+        (fact, alpha / fact)
+    } else {
+        (1.0, alpha)
+    };
+    let count = |r: &[bool]| r.iter().filter(|&&b| b).count();
+    let (mut reject, mut corrected) = fdr(p, alpha_prime, false);
+    let r1 = count(&reject);
+    if r1 == 0 || r1 == n {
+        // Nothing to iterate on: the first stage is final and only `fact` is applied (the
+        // factor `n0 / n` of the other branch is 1 here).
+        for v in &mut corrected {
+            *v *= fact;
+        }
+    } else {
+        // `maxiter=-1` is `len(pvals)`; any other negative value gives an empty `range`.
+        let maxiter = if maxiter == -1 { n as i64 } else { maxiter };
+        let mut ri_old = r1;
+        let mut ntests0 = nf;
+        for it in 0..maxiter {
+            ntests0 = nf - ri_old as f64;
+            // 0 rejections left to explain: `alpha_star` is infinite, as in numpy.
+            let alpha_star = alpha_prime * nf / ntests0;
+            (reject, corrected) = fdr(p, alpha_star, false);
+            let ri = count(&reject);
+            if it + 1 >= maxiter || ri == ri_old {
+                break;
+            }
+            if ri < ri_old {
+                // statsmodels: RuntimeError("oops - should not be here"). The number of
+                // rejections cannot fall, because `alpha_star` does not fall and the rejections
+                // grow with the level.
+                return Err(Error::ConvergenceFailure {
+                    iterations: (it + 1) as usize,
+                });
+            }
+            ri_old = ri;
+        }
+        for v in &mut corrected {
+            *v *= ntests0 * 1.0 / nf;
+            if bky {
+                *v *= 1.0 + alpha;
+            }
+        }
+    }
+    for v in &mut corrected {
+        if *v > 1.0 {
+            *v = 1.0;
+        }
+    }
+    Ok((reject, corrected))
 }
 
 /// `np.sum(x)` of a contiguous float64 array, numpy's `DOUBLE_pairwise_sum`: fewer than 8
@@ -444,7 +599,18 @@ mod tests {
         ] {
             assert_eq!(name.parse::<MultiTestMethod>().unwrap(), want);
         }
-        assert!("fdr_tsbh".parse::<MultiTestMethod>().is_err());
+        assert_eq!(
+            "fdr_tsbh".parse::<MultiTestMethod>().unwrap(),
+            MultiTestMethod::FdrTsbh
+        );
+        assert_eq!(
+            "FDR_TWOSTAGE".parse::<MultiTestMethod>().unwrap(),
+            MultiTestMethod::FdrTsbky
+        );
+        assert_eq!(
+            "fdr_gbs".parse::<MultiTestMethod>().unwrap(),
+            MultiTestMethod::FdrGbs
+        );
         assert!("".parse::<MultiTestMethod>().is_err());
         assert_eq!(MultiTestMethod::default(), MultiTestMethod::HolmSidak);
     }
