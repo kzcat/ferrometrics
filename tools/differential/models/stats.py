@@ -7,6 +7,7 @@ from statsmodels.stats import diagnostic as dg
 from statsmodels.stats import stattools as st
 from statsmodels.stats import weightstats as ws
 from statsmodels.stats.anova import anova_lm
+from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 from common import Skip, collect_fields, design_info, draw_column, draw_n, make_design, run_sm
@@ -285,6 +286,74 @@ def build_anova(rng, index):
             "sm_error": err, "meta": meta}
 
 
+MT_METHODS = ["bonferroni", "sidak", "holm-sidak", "holm", "simes-hochberg", "hommel", "fdr_bh", "fdr_by"]
+MT_ALIASES = {"bonferroni": ["b", "bonf"], "sidak": ["s"], "holm-sidak": ["hs"], "holm": ["h"],
+              "simes-hochberg": ["sh"], "hommel": ["ho"], "fdr_bh": ["fdr_i", "fdrp"], "fdr_by": ["fdr_n", "fdrcorr"]}
+
+
+def draw_pvalues(rng, n):
+    """A family of p-values: nulls, a few real effects, ties, exact 0 and 1, tiny values."""
+    kind = str(rng.choice(["uniform", "mixture", "rounded", "tiny", "extremes", "constant", "dense"],
+                          p=[0.2, 0.3, 0.15, 0.1, 0.1, 0.05, 0.1]))
+    if kind == "uniform":
+        p = rng.uniform(size=n)
+    elif kind == "mixture":
+        k = int(rng.integers(0, n + 1))
+        p = np.concatenate([rng.beta(0.1, 30, size=k), rng.uniform(size=n - k)])
+    elif kind == "rounded":  # ties, also on the thresholds alpha / n of the procedures
+        p = np.round(rng.uniform(0, 0.2, size=n), int(rng.integers(1, 4)))
+    elif kind == "tiny":
+        p = 10.0 ** rng.uniform(-300, -1, size=n)
+    elif kind == "extremes":
+        p = rng.choice([0.0, 1.0, 0.5, 1e-12, 1 - 1e-12], size=n)
+    elif kind == "constant":
+        p = np.full(n, float(rng.choice([0.0, 0.01, 0.2, 1.0])))
+    else:  # dense: many values just below the Bonferroni threshold
+        p = rng.uniform(0, 0.1, size=n)
+    return rng.permutation(np.clip(p, 0.0, 1.0)), kind
+
+
+def build_multipletests(rng, index):
+    n = 0 if rng.random() < 0.01 else draw_n(rng, 0, lo_extra=1, hi=300)  # empty: statsmodels raises
+    p, pkind = draw_pvalues(rng, n)
+    method = str(rng.choice(MT_METHODS))
+    spelling = method
+    if rng.random() < 0.3:
+        spelling = str(rng.choice([method] + MT_ALIASES[method]))
+    if rng.random() < 0.2:
+        spelling = spelling.upper()
+    alpha = float(rng.choice([0.05, 0.05, 0.01, 0.1, float(rng.uniform(0.001, 0.6))]))
+    is_sorted = bool(rng.random() < 0.3)
+    returnsorted = bool(rng.random() < 0.3)
+    if is_sorted:
+        p = np.sort(p)
+    divergence = None
+    # Input that statsmodels computes with and ferrometrics rejects (documented).
+    bad = rng.random()
+    if bad < 0.03 and n > 0:
+        p = p.copy()
+        p[int(rng.integers(0, n))] = float(rng.choice([np.nan, -0.1, 1.5, np.inf]))
+        divergence = "multipletests rejects a p-value that is NaN or outside [0, 1] (documented)"
+    elif bad < 0.06:
+        alpha = float(rng.choice([0.0, 1.0, -0.1, 1.5, np.nan]))
+        divergence = "multipletests rejects an alpha outside (0, 1) (documented)"
+    elif bad < 0.09 and n > 1 and not np.all(p == p[0]):
+        p = p[np.argsort(-p, kind="stable")]  # descending: not sorted unless all equal
+        is_sorted = True
+        divergence = "multipletests rejects is_sorted=True for p-values not in ascending order (documented)"
+    inp = {"pvals": p, "alpha": alpha, "method": spelling, "is_sorted": is_sorted, "returnsorted": returnsorted}
+
+    def go():
+        reject, corrected, a_sidak, a_bonf = multipletests(
+            p, alpha=alpha, method=spelling, is_sorted=is_sorted, returnsorted=returnsorted)
+        return {"reject": reject.astype(float), "pvals_corrected": corrected,
+                "alphac_sidak": np.asarray(a_sidak), "alphac_bonf": np.asarray(a_bonf)}
+
+    expected, err = run_sm(go)
+    return {"kind": f"multipletests-{method}", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "pvals": pkind}, "divergence": divergence}
+
+
 MODELS = {
     "durbin_watson": lambda rng, i: build_simple(rng, i, "durbin_watson"),
     "jarque_bera": lambda rng, i: build_simple(rng, i, "jarque_bera"),
@@ -295,4 +364,5 @@ MODELS = {
     "het_white": lambda rng, i: build_het(rng, i, "het_white"),
     "vif": build_vif,
     "anova": build_anova,
+    "multipletests": build_multipletests,
 }

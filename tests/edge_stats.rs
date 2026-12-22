@@ -8,6 +8,7 @@ use ferrometrics::stats::anova::{
     AnovaTerm, AnovaType, anova_lm, anova_lm_models, anova_lm_robust,
 };
 use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
+use ferrometrics::stats::multitest::{MultiTestMethod, multipletests};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
 use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
 use ferrometrics::stats::weightstats::{UseVar, ttest_ind, ztest};
@@ -317,4 +318,154 @@ fn anova_models_inputs() {
         .fit()
         .unwrap();
     assert!(anova_lm_models(&[&small, &other], None).is_err());
+}
+
+// ---- multitest -------------------------------------------------------------
+
+const ALL_METHODS: [MultiTestMethod; 8] = [
+    MultiTestMethod::Bonferroni,
+    MultiTestMethod::Sidak,
+    MultiTestMethod::HolmSidak,
+    MultiTestMethod::Holm,
+    MultiTestMethod::SimesHochberg,
+    MultiTestMethod::Hommel,
+    MultiTestMethod::FdrBh,
+    MultiTestMethod::FdrBy,
+];
+
+#[test]
+fn multipletests_inputs() {
+    let ok = v(&[0.01, 0.03, 0.2]);
+    for m in ALL_METHODS {
+        // Empty input (statsmodels raises ZeroDivisionError).
+        assert!(
+            multipletests(&v(&[]), 0.05, m, false, false).is_err(),
+            "{m:?}"
+        );
+        // NaN, infinity and values outside [0, 1] (statsmodels computes with them).
+        for bad in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -0.1,
+            1.5,
+            -1e-300,
+        ] {
+            for sorted in [false, true] {
+                let r = multipletests(&v(&[0.01, bad, 0.2]), 0.05, m, sorted, false);
+                assert!(
+                    matches!(r, Err(Error::InvalidInput(_)) | Err(Error::NonFinite)),
+                    "{m:?} {bad}"
+                );
+            }
+        }
+        // alpha outside (0, 1), NaN or infinite.
+        for a in [0.0, 1.0, -0.05, 2.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                multipletests(&ok, a, m, false, false).is_err(),
+                "{m:?} alpha {a}"
+            );
+        }
+        // Declared sorted but not in ascending order (statsmodels returns meaningless numbers).
+        assert!(multipletests(&v(&[0.2, 0.01, 0.03]), 0.05, m, true, false).is_err());
+        assert!(multipletests(&v(&[0.2, 0.01, 0.03]), 0.05, m, false, false).is_ok());
+        assert!(multipletests(&v(&[0.01, 0.03, 0.03, 0.2]), 0.05, m, true, false).is_ok());
+        // Every returned number is finite and in [0, 1] for valid input, 0 and 1 included.
+        let r = multipletests(&v(&[0.0, 1.0, 1.0, 0.0, 0.5]), 0.05, m, false, false).unwrap();
+        assert!(
+            r.pvals_corrected.iter().all(|p| (0.0..=1.0).contains(p)),
+            "{m:?}"
+        );
+        let r = multipletests(&v(&[1.0]), 0.5, m, false, false).unwrap();
+        assert_eq!(r.pvals_corrected[0], 1.0);
+        assert!(!r.reject[0]);
+    }
+}
+
+#[test]
+fn multipletests_method_names() {
+    for bad in ["", "bogus", "holm ", "fdr", "b onf"] {
+        assert!(bad.parse::<MultiTestMethod>().is_err(), "{bad:?}");
+    }
+    // statsmodels accepts these, this crate does not implement them.
+    for name in [
+        "fdr_tsbh",
+        "fdr_2sbh",
+        "fdr_tsbky",
+        "fdr_2sbky",
+        "fdr_twostage",
+        "fdr_gbs",
+    ] {
+        let e = name.parse::<MultiTestMethod>().unwrap_err();
+        assert!(e.to_string().contains("not implemented"), "{name}: {e}");
+    }
+    // The alias lists of statsmodels, in any letter case.
+    for (names, want) in [
+        (
+            &["b", "bonf", "bonferroni"][..],
+            MultiTestMethod::Bonferroni,
+        ),
+        (&["s", "sidak"], MultiTestMethod::Sidak),
+        (&["hs", "holm-sidak"], MultiTestMethod::HolmSidak),
+        (&["h", "holm"], MultiTestMethod::Holm),
+        (&["sh", "simes-hochberg"], MultiTestMethod::SimesHochberg),
+        (&["ho", "hommel"], MultiTestMethod::Hommel),
+        (
+            &["fdr_bh", "fdr_i", "fdr_p", "fdri", "fdrp"],
+            MultiTestMethod::FdrBh,
+        ),
+        (
+            &["fdr_by", "fdr_n", "fdr_c", "fdrn", "fdrcorr"],
+            MultiTestMethod::FdrBy,
+        ),
+    ] {
+        for n in names {
+            assert_eq!(n.parse::<MultiTestMethod>().unwrap(), want, "{n}");
+            assert_eq!(
+                n.to_uppercase().parse::<MultiTestMethod>().unwrap(),
+                want,
+                "{n}"
+            );
+        }
+    }
+}
+
+#[test]
+fn multipletests_order_and_sortedness() {
+    // Results come back in the order of the input, or sorted with `returnsorted`.
+    let p = v(&[0.04, 0.001, 0.2, 0.01]);
+    let by_input = multipletests(&p, 0.05, MultiTestMethod::Holm, false, false).unwrap();
+    let sorted = multipletests(&p, 0.05, MultiTestMethod::Holm, false, true).unwrap();
+    let on_sorted = multipletests(
+        &v(&[0.001, 0.01, 0.04, 0.2]),
+        0.05,
+        MultiTestMethod::Holm,
+        true,
+        false,
+    )
+    .unwrap();
+    assert_eq!(sorted.reject, on_sorted.reject);
+    assert_eq!(sorted.pvals_corrected, on_sorted.pvals_corrected);
+    for (k, i) in [1usize, 3, 0, 2].into_iter().enumerate() {
+        assert_eq!(by_input.reject[i], sorted.reject[k]);
+        assert_eq!(by_input.pvals_corrected[i], sorted.pvals_corrected[k]);
+    }
+    // `returnsorted` has no effect on input declared sorted.
+    let a = multipletests(
+        &v(&[0.001, 0.01]),
+        0.05,
+        MultiTestMethod::Hommel,
+        true,
+        true,
+    )
+    .unwrap();
+    let b = multipletests(
+        &v(&[0.001, 0.01]),
+        0.05,
+        MultiTestMethod::Hommel,
+        true,
+        false,
+    )
+    .unwrap();
+    assert_eq!(a, b);
 }

@@ -1,7 +1,8 @@
-"""Time series: acf, pacf, adfuller, kpss, Ljung-Box, AutoReg (ARIMA/SARIMAX in tsa_ss.py)."""
+"""Time series: acf, pacf, adfuller, kpss, Ljung-Box, AutoReg, hpfilter (ARIMA/SARIMAX in tsa_ss.py)."""
 import numpy as np
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.ar_model import AutoReg
+from statsmodels.tsa.filters.hp_filter import hpfilter
 from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 
 from common import collect_fields, draw_n, run_sm
@@ -216,9 +217,38 @@ def build_autoreg(rng, index):
     return {"kind": f"autoreg-{trend}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
 
 
+def build_hpfilter(rng, index):
+    """Hodrick-Prescott filter: any series, lamb from 0 to 1e10 (the matrix I + lamb K'K has a
+    condition number of about 1 + 16 lamb, so statsmodels' own sparse solve loses digits with
+    lamb; the Rust handler allows for that, see tests/differential/tsa.rs)."""
+    n = tsa_n(rng, 1, 1000)
+    x, kind = draw_series(rng, n)
+    u = rng.random()
+    if u < 0.3:
+        lamb = float(rng.choice([1600.0, 129600.0, 6.25]))
+    elif u < 0.4:
+        lamb = 0.0
+    elif u < 0.9:
+        lamb = float(10.0 ** rng.uniform(-4, 6))
+    else:
+        lamb = float(10.0 ** rng.uniform(6, 10))
+    inp = {"x": x, "lamb": lamb}
+
+    def go():
+        cycle, trend = hpfilter(x, lamb)
+        return {"cycle": np.asarray(cycle, float), "trend": np.asarray(trend, float)}
+
+    expected, err = run_sm(go)
+    divergence = None
+    if n == 2:
+        divergence = "statsmodels accepts 2 observations (the trend is x); hpfilter requires at least 3, as the issue asks"
+    return {"kind": "hpfilter", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "series": kind, "lamb": lamb}, "divergence": divergence}
+
+
 MODELS = {
     "acf": build_acf, "pacf": build_pacf, "adfuller": build_adf, "kpss": build_kpss,
-    "ljungbox": build_ljungbox, "autoreg": build_autoreg,
+    "ljungbox": build_ljungbox, "autoreg": build_autoreg, "hpfilter": build_hpfilter,
 }
 
 

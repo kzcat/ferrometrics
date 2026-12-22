@@ -129,6 +129,23 @@ MA root within 1e-2 of the unit circle (`E2E_BOUNDARY` in `tools/differential/mo
 gap is still printed in the case note. This is a known weakness of the optimizer, not a numerical
 mismatch: [issue #18](https://github.com/kzcat/ferrometrics/issues/18).
 
+Seed 20261221, sarimax index 108 (SARIMAX (2,0,2)x(1,1,0,12), n = 245, issue #45): our fit ran to
+the point where both lag polynomials have a root on the unit circle and the AR and MA factors
+cancel (llf -370.51), and the OPG step there failed, so `fit()` returned `Err`; statsmodels ends
+at -367.73. The cause was the line search: the optimizer used a doubling strong-Wolfe search,
+scipy's L-BFGS-B (which statsmodels calls) uses Moré-Thuente's `dcsrch`. The path on such a
+likelihood is sensitive to every detail; scipy itself with exact (complex-step) gradients ends at
+-388.49 on this series, statsmodels' default (forward differences) at -367.73. With scipy's line
+search ported (src/tsa/optimize.rs) our fit ends at -367.698 (an MA root on the unit circle) and
+index 311 above at -99.0055 (statsmodels -99.0088); both are pinned in
+`tests/parity_tsa_diff_sarimax_boundary.rs`. On the CI inputs of seeds 20261221 and 20261222
+(1600 cases) the change removed 3 `Err` results (index 108 itself and two gray cases) and left no
+new failures. Our fit is above statsmodels' default fit by more than 1e-6 (relative) in 479 of
+1513 compared fits (474 before) and below it in 7 (8 before), but it still ends in other local
+maxima than statsmodels' and in a few cases in a worse one than before the change (seed 20261221 sarimax index 371, SARIMAX
+(2,2,2)x(1,0,0,3): -320.63 against statsmodels' -319.10, and -281.16 before; scipy with
+complex-step gradients ends at -322.30 there). A multi-start fit is what remains for #18.
+
 ## (e) Found in the 0.1.1 review
 
 * **Unpinned reference environment.** The generators pinned only `statsmodels==0.14.*`. A review

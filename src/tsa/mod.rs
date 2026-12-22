@@ -7,6 +7,8 @@
 //! * [`AutoReg`]: autoregressive model fitted by conditional least squares.
 //! * [`acorr_ljungbox`]: Ljung-Box and Box-Pierce tests
 //!   (`statsmodels.stats.diagnostic.acorr_ljungbox`).
+//! * [`hpfilter`]: the Hodrick-Prescott filter
+//!   (`statsmodels.tsa.filters.hp_filter.hpfilter`), a banded O(n) solve.
 //! * [`Arima`], [`Sarimax`]: seasonal ARIMA models estimated by exact
 //!   maximum likelihood with the Kalman filter, with forecasts. Both take
 //!   exogenous regressors (`with_exog`) and `NaN` for missing observations;
@@ -48,6 +50,7 @@
 mod adfvalues;
 mod ar_model;
 mod arima;
+mod filters;
 mod ljungbox;
 mod optimize;
 mod sarimax;
@@ -57,6 +60,7 @@ mod stattools;
 pub use adfvalues::{AdfRegression, mackinnoncrit, mackinnonp};
 pub use ar_model::{AutoReg, AutoRegResults, Trend};
 pub use arima::Arima;
+pub use filters::hpfilter;
 pub use ljungbox::{LjungBoxLags, LjungBoxResult, acorr_ljungbox};
 pub use sarimax::{Forecast, Sarimax, SarimaxResults};
 pub use stattools::{

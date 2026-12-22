@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::fit` (and `Arima::fit`) could end at a worse point than statsmodels when the
+  likelihood has a maximum near the stationarity or invertibility boundary: on one SARIMAX
+  (2,0,2)x(1,1,0,12) series it ran to the boundary where the AR and MA factors cancel and
+  returned an error there (#45), on an ARIMA (0,2,2) series it stopped at llf -102.36 against
+  statsmodels' -99.01 (#18). The L-BFGS optimizer now uses the line search of scipy's
+  L-BFGS-B, which statsmodels calls (Moré-Thuente `dcsrch` with scipy's parameters, a first
+  step scaled to unit length, a memory reset when the search fails and scipy's rule for skipping an
+  update), instead of a doubling strong-Wolfe search. Both series now reach statsmodels'
+  log-likelihood or slightly above it.
 - `Probit::new` now rejects a response that is not 0 or 1 (`Error::InvalidInput`), as
   statsmodels does ("endog must be binary, either 0 or 1"). It accepted fractional responses
   such as 0.25 and fitted them, reporting `converged` (#53).
@@ -61,6 +70,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tsa::hpfilter(x, lamb)`: the Hodrick-Prescott filter of
+  `statsmodels.tsa.filters.hp_filter.hpfilter`, returning `(cycle, trend)`. statsmodels solves
+  `(I + lamb K'K) trend = x` with `scipy.sparse`; the system is pentadiagonal and symmetric
+  positive definite, so it is solved on the band in O(n) time with no new dependency. It returns
+  an `Err` for fewer than 3 observations, a NaN or infinite value and a `lamb` that is negative,
+  NaN or infinite (statsmodels does not check these; with 2 observations it returns the trend
+  `x`). The condition number of the system is about `1 + 16 lamb`, so for `lamb` above 1e8 both
+  statsmodels and this function lose digits (`tools/differential/hpfilter_precision.py`
+  measures it against a 60-digit solution) (#40).
+- `stats::multitest::multipletests`, the p-value corrections of
+  `statsmodels.stats.multitest.multipletests` for the methods `bonferroni`, `sidak`,
+  `holm-sidak` (the statsmodels default), `holm`, `simes-hochberg`, `hommel`, `fdr_bh` and
+  `fdr_by`, with `is_sorted` and `returnsorted`. The method is a `MultiTestMethod`, which
+  parses the names and aliases of statsmodels (`"hs"`, `"fdr_bh"`, ...); the result is a
+  `MultiTestResult` (`reject`, `pvals_corrected`, `alphac_sidak`, `alphac_bonf`). Where
+  statsmodels computes with invalid input, this is an `Err`: an empty vector, a p-value that
+  is NaN or outside [0, 1], an `alpha` outside (0, 1), and `is_sorted = true` for p-values that
+  are not in ascending order. The two-stage methods and `fdr_gbs` are not implemented yet
+  ([#63](https://github.com/kzcat/ferrometrics/issues/63)) (#38).
 - `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
   `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
   results types in the new `stats::contrast` module (`TTestResults`,
