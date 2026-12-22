@@ -5,7 +5,8 @@
 //!   `fit_cov(...)`, like `fit(cov_type=...)` in statsmodels.
 //! * [`RegressionResults::summary`]: a text table in the style of statsmodels.
 //! * [`RegressionResults::t_test`], [`RegressionResults::f_test`] and
-//!   [`RegressionResults::wald_test`]: tests of linear restrictions on the parameters.
+//!   [`RegressionResults::wald_test`]: tests of linear restrictions on the parameters
+//!   (the `_with` variants take `cov_p`, `invcov` and `df_constraints`).
 //!
 //! All three models take the response `y` as a `DVector<f64>` and the design
 //! matrix `x` as a `DMatrix<f64>`. As with NumPy arrays in statsmodels, no

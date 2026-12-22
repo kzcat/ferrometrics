@@ -1,7 +1,7 @@
 //! Parity tests for `statsmodels.stats.multitest.multipletests`.
 //! Regenerate fixtures with `uv run tools/gen_fixtures.py stats_multitest`.
 
-use ferrometrics::stats::multitest::{MultiTestMethod, multipletests};
+use ferrometrics::stats::multitest::{MultiTestMethod, multipletests, multipletests_with_maxiter};
 use nalgebra::DVector;
 use serde::Deserialize;
 
@@ -20,6 +20,9 @@ struct Call {
     alpha: f64,
     is_sorted: bool,
     returnsorted: bool,
+    /// `maxiter` of the two-stage methods; absent for the other methods.
+    #[serde(default)]
+    maxiter: Option<i64>,
     reject: Vec<bool>,
     pvals_corrected: Vec<f64>,
     alphac_sidak: f64,
@@ -36,17 +39,19 @@ fn run(name: &str) {
     assert!(!f.results.is_empty());
     for c in f.results {
         let what = format!(
-            "{name}: method={} alpha={} is_sorted={} returnsorted={}",
-            c.method, c.alpha, c.is_sorted, c.returnsorted
+            "{name}: method={} maxiter={:?} alpha={} is_sorted={} returnsorted={}",
+            c.method, c.maxiter, c.alpha, c.is_sorted, c.returnsorted
         );
         let method: MultiTestMethod = c.method.parse().unwrap();
-        let got = multipletests(
-            &DVector::from_vec(c.pvals),
-            c.alpha,
-            method,
-            c.is_sorted,
-            c.returnsorted,
-        )
+        let pvals = DVector::from_vec(c.pvals);
+        // The fixtures of the two-stage methods name `maxiter`, the others do not (statsmodels'
+        // default is 1, which `multipletests` uses).
+        let got = match c.maxiter {
+            Some(k) => {
+                multipletests_with_maxiter(&pvals, c.alpha, method, k, c.is_sorted, c.returnsorted)
+            }
+            None => multipletests(&pvals, c.alpha, method, c.is_sorted, c.returnsorted),
+        }
         .unwrap();
         assert_eq!(got.reject, c.reject, "{what}: reject");
         assert_eq!(got.pvals_corrected.len(), c.pvals_corrected.len(), "{what}");
@@ -121,4 +126,51 @@ fn large_vectors() {
 #[test]
 fn method_aliases() {
     run("stats_multitest_aliases");
+}
+
+// The methods of #63 (fdr_tsbh and fdr_tsbky for several `maxiter`, fdr_gbs) on the same vectors.
+
+#[test]
+fn two_stage_and_gbs_on_the_vectors() {
+    for name in [
+        "small",
+        "ties",
+        "zero_one",
+        "all_ones",
+        "all_zeros",
+        "single",
+        "single_zero",
+        "single_one",
+        "two",
+        "all_reject",
+        "none_reject",
+        "boundary",
+        "boundary_shuffled",
+        "mixed30",
+        "uniform12",
+        "n200",
+        "n400",
+    ] {
+        run(&format!("stats_multitest_{name}_fdr2"));
+    }
+}
+
+/// Vectors on which the second stage iterates up to 9 times, ending with some hypotheses not
+/// rejected or with all of them rejected (the level of the last stage is infinite and the
+/// corrected p-values are 0), `maxiter` 0, 1, 2, 3, 5, -1, -2 and 100.
+#[test]
+fn two_stage_iterations() {
+    for name in [
+        "bh_some_left",
+        "bh_all_rejected",
+        "bky_some_left",
+        "bky_all_rejected",
+    ] {
+        run(&format!("stats_multitest_chain_{name}_fdr2"));
+    }
+}
+
+#[test]
+fn two_stage_and_gbs_aliases() {
+    run("stats_multitest_aliases_fdr2");
 }
