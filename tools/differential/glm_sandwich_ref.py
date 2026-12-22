@@ -16,10 +16,12 @@ per-observation factors at its own parameters (`hessian_factor`, `score_factor /
 and computes the sandwich `H^-1 (X' diag(s^2) X) H^-1`, `H = -X' diag(h) X`, with 40-digit mpmath:
 the exact value of what statsmodels computes in floating point (`cov_white_simple`). The error of
 statsmodels' `bse` against it is printed next to the case's `meta.robust_ref_spread`
-(models/genmod.py) and the condition number of statsmodels' Hessian. Rounding the factors
-themselves moves this reference by about 4e-16 (seed 302, index 423: random relative perturbations
-of 2.2e-16), so the reference measures the linear algebra only. Evidence for `REF_SPREAD_FACTOR` in
-tests/differential/genmod.rs; see findings/README.md (h). Not part of the nightly run:
+(models/genmod.py) and the condition number of statsmodels' Hessian; the error of `cov_params`
+(each entry relative to itself, with the harness's absolute floor) next to
+`meta.robust_ref_spread_cov`. Rounding the factors themselves moves this reference by about
+4e-16 (seed 302, index 423: random relative perturbations of 2.2e-16), so the reference measures
+the linear algebra only. Evidence for `REF_SPREAD_FACTOR` in tests/differential/genmod.rs; see
+findings/README.md (h). Not part of the nightly run:
 
     uv run tools/differential/glm_sandwich_ref.py <dir>/glm.jsonl [...]
 """
@@ -79,7 +81,13 @@ def case_error(c):
     ref = np.array([float(mp.sqrt(C[j, j])) if C[j, j] > 0 else np.nan for j in range(k)])
     bse = np.asarray(res.bse, float)
     err = float(np.nanmax(np.abs(bse - ref) / np.abs(ref)))
-    return err, float(np.linalg.cond(model.hessian(p)))
+    # every cov_params entry, relative to itself with the harness's absolute floor
+    # (ABS_FLOOR = 1e-12 times the largest entry, tests/differential/common.rs)
+    cov = np.asarray(res.cov_params(), float)
+    cref = np.array([[float(C[a, b]) for b in range(k)] for a in range(k)])
+    floor = 1e-12 * np.abs(cref).max()
+    err_cov = float(np.max(np.abs(cov - cref) / np.maximum(np.abs(cref), floor)))
+    return err, err_cov, float(np.linalg.cond(model.hessian(p)))
 
 
 def main(paths):
@@ -92,18 +100,24 @@ def main(paths):
             with warnings.catch_warnings(), np.errstate(all="ignore"):
                 warnings.simplefilter("ignore")
                 try:
-                    err, cond_h = case_error(c)
+                    err, err_cov, cond_h = case_error(c)
                 except Exception as e:  # noqa: BLE001
                     print(f"seed {c['seed']} index {c['index']}: {type(e).__name__}: {e}", file=sys.stderr)
                     continue
             spread = float(c["meta"].get("robust_ref_spread", "nan"))
-            rows.append((c["seed"], c["index"], c["kind"], err, spread, cond_h))
+            spread_cov = float(c["meta"].get("robust_ref_spread_cov", "nan"))
+            rows.append((c["seed"], c["index"], c["kind"], err, spread, cond_h, err_cov, spread_cov))
     big = [r for r in rows if r[3] > 1e-12]
     print(f"{len(rows)} cases, error above 1e-12: {len(big)}, above 1e-7: {sum(r[3] > 1e-7 for r in rows)}")
     ratios = sorted(r[3] / r[4] if r[4] > 0 else math.inf for r in big)
     if ratios:
         print(f"error / robust_ref_spread above 1e-12: max {ratios[-1]:.3g}, median {ratios[len(ratios) // 2]:.3g}")
-    for seed, index, kind, err, spread, cond_h in sorted(big, key=lambda r: -r[3])[:20]:
+    big_cov = [r for r in rows if r[6] > 1e-12]
+    ratios = sorted(r[6] / r[7] if r[7] > 0 else math.inf for r in big_cov)
+    if ratios:
+        print(f"cov_params error above 1e-12: {len(big_cov)}; error / robust_ref_spread_cov: max {ratios[-1]:.3g}, "
+              f"median {ratios[len(ratios) // 2]:.3g}")
+    for seed, index, kind, err, spread, cond_h, _, _ in sorted(big, key=lambda r: -r[3])[:20]:
         print(f"seed {seed} index {index} {kind}: error {err:.3g}, spread {spread:.3g}, "
               f"ratio {err / spread if spread > 0 else math.inf:.2f}, Hessian condition {cond_h:.3g}")
 
