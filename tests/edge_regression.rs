@@ -330,3 +330,26 @@ fn hypothesis_tests_on_degenerate_covariances() {
         assert_eq!(w.distribution, WaldDistribution::ChiSquared);
     }
 }
+
+#[test]
+fn hypothesis_tests_reject_invalid_options() {
+    use ferrometrics::stats::contrast::WaldOptions;
+    let res = fitted();
+    let r = rows(&[&[0.0, 1.0]]);
+    let bad = DMatrix::identity(3, 3);
+    let nan = DMatrix::from_element(2, 2, f64::NAN);
+    for c in [&bad, &nan] {
+        assert!(res.t_test_with(&r, None, None, Some(c)).is_err());
+        assert!(res.f_test_with(&r, None, Some(c), None).is_err());
+        let o = WaldOptions::new().cov_p(c.clone());
+        assert!(res.wald_test_with(&r, None, None, &o).is_err());
+    }
+    let o = WaldOptions::new().invcov(DMatrix::identity(2, 2));
+    assert!(res.wald_test_with(&r, None, None, &o).is_err());
+    let o = WaldOptions::new().df_constraints(0);
+    assert!(res.wald_test_with(&r, None, None, &o).is_err());
+    assert!(
+        res.t_test_with(&r, None, None, Some(&res.cov_params))
+            .is_ok()
+    );
+}

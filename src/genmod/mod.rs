@@ -14,7 +14,8 @@
 //! * `offset`, `exposure`, `freq_weights` and `var_weights`;
 //! * `fit(scale=...)` ([`Scale`]) and `fit(cov_type=...)` ([`CovType`]: HC0-HC3, HAC);
 //! * [`GlmResults::summary`], [`GlmResults::t_test`], [`GlmResults::f_test`] and
-//!   [`GlmResults::wald_test`].
+//!   [`GlmResults::wald_test`] (with `cov_p`, `invcov` and `df_constraints` in the
+//!   `_with` variants).
 //!
 //! Input validation: nothing here panics on invalid input, and a successful fit
 //! never holds a non-finite coefficient, covariance or scale that bad input

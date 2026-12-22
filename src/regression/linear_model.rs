@@ -6,7 +6,7 @@ use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 
 use crate::error::{Error, Result};
-use crate::stats::contrast::{self, Inference, TTestResults, WaldTestResults};
+use crate::stats::contrast::{self, Inference, TTestResults, WaldOptions, WaldTestResults};
 use crate::tools::{ModelNames, detect_constant};
 
 /// Covariance estimator for the parameters, like the `cov_type` argument of `fit`.
@@ -364,8 +364,9 @@ impl RegressionResults {
     /// `params.len()`, when `q` has a different length than `r_matrix` has rows, or
     /// when either holds a non-finite value.
     ///
-    /// Constraint strings, `cov_p` and the other `r_matrix` forms of statsmodels are not
-    /// supported yet.
+    /// Constraint strings and the other `r_matrix` forms of statsmodels are not supported
+    /// yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)); an alternative
+    /// covariance `cov_p` is [`t_test_with`](Self::t_test_with).
     ///
     /// # Examples
     ///
@@ -398,7 +399,46 @@ impl RegressionResults {
         q: Option<&DVector<f64>>,
         use_t: Option<bool>,
     ) -> Result<TTestResults> {
-        contrast::t_test(&self.inference(), r_matrix, q, use_t)
+        contrast::t_test(&self.inference(), r_matrix, q, use_t, None)
+    }
+
+    /// [`t_test`](Self::t_test) with an alternative covariance of the parameters,
+    /// `cov_p` in statsmodels: `res.t_test(r_matrix, cov_p=cov_p)`.
+    ///
+    /// The standard errors of the restrictions are the square roots of the diagonal of
+    /// `R cov_p R'`; `cov_p` is used as given (not multiplied by the scale). It must be
+    /// `k x k` for `k` parameters and finite, otherwise the call returns an error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::regression::Ols;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+    /// ]);
+    /// let res = Ols::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.t_test([[0, 1]], cov_p=4 * res.cov_params())
+    /// let r = DMatrix::from_row_slice(1, 2, &[0.0, 1.0]);
+    /// let t = res.t_test_with(&r, None, None, Some(&(&res.cov_params * 4.0)))?;
+    /// let plain = res.t_test(&r, None, None)?;
+    /// assert!((t.sd[0] - 2.0 * plain.sd[0]).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn t_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_t: Option<bool>,
+        cov_p: Option<&DMatrix<f64>>,
+    ) -> Result<TTestResults> {
+        contrast::t_test(&self.inference(), r_matrix, q, use_t, cov_p)
     }
 
     /// F-test of the joint hypothesis `r_matrix * params = q`, like `f_test` in
@@ -447,9 +487,11 @@ impl RegressionResults {
     ///
     /// Differences from statsmodels: an `r_matrix` whose rows are linearly dependent
     /// returns an error (statsmodels accepts it and lowers the degrees of freedom), and
-    /// so does a covariance that is NaN or infinite. `cov_p`, `invcov`, `df_constraints`
-    /// and constraint strings are not supported yet. Invalid shapes are errors as in
-    /// [`t_test`](Self::t_test).
+    /// so does a covariance that is NaN or infinite
+    /// ([#76](https://github.com/kzcat/ferrometrics/issues/76)). `cov_p`, `invcov` and
+    /// `df_constraints` are in [`wald_test_with`](Self::wald_test_with); constraint strings
+    /// are not supported yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)). Invalid
+    /// shapes are errors as in [`t_test`](Self::t_test).
     ///
     /// # Examples
     ///
@@ -485,7 +527,66 @@ impl RegressionResults {
         q: Option<&DVector<f64>>,
         use_f: Option<bool>,
     ) -> Result<WaldTestResults> {
-        contrast::wald_test(&self.inference(), r_matrix, q, use_f)
+        contrast::wald_test(&self.inference(), r_matrix, q, use_f, &WaldOptions::new())
+    }
+
+    /// [`f_test`](Self::f_test) with the options `cov_p` and `invcov` of statsmodels'
+    /// `f_test(r_matrix, cov_p=None, invcov=None)`: [`wald_test_with`](Self::wald_test_with)
+    /// with the F distribution. `cov_p` and `invcov` together are an error.
+    pub fn f_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        cov_p: Option<&DMatrix<f64>>,
+        invcov: Option<&DMatrix<f64>>,
+    ) -> Result<WaldTestResults> {
+        let options = WaldOptions::from_parts(cov_p, invcov);
+        self.wald_test_with(r_matrix, q, Some(true), &options)
+    }
+
+    /// [`wald_test`](Self::wald_test) with the options `cov_p`, `invcov` and
+    /// `df_constraints` ([`WaldOptions`]); `scalar` of statsmodels has no counterpart.
+    ///
+    /// With `invcov` the statistic is `(R b - q)' invcov (R b - q)`, `invcov` is
+    /// `J x J` for `J` restrictions, and `J` is the number of degrees of freedom of the
+    /// numerator. With `cov_p` the covariance of the restrictions is `R cov_p R'`.
+    /// `df_constraints` replaces `J` (or the rank of `R cov_p R'`). `cov_p` and `invcov`
+    /// together are an error (statsmodels ignores `cov_p` then), and so is a non-finite
+    /// `cov_p` or `invcov`, a wrong shape, or `df_constraints = 0`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::regression::Ols;
+    /// use ferrometrics::stats::contrast::WaldOptions;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(10, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9,
+    /// ]);
+    /// let res = Ols::new(y, add_constant(&x))?.fit()?;
+    /// let r = DMatrix::identity(2, 2);
+    ///
+    /// // Python: res.wald_test(r, invcov=np.eye(2), use_f=False, scalar=True)
+    /// let opts = WaldOptions::new().invcov(DMatrix::identity(2, 2));
+    /// let w = res.wald_test_with(&r, None, Some(false), &opts)?;
+    /// let sum_sq = res.params.norm_squared();
+    /// assert!((w.statistic - sum_sq).abs() < 1e-9 * sum_sq);
+    /// assert_eq!(w.df_num, 2.0);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn wald_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_f: Option<bool>,
+        options: &WaldOptions,
+    ) -> Result<WaldTestResults> {
+        contrast::wald_test(&self.inference(), r_matrix, q, use_f, options)
     }
 
     /// Confidence intervals for the parameters, like `conf_int(alpha)`.

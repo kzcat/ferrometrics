@@ -46,14 +46,16 @@ function.
 | `ARIMA` | `tsa::Arima` |
 | `SARIMAX` | `tsa::Sarimax` |
 | `statsmodels.formula.api` formulas (patsy) | `formula` |
-| `t_test`, `f_test`, `wald_test` (matrix form `R`, `(R, q)`) on OLS, WLS, GLS and GLM results | `RegressionResults` and `GlmResults` methods, `stats::contrast` |
+| `t_test`, `f_test`, `wald_test` (matrix form `R`, `(R, q)`; `cov_p`, `invcov`, `df_constraints`) on OLS, WLS, GLS, GLM, Logit and Probit results | `RegressionResults`, `GlmResults` and `BinaryResults` methods, `stats::contrast` |
 | `multipletests`: bonferroni, sidak, holm-sidak, holm, simes-hochberg, hommel, fdr_bh, fdr_by | `stats::multitest::multipletests` |
 
 ## Planned
 
 | # | statsmodels | Issue | Notes |
 |---|---|---|---|
-| 1 | (extension) `t_test`, `f_test`, `wald_test`: constraint strings, Logit and Probit, `cov_p` | [#43](https://github.com/kzcat/ferrometrics/issues/43) | extends a Done row, not counted |
+| 1 | (extension) `t_test`, `f_test`, `wald_test`: constraint strings and dictionaries | [#75](https://github.com/kzcat/ferrometrics/issues/75) | extends a Done row, not counted |
+| 1b | (extension) `wald_test`, `f_test`: restriction matrix with dependent rows (lowered `df_num`) | [#76](https://github.com/kzcat/ferrometrics/issues/76) | extends a Done row, not counted |
+| 1c | (extension) `wald_test_terms`, `t_test_pairwise` | [#77](https://github.com/kzcat/ferrometrics/issues/77) | extends a Done row, not counted; `hard` |
 | 2 | (extension) `multipletests`: `fdr_tsbh`, `fdr_tsbky`, `fdr_gbs` | [#63](https://github.com/kzcat/ferrometrics/issues/63) | extends a Done row, not counted |
 | 3 | `seasonal_decompose` | | |
 | 4 | `lowess` | | |
