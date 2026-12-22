@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::fit` (and `Arima::fit`) returned the error "the log-likelihood is not finite" at
+  parameters where the transition matrix of the stationary initialization is nearly defective
+  (eigenvalues within 1e-7 of the unit circle), although statsmodels returns a result (#79). The
+  doubling algorithm for the Lyapunov equation overflowed and passed a NaN increment as
+  converged. It now reports a non-finite increment as failure and, when doubling does not
+  converge, solves the equation in double-double arithmetic (up to 20 states). The complex-step
+  scores of the OPG covariance do not use the fallback, so `cov_params`, `bse`, `zvalues` and
+  `pvalues` are `NaN` at such a point, as at a unit root (#69). statsmodels' own numbers there
+  are not a reference (its bilinear solver is 12% off and it returns negative forecast
+  variances); at neighbouring parameter values the Kalman filter itself can still lose all
+  digits and return the same error.
 - Formula arithmetic on integers now follows patsy's rules for Python ints and NumPy `int64`
   arrays (#85, #87, #88). A literal-only subexpression is a Python `int`, so
   `I(x / (4000000000 * 4000000000))` divides by 1.6e19 instead of by the product wrapped to a
