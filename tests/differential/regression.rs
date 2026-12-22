@@ -35,7 +35,8 @@ fn fit(c: &Case, which: &str) -> Result<RegressionResults, Error> {
         _ => Gls::new(y, x, c.matrix("sigma"))?.fit()?,
     };
     if robust {
-        res.get_robustcov_results(cov, use_t)
+        // `fit(cov_type=..., use_t=...)`: the normal distribution unless use_t is given.
+        res.get_robustcov_results(cov, Some(use_t.unwrap_or(false)))
     } else {
         Ok(res)
     }

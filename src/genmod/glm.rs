@@ -361,7 +361,12 @@ impl Glm {
     /// `w_i` times in the likelihood, in `nobs` degrees of freedom and in the
     /// covariance matrix. Weights must be finite and non-negative, and at least
     /// one must be positive (checked when fitting). A zero weight removes the
-    /// observation from the fit.
+    /// observation from the fit. As in statsmodels, the observations are counted by
+    /// their total weight (`wnobs`): two rows of weight 5 can fit two coefficients.
+    /// [`Error::InsufficientObservations`] is returned only when the design has
+    /// no more rows than its rank and the total weight is not above the rank; with
+    /// more rows than the rank, a total weight not above it is an error only for an
+    /// estimated scale (no residual degrees of freedom).
     pub fn freq_weights(mut self, weights: DVector<f64>) -> Result<Self> {
         self.check_len("freq_weights", &weights)?;
         if weights.iter().any(|w| *w < 0.0) {
@@ -475,7 +480,14 @@ impl Glm {
         let rank_tol = max_sv * self.x.nrows().max(self.x.ncols()) as f64 * f64::EPSILON;
         crate::linalg::check_scale(&svd.singular_values, rank_tol, "design matrix")?;
         let rank = svd.rank(rank_tol);
-        if n <= rank {
+        // statsmodels has no check of the number of rows against the rank: it counts
+        // `wnobs = freq_weights.sum()` observations (`df_resid = wnobs - df_model - 1`), so
+        // fewer rows than parameters are fine when the frequency weights add up to more.
+        // More rows than the rank but a total weight not above it (`n > rank`,
+        // `wnobs <= rank`) is left to the `df_resid` check below, which only an estimated
+        // scale needs.
+        let wnobs = self.freq_weights.sum();
+        if n <= rank && wnobs <= rank as f64 {
             return Err(Error::InsufficientObservations { nobs: n, rank });
         }
         if rank < self.x.ncols() && opts.cov_type != CovType::NonRobust {
@@ -485,7 +497,6 @@ impl Glm {
                 self.x.ncols()
             )));
         }
-        let wnobs = self.freq_weights.sum();
         let iw = self.iweights();
         if !(wnobs > 0.0 && wnobs.is_finite() && iw.sum() > 0.0 && iw.sum().is_finite()) {
             return Err(Error::InvalidInput(
