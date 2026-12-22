@@ -7,6 +7,7 @@
 //! | [`outliers_influence`] | `statsmodels.stats.outliers_influence` (`variance_inflation_factor`) |
 //! | [`weightstats`] | `statsmodels.stats.weightstats` (`ttest_ind`, `ztest`) |
 //! | [`contrast`] | `statsmodels.stats.contrast` (the results of `t_test`, `f_test` and `wald_test`) |
+//! | [`multitest`] | `statsmodels.stats.multitest` (`multipletests`: Bonferroni, Sidak, Holm, Holm-Sidak, Simes-Hochberg, Hommel, FDR Benjamini-Hochberg and Benjamini-Yekutieli) |
 //! | [`proportion`] | `statsmodels.stats.proportion` (`proportion_confint`, `proportions_ztest`) |
 //! | [`anova`] | `statsmodels.stats.anova` (`anova_lm` types I, II and III with optional robust covariance, model comparison) |
 //!
@@ -44,6 +45,7 @@
 pub mod anova;
 pub mod contrast;
 pub mod diagnostic;
+pub mod multitest;
 pub mod outliers_influence;
 pub mod proportion;
 mod special;

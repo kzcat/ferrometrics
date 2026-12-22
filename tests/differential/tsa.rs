@@ -3,7 +3,7 @@
 use ferrometrics::Error;
 use ferrometrics::tsa::{
     AcfOptions, AdfRegression, AutoLag, AutoReg, KpssLags, KpssRegression, LjungBoxLags,
-    PacfMethod, Trend, acf, acorr_ljungbox, adfuller, kpss, pacf,
+    PacfMethod, Trend, acf, acorr_ljungbox, adfuller, hpfilter, kpss, pacf,
 };
 use serde_json::Value;
 
@@ -16,6 +16,7 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("kpss", kpss_h),
     ("ljungbox", lb_h),
     ("autoreg", ar_h),
+    ("hpfilter", hp_h),
     ("arima", ss_h),
     ("sarimax", ss_h),
 ];
@@ -500,5 +501,26 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
         c.f64("sm_default_llf"),
         c.f64("sm_best_llf")
     ));
+    Ok(o)
+}
+
+/// The Hodrick-Prescott system `I + lamb K'K` has a condition number of about `1 + 16 lamb`.
+/// Against a 60-digit solution both statsmodels' sparse solve and ours err by up to
+/// `1.6e-16 * lamb` relative to each trend value, and by `~ eps * cond * max|x|` absolute
+/// (`tools/differential/hpfilter_precision.py`; the same numbers, and the largest difference of
+/// the parity fixtures, are in `tests/parity_tsa_filters.rs`). The trend therefore gets a
+/// relative `max(TOL, 1e-15 * lamb)`. Both outputs get an absolute floor of
+/// `2e-15 * max|x| * (1 + 16 lamb)` (about 5 times the largest observed difference of
+/// `4.1e-16`): the trend of a series that crosses zero has entries near 0, and the cycle is a
+/// difference of two numbers of the size of `x`.
+fn hp_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let lamb = c.f64("lamb");
+    let (cycle, trend) = hpfilter(&x, lamb)?;
+    let xmax = max_abs(&x);
+    let abs = 2e-15 * xmax * (1.0 + 16.0 * lamb);
+    let mut o = Out::new();
+    o.push_abs("trend", trend, TOL.max(1e-15 * lamb), abs)
+        .push_abs("cycle", cycle, TOL, abs);
     Ok(o)
 }

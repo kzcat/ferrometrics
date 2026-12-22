@@ -55,6 +55,7 @@
 //! | `durbin_watson`, `jarque_bera`, `omni_normtest` | [`stats::stattools`] |
 //! | `variance_inflation_factor` | [`stats::outliers_influence`] |
 //! | `ttest_ind`, `ztest` | [`stats::weightstats`] |
+//! | `multipletests` | [`stats::multitest`] |
 //! | `proportion_confint`, `proportions_ztest` | [`stats::proportion`] |
 //! | `acf`, `pacf`, `adfuller`, `kpss`, `acorr_ljungbox` | [`tsa`] |
 //! | `AutoReg`, `ARIMA`, `SARIMAX` | [`tsa::AutoReg`], [`tsa::Arima`], [`tsa::Sarimax`] |

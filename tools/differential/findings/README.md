@@ -130,6 +130,23 @@ MA root within 1e-2 of the unit circle (`E2E_BOUNDARY` in `tools/differential/mo
 gap is still printed in the case note. This is a known weakness of the optimizer, not a numerical
 mismatch: [issue #18](https://github.com/kzcat/ferrometrics/issues/18).
 
+Seed 20261221, sarimax index 108 (SARIMAX (2,0,2)x(1,1,0,12), n = 245, issue #45): our fit ran to
+the point where both lag polynomials have a root on the unit circle and the AR and MA factors
+cancel (llf -370.51), and the OPG step there failed, so `fit()` returned `Err`; statsmodels ends
+at -367.73. The cause was the line search: the optimizer used a doubling strong-Wolfe search,
+scipy's L-BFGS-B (which statsmodels calls) uses Moré-Thuente's `dcsrch`. The path on such a
+likelihood is sensitive to every detail; scipy itself with exact (complex-step) gradients ends at
+-388.49 on this series, statsmodels' default (forward differences) at -367.73. With scipy's line
+search ported (src/tsa/optimize.rs) our fit ends at -367.698 (an MA root on the unit circle) and
+index 311 above at -99.0055 (statsmodels -99.0088); both are pinned in
+`tests/parity_tsa_diff_sarimax_boundary.rs`. On the CI inputs of seeds 20261221 and 20261222
+(1600 cases) the change removed 3 `Err` results (index 108 itself and two gray cases) and left no
+new failures. Our fit is above statsmodels' default fit by more than 1e-6 (relative) in 479 of
+1513 compared fits (474 before) and below it in 7 (8 before), but it still ends in other local
+maxima than statsmodels' and in a few cases in a worse one than before the change (seed 20261221 sarimax index 371, SARIMAX
+(2,2,2)x(1,0,0,3): -320.63 against statsmodels' -319.10, and -281.16 before; scipy with
+complex-step gradients ends at -322.30 there). A multi-start fit is what remains for #18.
+
 ## (e) Found in the 0.1.1 review
 
 * **Unpinned reference environment.** The generators pinned only `statsmodels==0.14.*`. A review
@@ -280,7 +297,67 @@ different `lm` and `fvalue`; ferrometrics is the closest to the truth. Reproduce
   all models) and of 12,000 `het_white` cases (six other seeds) has no failure.
 * Not changed: the Breusch-Pagan test, whose auxiliary design is `exog` itself.
 
-## (h) `proportion_confint(method="binom_test")`: limits below 1e-4 are only as exact as `brentq`'s tolerance
+## (h) GLM HC standard errors: the IRLS weights make the Hessian far worse conditioned than the design
+
+[Issue #21](https://github.com/kzcat/ferrometrics/issues/21), from the 0.1.0 run and still failing
+on 7d3708e. GLM gaussian / inverse-power link / HC2 with `freq_weights` and `scale="X2"`, seed 302
+index 423, n = 36, p = 3, explicit constant, one column 3.1e-6 from a combination of the others
+except in one row with an x outlier (420), design `cond` 71. ferrometrics' `bse` were 4.9e-3 off
+statsmodels' under a tolerance of 1e-6. The 0.1.0 inputs have expired; the case regenerated on a
+Linux machine in the pinned environment gives the same numbers and is committed as the second line
+of `tests/differential/regressions/glm.jsonl`.
+
+* For GLM, HC1, HC2 and HC3 are all `cov_white_simple(use_correction=False)` in statsmodels
+  (`GLMResults` has no `cov_HCx`), i.e. HC0 with no leverage term, as in ferrometrics: there are no
+  leverages to compare. The sandwich is `H^-1 S H^-1` with `H = model.hessian(params)` (observed)
+  and `S` from `score_obs / sqrt(freq_weights)`, both inverted or multiplied in floating point.
+* Independent reference, 80-digit mpmath: Newton on the score to the exact MLE (4 steps, score
+  norm 5e-74), then the observed-Hessian sandwich there. The `bse` are 11739.807176, 273850.93385,
+  379690.77334. statsmodels is 4.6e-3 off them (4.5e-3 for the third), ferrometrics 2.1e-4 to
+  3.2e-4. Both parameter vectors are 7.5e-7 off the MLE (IRLS stops on the deviance), which moves
+  the exact `bse` by only 3.7e-6. The difference is rounding in the sandwich, not the fit.
+* Where: the IRLS weight of a row is `freq_weight * mu^4`, and `|mu|` goes from 2.5e-9 (the
+  outlier row, weight 4e-35) to 3.9, so the weighted design is the near-collinear one without that
+  row (whose `cond` is 7.8e5). The condition number of the Hessian is 6.0e13, and
+  `eps * cond(H)` is 1.3e-2: rounding the entries of `X' diag(w) X` alone moves its inverse by
+  up to that. The same sandwich evaluated exactly on statsmodels' own floating-point factors
+  (`hessian_factor`, `score_factor`) is 4.6e-3 from statsmodels' `bse` and 3.7e-6 from the MLE
+  value; perturbing those factors by random relative 2.2e-16 moves it by 4e-16. The design `cond` (71) does not see any of this.
+* statsmodels' answer moves with the presentation of the same input: over nine presentations
+  (rows reversed, six fixed random row permutations, columns reversed) its `bse[0]` is between
+  11702.2 and 11808.1. The relative range of each `bse` (`robust_ref_spread`, one per
+  coefficient) is 8.8e-3 to 9.0e-3, that of each `cov_params` entry 1.8e-2
+  (`robust_ref_spread_cov`, each entry divided by the larger of its own magnitude and the
+  harness's `ABS_FLOOR` of 1e-12 times the largest entry).
+* Over 1,501 non-gray HC0-HC3 cases (glm seeds 301-312, 1,000 cases each), against the exact
+  sandwich on statsmodels' own factors (`tools/differential/glm_sandwich_ref.py`): 232 `bse`
+  entries had an error above 1e-12 (4 above 1e-7: the three of index 423 and one at 1.0e-7),
+  at most 1.07 times their own spread (median 0.40, 99th percentile 0.94); 1,824 `cov_params`
+  entries had an error above 1e-12 (relative, with the same floor), at most 1.36 times their own
+  spread (median 0.38). None of them had a spread of 0. The spreads are per entry because one number per case
+  does not bound them: the largest `bse` spread of a case was up to 1.3e3 times smaller than the
+  error of one of its `cov_params` entries near zero, and in seed 301 index 637 the `bse` spreads
+  range over 5e4. The `bse` error was at most 6.5 times `eps * cond(H)`; the design `cond` does
+  not bound it: index 423 is 4e9 times `eps * cond^2`.
+* Rule: the generator records both spreads for HC0-HC3 (`robust_ref_spread` in models/genmod.py;
+  not for HAC, whose estimator depends on the row order; `meta.robust_ref_spread_failed` says why
+  when the measurement fails). `tests/differential/genmod.rs` compares each `bse` entry, and the
+  `tvalues`, `pvalues` and confidence limits of that coefficient, no tighter than `10` times its
+  spread, and each `cov_params` entry no tighter than `10` times its own (`REF_SPREAD_FACTOR`, as
+  for the White test in (g)); an entry whose allowance is above 5% is skipped. Entries the spread
+  does not loosen keep exactly their earlier comparison. Of the 1,501 cases this loosens the
+  three `bse` of index 423 and 24 `cov_params` entries in three cases (index 423, seed 301
+  index 637 and seed 304 index 508); 9 entries, all of index 423, are skipped. The parameters,
+  fitted values and likelihoods of index 423 are still compared. No comparison of a
+  floating-point sandwich with any reference can be tighter there than `eps * cond(H)`, 1.3e-2.
+  A missing measurement leaves the comparison as strict as before.
+* A local run of the 12,000 glm cases of seeds 301-312 has three failures, none of them HC and none
+  touched by this rule (their cases carry no `robust_ref_spread`): seed 304 index 448
+  (negative binomial / cloglog / HAC, n = 3, `params` 1.7e-3 apart), seed 305 index 77 (Tweedie /
+  log, statsmodels raises on non-finite weights, ferrometrics returns non-finite `llf`) and seed 311
+  index 617 (gamma / inverse-power / HAC, n = 7, a `bse` of 5e-8 next to t = 5e7, 87% apart).
+
+## (i) `proportion_confint(method="binom_test")`: limits below 1e-4 are only as exact as `brentq`'s tolerance
 
 statsmodels inverts the exact binomial test with `scipy.optimize.brentq` at its default absolute
 tolerance `xtol=2e-12`. For a limit of 1e-11 that is 20%, so the last iterate, and with it the
@@ -341,5 +418,6 @@ is printed but does not fail; `smError` is the number of cases where statsmodels
 
 The single failure left: GLM gaussian / inverse-power link / HC2 (seed 302, index 423), n = 36,
 near-collinear design: bse differs by 4.9e-3 although the design condition number is 71 (the near
-collinear column is 3e-6 from a combination of the others). Not analysed further
+collinear column is 3e-6 from a combination of the others). Analysed in (h): rounding in
+statsmodels' sandwich, whose Hessian is far worse conditioned than the design
 ([issue #21](https://github.com/kzcat/ferrometrics/issues/21)).

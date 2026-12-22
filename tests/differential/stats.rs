@@ -6,6 +6,7 @@ use ferrometrics::regression::CovType;
 use ferrometrics::stats::Alternative;
 use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm, anova_lm_robust};
 use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
+use ferrometrics::stats::multitest::{MultiTestMethod, multipletests};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
 use ferrometrics::stats::proportion::{ConfintMethod, proportion_confint, proportions_ztest};
 use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
@@ -26,6 +27,7 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("het_white", white),
     ("vif", vif),
     ("anova", anova),
+    ("multipletests", multipletests_h),
 ];
 
 /// Quantities computed from sums of squares about the mean: the relative error of a
@@ -299,7 +301,7 @@ fn prop_confint(c: &Case) -> Result<Out, Error> {
     let (low, upp) = proportion_confint(c.f64("count"), c.f64("nobs"), c.f64("alpha"), method)?;
     // `binom_test` limits below 1e-4 are only determined to about `brentq`'s absolute tolerance
     // of 2e-12 (the generator measures how far statsmodels' own limits move with it,
-    // `meta.ref_spread`); the comparison is no tighter than that (findings/README.md (h)).
+    // `meta.ref_spread`); the comparison is no tighter than that (findings/README.md (i)).
     let tol = clamp_tol(TOL.max(c.meta_f64("ref_spread").unwrap_or(0.0)));
     // `binom_test`: the sign of the p-value minus alpha at the root of `brentq` decides whether
     // statsmodels takes its "conservative" step, and where that sign is rounding noise either
@@ -335,5 +337,35 @@ fn prop_ztest(c: &Case) -> Result<Out, Error> {
         clamp_tol(TOL.max(1e-13 * (1.0 + r.statistic * r.statistic))),
         1e-300,
     );
+    Ok(o)
+}
+
+/// `reject` is compared exactly (as 0 and 1), the corrected p-values and levels at the parity
+/// tolerance without an absolute floor: both sides evaluate the same closed forms (the p-values
+/// span 1e-300 to 1).
+fn multipletests_h(c: &Case) -> Result<Out, Error> {
+    let method: MultiTestMethod = c.str("method").parse()?;
+    let r = multipletests(
+        &c.dvec("pvals"),
+        c.f64("alpha"),
+        method,
+        c.bool("is_sorted"),
+        c.bool("returnsorted"),
+    )?;
+    let mut o = Out::new();
+    o.push_abs(
+        "reject",
+        r.reject.iter().map(|&b| f64::from(u8::from(b))),
+        0.0,
+        0.0,
+    )
+    .push_abs(
+        "pvals_corrected",
+        r.pvals_corrected.iter().copied(),
+        TOL,
+        0.0,
+    )
+    .scalar("alphac_sidak", r.alphac_sidak, TOL)
+    .scalar("alphac_bonf", r.alphac_bonf, TOL);
     Ok(o)
 }
