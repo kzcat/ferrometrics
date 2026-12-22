@@ -7,7 +7,7 @@ use statrs::distribution::{ContinuousCDF, Normal};
 use super::cov::CovType;
 use super::families::{Family, Link};
 use crate::error::{Error, Result};
-use crate::stats::contrast::{self, Inference, TTestResults, WaldTestResults};
+use crate::stats::contrast::{self, Inference, TTestResults, WaldOptions, WaldTestResults};
 use crate::tools::ModelNames;
 
 /// Maximum number of IRLS iterations (`maxiter=100` in statsmodels).
@@ -901,7 +901,20 @@ impl GlmResults {
         q: Option<&DVector<f64>>,
         use_t: Option<bool>,
     ) -> Result<TTestResults> {
-        contrast::t_test(&self.inference(), r_matrix, q, use_t)
+        contrast::t_test(&self.inference(), r_matrix, q, use_t, None)
+    }
+
+    /// [`t_test`](Self::t_test) with an alternative covariance of the parameters,
+    /// `cov_p` in statsmodels. See
+    /// [`RegressionResults::t_test_with`](crate::regression::RegressionResults::t_test_with).
+    pub fn t_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_t: Option<bool>,
+        cov_p: Option<&DMatrix<f64>>,
+    ) -> Result<TTestResults> {
+        contrast::t_test(&self.inference(), r_matrix, q, use_t, cov_p)
     }
 
     /// F-test of the joint hypothesis `r_matrix * params = q`, like `f_test` in
@@ -948,7 +961,33 @@ impl GlmResults {
         q: Option<&DVector<f64>>,
         use_f: Option<bool>,
     ) -> Result<WaldTestResults> {
-        contrast::wald_test(&self.inference(), r_matrix, q, use_f)
+        contrast::wald_test(&self.inference(), r_matrix, q, use_f, &WaldOptions::new())
+    }
+
+    /// [`f_test`](Self::f_test) with the options `cov_p` and `invcov`. See
+    /// [`RegressionResults::f_test_with`](crate::regression::RegressionResults::f_test_with).
+    pub fn f_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        cov_p: Option<&DMatrix<f64>>,
+        invcov: Option<&DMatrix<f64>>,
+    ) -> Result<WaldTestResults> {
+        let options = WaldOptions::from_parts(cov_p, invcov);
+        self.wald_test_with(r_matrix, q, Some(true), &options)
+    }
+
+    /// [`wald_test`](Self::wald_test) with the options `cov_p`, `invcov` and
+    /// `df_constraints` ([`WaldOptions`]). See
+    /// [`RegressionResults::wald_test_with`](crate::regression::RegressionResults::wald_test_with).
+    pub fn wald_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_f: Option<bool>,
+        options: &WaldOptions,
+    ) -> Result<WaldTestResults> {
+        contrast::wald_test(&self.inference(), r_matrix, q, use_f, options)
     }
 
     /// Confidence intervals for the parameters, like `conf_int(alpha)`

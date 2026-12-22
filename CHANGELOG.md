@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::results_at`, `Sarimax::fit` and `Arima::fit` returned an error where a lag polynomial
+  has a root on the unit circle, although the log-likelihood is finite there (#69, a follow-up of
+  #45): the complex step of the OPG scores moves the roots past the circle, where the stationary
+  initialization is not defined. They now return the results, which match statsmodels' (the
+  log-likelihood, the residuals and the forecasts, within the precision of statsmodels' own
+  initialization there), with `NaN` for `cov_params`, `bse`, `zvalues`, `pvalues` and the bounds
+  of `conf_int`. statsmodels returns finite standard errors at such points, but they are noise
+  (they move by a factor of 100 or more when the step of its scores is multiplied by 0.1 or 10).
 - `Sarimax::fit` (and `Arima::fit`) could end at a worse point than statsmodels when the
   likelihood has a maximum near the stationarity or invertibility boundary: on one SARIMAX
   (2,0,2)x(1,1,0,12) series it ran to the boundary where the AR and MA factors cancel and
@@ -70,6 +78,27 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `multipletests`: the methods `fdr_tsbh` (alias `fdr_2sbh`), `fdr_tsbky` (`fdr_2sbky`,
+  `fdr_twostage`) and `fdr_gbs`, so that it covers every `method` of statsmodels. They are the new
+  variants `MultiTestMethod::FdrTsbh`, `FdrTsbky` and `FdrGbs`, which `MultiTestMethod::from_str`
+  now parses instead of returning a "not implemented" error. The two-stage methods run the
+  default `maxiter=1` of statsmodels in `multipletests`; the new `multipletests_with_maxiter`
+  takes `maxiter` (0 a single stage, -1 full iteration, any other integer accepted as in
+  statsmodels) and keeps the signature of `multipletests`. The corrected p-values of the
+  two-stage methods depend on `alpha`. The results match statsmodels 0.14.6 on 22 new fixtures
+  and in the `multipletests` differential model (#63).
+- `t_test`, `f_test` and `wald_test` on `BinaryResults` (Logit and Probit), in the matrix form of
+  statsmodels. Like statsmodels they use the normal and chi-squared distributions by default
+  (`use_t` is false) and `df_resid` for the t and F forms. New `t_test_with`, `f_test_with` and
+  `wald_test_with` on `RegressionResults`, `GlmResults` and `BinaryResults` take the options
+  `cov_p` (an alternative covariance of the parameters), `invcov` (the inverse covariance of the
+  restrictions) and `df_constraints` (`stats::contrast::WaldOptions`); `scalar` has no
+  counterpart, the statistic is always a number. A non-finite `cov_p` or `invcov`, a wrong shape,
+  `cov_p` together with `invcov` and `df_constraints = 0` are errors. Constraint strings, a
+  restriction matrix with dependent rows, `wald_test_terms` and `t_test_pairwise` are tracked in
+  [#75](https://github.com/kzcat/ferrometrics/issues/75),
+  [#76](https://github.com/kzcat/ferrometrics/issues/76) and
+  [#77](https://github.com/kzcat/ferrometrics/issues/77) (#43).
 - `stats::proportion`: `proportion_confint` with the six methods of statsmodels (`normal`,
   `agresti_coull`, `beta`, `wilson`, `jeffreys` and `binom_test`, as `ConfintMethod`) and
   `proportions_ztest` for one and two samples (`value`, `alternative`, `prop_var`). The
@@ -93,15 +122,15 @@ All notable changes to this project are documented here. The format follows
   `MultiTestResult` (`reject`, `pvals_corrected`, `alphac_sidak`, `alphac_bonf`). Where
   statsmodels computes with invalid input, this is an `Err`: an empty vector, a p-value that
   is NaN or outside [0, 1], an `alpha` outside (0, 1), and `is_sorted = true` for p-values that
-  are not in ascending order. The two-stage methods and `fdr_gbs` are not implemented yet
-  ([#63](https://github.com/kzcat/ferrometrics/issues/63)) (#38).
+  are not in ascending order. The two-stage methods and `fdr_gbs` follow in #63 (#38).
 - `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
   `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
   results types in the new `stats::contrast` module (`TTestResults`,
   `WaldTestResults`). They use the covariance of the results, so a robust `cov_type`
   chosen at fit time applies. A restriction matrix with linearly dependent rows is an
-  error, where statsmodels lowers the degrees of freedom. Constraint strings, Logit and
-  Probit, and `cov_p` are not supported yet ([#43](https://github.com/kzcat/ferrometrics/issues/43)).
+  error, where statsmodels lowers the degrees of freedom
+  ([#76](https://github.com/kzcat/ferrometrics/issues/76)). Constraint strings are not
+  supported yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)).
 - A browser demo at <https://kzcat.github.io/ferrometrics/>: fit a model with
   ferrometrics compiled to WebAssembly and compare every number with statsmodels
   running in Pyodide. The code is in `demo/` (a separate crate, not part of the

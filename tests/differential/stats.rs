@@ -6,7 +6,7 @@ use ferrometrics::regression::CovType;
 use ferrometrics::stats::Alternative;
 use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm, anova_lm_robust};
 use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
-use ferrometrics::stats::multitest::{MultiTestMethod, multipletests};
+use ferrometrics::stats::multitest::{MultiTestMethod, multipletests_with_maxiter};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
 use ferrometrics::stats::proportion::{ConfintMethod, proportion_confint, proportions_ztest};
 use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
@@ -345,10 +345,16 @@ fn prop_ztest(c: &Case) -> Result<Out, Error> {
 /// span 1e-300 to 1).
 fn multipletests_h(c: &Case) -> Result<Out, Error> {
     let method: MultiTestMethod = c.str("method").parse()?;
-    let r = multipletests(
+    // `maxiter` is drawn for every method; only the two-stage ones use it.
+    let maxiter = c
+        .get("maxiter")
+        .as_i64()
+        .expect("input.maxiter is not an integer");
+    let r = multipletests_with_maxiter(
         &c.dvec("pvals"),
         c.f64("alpha"),
         method,
+        maxiter,
         c.bool("is_sorted"),
         c.bool("returnsorted"),
     )?;

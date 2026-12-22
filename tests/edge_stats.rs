@@ -8,7 +8,7 @@ use ferrometrics::stats::anova::{
     AnovaTerm, AnovaType, anova_lm, anova_lm_models, anova_lm_robust,
 };
 use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
-use ferrometrics::stats::multitest::{MultiTestMethod, multipletests};
+use ferrometrics::stats::multitest::{MultiTestMethod, multipletests, multipletests_with_maxiter};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
 use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
 use ferrometrics::stats::weightstats::{UseVar, ttest_ind, ztest};
@@ -322,7 +322,7 @@ fn anova_models_inputs() {
 
 // ---- multitest -------------------------------------------------------------
 
-const ALL_METHODS: [MultiTestMethod; 8] = [
+const ALL_METHODS: [MultiTestMethod; 11] = [
     MultiTestMethod::Bonferroni,
     MultiTestMethod::Sidak,
     MultiTestMethod::HolmSidak,
@@ -331,6 +331,9 @@ const ALL_METHODS: [MultiTestMethod; 8] = [
     MultiTestMethod::Hommel,
     MultiTestMethod::FdrBh,
     MultiTestMethod::FdrBy,
+    MultiTestMethod::FdrTsbh,
+    MultiTestMethod::FdrTsbky,
+    MultiTestMethod::FdrGbs,
 ];
 
 #[test]
@@ -387,18 +390,6 @@ fn multipletests_method_names() {
     for bad in ["", "bogus", "holm ", "fdr", "b onf"] {
         assert!(bad.parse::<MultiTestMethod>().is_err(), "{bad:?}");
     }
-    // statsmodels accepts these, this crate does not implement them.
-    for name in [
-        "fdr_tsbh",
-        "fdr_2sbh",
-        "fdr_tsbky",
-        "fdr_2sbky",
-        "fdr_twostage",
-        "fdr_gbs",
-    ] {
-        let e = name.parse::<MultiTestMethod>().unwrap_err();
-        assert!(e.to_string().contains("not implemented"), "{name}: {e}");
-    }
     // The alias lists of statsmodels, in any letter case.
     for (names, want) in [
         (
@@ -418,6 +409,12 @@ fn multipletests_method_names() {
             &["fdr_by", "fdr_n", "fdr_c", "fdrn", "fdrcorr"],
             MultiTestMethod::FdrBy,
         ),
+        (&["fdr_tsbh", "fdr_2sbh"], MultiTestMethod::FdrTsbh),
+        (
+            &["fdr_tsbky", "fdr_2sbky", "fdr_twostage"],
+            MultiTestMethod::FdrTsbky,
+        ),
+        (&["fdr_gbs"], MultiTestMethod::FdrGbs),
     ] {
         for n in names {
             assert_eq!(n.parse::<MultiTestMethod>().unwrap(), want, "{n}");
@@ -426,6 +423,85 @@ fn multipletests_method_names() {
                 want,
                 "{n}"
             );
+        }
+    }
+}
+
+/// `maxiter` is any integer, as in statsmodels, where only a non-integer is a `TypeError`: a
+/// negative value other than -1 runs no iteration (like 0), a large one is full iteration, the
+/// methods other than the two-stage ones ignore it, and no value gives a non-finite or
+/// out-of-range result or lets invalid input through.
+#[test]
+fn multipletests_maxiter_values() {
+    // Some, but not all, hypotheses are rejected in the first stage and more in the next ones.
+    let p = v(&[
+        0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205, 0.212, 0.216, 0.222, 0.25, 0.5,
+    ]);
+    let run = |m: MultiTestMethod, k: i64| {
+        multipletests_with_maxiter(&p, 0.05, m, k, false, false).unwrap()
+    };
+    for m in [MultiTestMethod::FdrTsbh, MultiTestMethod::FdrTsbky] {
+        let none = run(m, 0);
+        for k in [-2, -3, -1000, i64::MIN] {
+            assert_eq!(run(m, k), none, "{m:?} maxiter {k}");
+        }
+        let full = run(m, -1);
+        for k in [100, i64::MAX] {
+            assert_eq!(run(m, k), full, "{m:?} maxiter {k}");
+        }
+        // `multipletests` is the default maxiter = 1; one iteration changes a single stage.
+        assert_eq!(multipletests(&p, 0.05, m, false, false).unwrap(), run(m, 1));
+        assert_ne!(none.pvals_corrected, run(m, 1).pvals_corrected);
+    }
+    for m in ALL_METHODS {
+        for k in [i64::MIN, -2, -1, 0, 1, 2, 3, i64::MAX] {
+            let r = run(m, k);
+            assert!(
+                r.pvals_corrected.iter().all(|x| (0.0..=1.0).contains(x)),
+                "{m:?} maxiter {k}"
+            );
+            if !matches!(m, MultiTestMethod::FdrTsbh | MultiTestMethod::FdrTsbky) {
+                assert_eq!(r, run(m, 1), "{m:?} ignores maxiter ({k})");
+            }
+            // The input checks do not depend on maxiter.
+            for bad in [v(&[]), v(&[0.1, f64::NAN]), v(&[0.1, 1.5])] {
+                assert!(multipletests_with_maxiter(&bad, 0.05, m, k, false, false).is_err());
+            }
+            assert!(multipletests_with_maxiter(&p, 1.0, m, k, false, false).is_err());
+            assert!(multipletests_with_maxiter(&v(&[0.2, 0.01]), 0.05, m, k, true, false).is_err());
+        }
+    }
+}
+
+/// The check of the two-stage methods that the number of rejections does not fall between stages
+/// (`Error::ConvergenceFailure`, a `RuntimeError` in statsmodels) is never hit: full iteration
+/// on pseudo-random vectors of several shapes always returns `Ok`.
+#[test]
+fn multipletests_full_iteration_never_fails() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    for case in 0..3000 {
+        let n = 2 + case % 60;
+        let effects = (next() * n as f64) as usize;
+        let p: Vec<f64> = (0..n)
+            .map(|i| {
+                if i < effects {
+                    next().powi(4) * 0.05
+                } else {
+                    next()
+                }
+            })
+            .collect();
+        for m in [MultiTestMethod::FdrTsbh, MultiTestMethod::FdrTsbky] {
+            for alpha in [0.01, 0.05, 0.3] {
+                let r = multipletests_with_maxiter(&v(&p), alpha, m, -1, false, false);
+                assert!(r.is_ok(), "case {case} {m:?} alpha {alpha}: {r:?}");
+            }
         }
     }
 }
