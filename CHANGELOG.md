@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Probit::new` now rejects a response that is not 0 or 1 (`Error::InvalidInput`), as
+  statsmodels does ("endog must be binary, either 0 or 1"). It accepted fractional responses
+  such as 0.25 and fitted them, reporting `converged` (#53).
+- `Logit` with a fractional response: `llnull` is now the value statsmodels reports, the maximum
+  over a constant of `sum(ln Lambda(q c))` with `q = 2y - 1` (it was the closed form for a 0/1
+  response). It can be above `llf`, so `llr` can be negative; `llr`, `llr_pvalue` and
+  `prsquared` follow. When all responses are on one side of 0.5 there is no maximum and the
+  supremum is used, as in statsmodels (`llnull = 0`, `llr < 0`, `llr_pvalue = 1` and an infinite
+  `prsquared` for rates that never reach 0.5; the fit itself is unaffected). 0/1 responses are
+  unchanged (#54).
 - `C(x)` on an integer column converted the values to `f64` before it looked for the levels, so
   integers above 2^53 that differ by 1 (two 64-bit identifiers, for example) became one level and
   the dummy column vanished. Integer columns now keep their `i64` values as levels: the levels,

@@ -19,6 +19,7 @@ struct Fixture {
     cov_params: Vec<Vec<f64>>,
     llf: f64,
     llnull: f64,
+    #[serde(deserialize_with = "number_or_inf")]
     prsquared: f64,
     llr: f64,
     llr_pvalue: f64,
@@ -29,6 +30,21 @@ struct Fixture {
     nobs: f64,
     converged: bool,
     iterations: usize,
+    /// Only the fractional-response fixtures: `llnull` of the same Nelder-Mead fit with
+    /// xtol=1e-12 and ftol=1e-14, i.e. the maximum of the null objective.
+    #[serde(default)]
+    llnull_tight: Option<f64>,
+}
+
+/// JSON has no infinity: the fixtures write an infinite `prsquared` as `\"inf\"`.
+fn number_or_inf<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    use serde::de::Error;
+    match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Number(n) => n.as_f64().ok_or_else(|| D::Error::custom("not an f64")),
+        serde_json::Value::String(s) if s == "inf" => Ok(f64::INFINITY),
+        serde_json::Value::String(s) if s == "-inf" => Ok(f64::NEG_INFINITY),
+        other => Err(D::Error::custom(format!("unexpected {other}"))),
+    }
 }
 
 /// Relative tolerance for Newton-Raphson MLE results.
@@ -87,6 +103,15 @@ fn run(name: &str) {
             );
         }
     }
+    if let Some(tight) = f.llnull_tight {
+        // The default statsmodels llnull stops within 2e-9 of the maximum (Nelder-Mead
+        // with xtol=ftol=1e-4); ferrometrics computes the maximum itself.
+        assert!(
+            approx::relative_eq!(res.llnull, tight, max_relative = 1e-11, epsilon = 1e-12),
+            "llnull: got {}, maximum {tight}",
+            res.llnull
+        );
+    }
     for (n, g, w) in [
         ("llf", res.llf, f.llf),
         ("llnull", res.llnull, f.llnull),
@@ -134,7 +159,94 @@ fn probit_without_constant() {
 }
 
 #[test]
+fn logit_fractional_issue_54() {
+    // llnull is above llf, so llr is negative and llr_pvalue is 1.
+    run("logit_fractional_issue");
+}
+
+#[test]
+fn logit_fractional_interior() {
+    run("logit_fractional_interior");
+}
+
+#[test]
+fn logit_fractional_mixed_with_zeros_and_ones() {
+    run("logit_fractional_mixed");
+}
+
+#[test]
+fn logit_fractional_without_constant() {
+    run("logit_fractional_noconst");
+}
+
+#[test]
+fn logit_fractional_without_null_maximum() {
+    // Every response is at least 0.5: llnull is the supremum, (number of 0.5) * ln(0.5).
+    run("logit_fractional_no_null_maximum");
+}
+
+#[test]
+fn logit_fractional_rates_below_half() {
+    // llnull = 0 (the supremum), llr < 0, llr_pvalue = 1, prsquared = inf.
+    run("logit_fractional_rates_below_half");
+}
+
+#[test]
+fn logit_fractional_rates_above_half() {
+    run("logit_fractional_rates_above_half");
+}
+
+#[test]
+fn logit_fractional_rates_with_zeros() {
+    run("logit_fractional_rates_with_zeros");
+}
+
+#[test]
+fn logit_fractional_constant_quarter() {
+    run("logit_fractional_constant_quarter");
+}
+
+#[test]
+fn logit_fractional_constant_half() {
+    run("logit_fractional_constant_half");
+}
+
+#[test]
 fn rejects_response_outside_unit_interval() {
     let x = DMatrix::from_element(3, 1, 1.0);
     assert!(Logit::new(DVector::from_vec(vec![0.0, 1.0, 2.0]), x).is_err());
+}
+
+#[test]
+fn probit_rejects_fractional_response_like_statsmodels() {
+    #[derive(Deserialize)]
+    struct Rejected {
+        y: Vec<f64>,
+        x: Vec<Vec<f64>>,
+        error: Message,
+    }
+    #[derive(Deserialize)]
+    struct Message {
+        #[serde(rename = "type")]
+        kind: String,
+        message: String,
+    }
+    for name in [
+        "probit_fractional_rejected_issue",
+        "probit_fractional_rejected_half",
+        "probit_fractional_rejected_near_one",
+    ] {
+        let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        let f: Rejected = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(f.error.kind, "ValueError", "{name}");
+        let x = DMatrix::from_row_iterator(f.x.len(), f.x[0].len(), f.x.iter().flatten().copied());
+        let err = Probit::new(DVector::from_vec(f.y.clone()), x.clone()).unwrap_err();
+        assert!(
+            err.to_string().contains(&f.error.message),
+            "{name}: got {err}, statsmodels says {}",
+            f.error.message
+        );
+        // The same response is fine for Logit.
+        assert!(Logit::new(DVector::from_vec(f.y), x).is_ok(), "{name}");
+    }
 }
