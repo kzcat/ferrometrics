@@ -16,6 +16,14 @@ LINK_CLASSES = {
     "logc": L.LogC, "cauchy": L.Cauchy, "cloglog": L.CLogLog, "loglog": L.LogLog,
 }
 
+# When a cloglog fit of a non-binomial family has a fitted mean this close to 1, the generator
+# measures how well statsmodels determines its parameters (`params_ref_spread`). At 1 - mu = d the
+# working response of IRLS holds the term g'(mu) (y - mu) with g'(mu) = 1 / (d |ln d|), 4e8 at
+# d = 1e-10 and, at statsmodels' clip d = eps, 1.2e14; whether its rounding reaches the parameters
+# depends on the weights of those rows, which the measurement sees and a cut-off does not.
+# findings/README.md (j)
+CLOGLOG_NEAR_ONE = 1e-10
+
 # links allowed per family, as in statsmodels (`family.links`)
 POWER_CLASS = ["log", "identity", "sqrt", "inverse_power", "inverse_squared", "power"]
 ALLOWED = {
@@ -184,6 +192,34 @@ def robust_ref_spread(fit, n, k, bse, cov, hac=False):
             return np.where(positive, (v.max(axis=0) - v.min(axis=0)) / np.where(positive, top, 1.0), 0.0)
 
         return (np.where(negative, 1.0, spread(b, 0.0)), spread(c, 1e-12 * float(np.abs(c).max()))), None
+    except Exception as e:  # noqa: BLE001 - a failed measurement leaves the comparison strict
+        return None, f"{type(e).__name__}: {str(e)[:200]}"
+
+
+def params_ref_spread(fit, n, params):
+    """How far statsmodels' own parameters move when the rows are presented in another order (the
+    reversed order and the six fixed random permutations of `robust_ref_spread`; the exact fit
+    does not depend on the row order, statsmodels' floating-point IRLS can). Returns `(spread, None)` with the absolute range
+    `max - min` of each parameter over the eight runs, or `(None, reason)` when a run raises or
+    gives a non-finite parameter (the key is then left out of `meta`, and the harness compares as
+    strictly as before).
+
+    Measured for cloglog fits with a fitted mean at 1 (`CLOGLOG_NEAR_ONE`): statsmodels clips the
+    mean to 1 - eps in the link derivative, so the working response holds terms of 1.2e14 whose
+    rounding can be the parameter (seed 304 index 448: an intercept and three rows all at the clip,
+    no finite MLE, statsmodels' parameter between 4.2896 and 4.3056 over the row orders) or can
+    vanish under the weights of the other rows (seed 312 index 210: two columns, 47 rows, the
+    parameters the same to 1e-15). findings/README.md (j)."""
+    try:
+        rng = np.random.default_rng(12345)
+        perms = [np.arange(n)[::-1]] + [rng.permutation(n) for _ in range(6)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with np.errstate(all="ignore"):
+                v = np.array([params] + [np.asarray(fit(rows=p).params, float) for p in perms])
+        if not np.all(np.isfinite(v)):
+            return None, "non-finite params in a presentation"
+        return v.max(axis=0) - v.min(axis=0), None
     except Exception as e:  # noqa: BLE001 - a failed measurement leaves the comparison strict
         return None, f"{type(e).__name__}: {str(e)[:200]}"
 
@@ -367,6 +403,16 @@ def build_glm(rng, index):
         if lo < 1e-5:
             meta["gray"] = True  # fit on the boundary of the mean's domain (separation / mu -> 0)
             meta["boundary"] = True
+        if name != "binomial" and lname == "cloglog" and 1 - mu_hat.max() < CLOGLOG_NEAR_ONE:
+            # a link whose mean is below 1 for a family whose mean is not, fitted at mu -> 1
+            # (`1 - mu` is 0 when mu rounds to 1; the binomial is gray there by the rule above).
+            # Seven extra fits for the 58 of 12,000 cases of seeds 301-312 that get here.
+            # findings/README.md (j)
+            spread, why = params_ref_spread(fit, n, np.asarray(expected["params"], float))
+            if spread is not None:
+                meta["params_ref_spread"] = spread
+            else:
+                meta["params_ref_spread_failed"] = why
     if info["rank"] < X.shape[1]:
         # IRLS on a rank-deficient design: the pinv / lstsq cut-offs (statsmodels uses
         # lstsq(rcond=-1) for the step and pinv(X'X) for the covariance) decide on rounding noise

@@ -4,6 +4,7 @@ use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ChiSquared, Continuous, ContinuousCDF, Normal};
 
 use crate::error::{Error, Result};
+use crate::stats::contrast::{self, Inference, TTestResults, WaldOptions, WaldTestResults};
 use crate::tools::ModelNames;
 
 /// Maximum number of Newton iterations (`maxiter=35` in statsmodels).
@@ -528,6 +529,145 @@ impl BinaryModel {
 }
 
 impl BinaryResults {
+    fn inference(&self) -> Inference<'_> {
+        Inference {
+            params: &self.params,
+            cov_params: &self.cov_params,
+            df_resid: self.df_resid,
+            // statsmodels discrete results use the normal and chi-squared distributions.
+            use_t: false,
+        }
+    }
+
+    /// z-tests of linear restrictions `r_matrix * params = q`, one per row, like
+    /// `t_test` in statsmodels. Logit and Probit results use the normal distribution
+    /// (`use_t` is false), so `tvalue` is a z statistic unless `use_t = Some(true)` asks
+    /// for the t distribution with `df_resid` degrees of freedom.
+    ///
+    /// `use_t = Some(true)` switches `tvalue` to the t distribution, as `t_test(use_t=True)`
+    /// does in statsmodels. The standard errors are those of `cov_params` (the inverse of
+    /// the negative Hessian). See [`RegressionResults::t_test`](crate::regression::RegressionResults::t_test)
+    /// for the arguments and the errors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::Logit;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Logit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.t_test([[0, 1]])
+    /// let t = res.t_test(&DMatrix::from_row_slice(1, 2, &[0.0, 1.0]), None, None)?;
+    /// assert!((t.effect[0] - res.params[1]).abs() < 1e-12);
+    /// assert!((t.pvalue[0] - res.pvalues[1]).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn t_test(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_t: Option<bool>,
+    ) -> Result<TTestResults> {
+        contrast::t_test(&self.inference(), r_matrix, q, use_t, None)
+    }
+
+    /// [`t_test`](Self::t_test) with an alternative covariance of the parameters,
+    /// `cov_p` in statsmodels. See
+    /// [`RegressionResults::t_test_with`](crate::regression::RegressionResults::t_test_with).
+    pub fn t_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_t: Option<bool>,
+        cov_p: Option<&DMatrix<f64>>,
+    ) -> Result<TTestResults> {
+        contrast::t_test(&self.inference(), r_matrix, q, use_t, cov_p)
+    }
+
+    /// F-test of the joint hypothesis `r_matrix * params = q`, like `f_test` in
+    /// statsmodels: [`wald_test`](Self::wald_test) with the F distribution and
+    /// `df_resid` as the denominator degrees of freedom.
+    pub fn f_test(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+    ) -> Result<WaldTestResults> {
+        self.wald_test(r_matrix, q, Some(true))
+    }
+
+    /// [`f_test`](Self::f_test) with the options `cov_p` and `invcov`. See
+    /// [`RegressionResults::f_test_with`](crate::regression::RegressionResults::f_test_with).
+    pub fn f_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        cov_p: Option<&DMatrix<f64>>,
+        invcov: Option<&DMatrix<f64>>,
+    ) -> Result<WaldTestResults> {
+        let options = WaldOptions::from_parts(cov_p, invcov);
+        self.wald_test_with(r_matrix, q, Some(true), &options)
+    }
+
+    /// Wald test of the joint hypothesis `r_matrix * params = q`, like `wald_test` in
+    /// statsmodels. Logit and Probit results default to the chi-squared distribution
+    /// (`use_f = None` means `false`); `use_f = Some(true)` gives the F test with
+    /// `df_resid` denominator degrees of freedom.
+    /// See [`RegressionResults::wald_test`](crate::regression::RegressionResults::wald_test)
+    /// for the statistic, the degrees of freedom and the differences from statsmodels.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::Probit;
+    /// use ferrometrics::stats::contrast::WaldDistribution;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Probit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.wald_test([[0, 1]], scalar=True)
+    /// let w = res.wald_test(&DMatrix::from_row_slice(1, 2, &[0.0, 1.0]), None, None)?;
+    /// assert_eq!(w.distribution, WaldDistribution::ChiSquared);
+    /// // For one restriction the chi-squared statistic is the squared z value.
+    /// assert!((w.statistic - res.tvalues[1].powi(2)).abs() < 1e-9);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn wald_test(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_f: Option<bool>,
+    ) -> Result<WaldTestResults> {
+        self.wald_test_with(r_matrix, q, use_f, &WaldOptions::new())
+    }
+
+    /// [`wald_test`](Self::wald_test) with the options `cov_p`, `invcov` and
+    /// `df_constraints` ([`WaldOptions`]). See
+    /// [`RegressionResults::wald_test_with`](crate::regression::RegressionResults::wald_test_with).
+    pub fn wald_test_with(
+        &self,
+        r_matrix: &DMatrix<f64>,
+        q: Option<&DVector<f64>>,
+        use_f: Option<bool>,
+        options: &WaldOptions,
+    ) -> Result<WaldTestResults> {
+        contrast::wald_test(&self.inference(), r_matrix, q, use_f, options)
+    }
+
     /// Confidence intervals for the parameters, like `conf_int(alpha)`
     /// (normal quantiles). Returns `(lower, upper)`. `alpha` must be strictly
     /// between 0 and 1.

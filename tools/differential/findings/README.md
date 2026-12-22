@@ -386,6 +386,53 @@ most limits are then below 1e-4). Without the `ref_spread` rule one case fails
 loosens the comparison for most of them, and 844 of the 845 agree to 1e-7 without it. In the
 standard draw (`nobs` up to 1e6) a limit below 1e-4 is rare (count 1 to 2 and a small alpha).
 
+## (j) GLM with the cloglog link fitted at mu -> 1: the parameters can be rounding noise
+
+[Issue #71](https://github.com/kzcat/ferrometrics/issues/71), from the local run of glm seeds 301-312
+in (h). Negative binomial (alpha 0.84) / cloglog / HAC, seed 304 index 448: an intercept and
+`y = (0, 2, 1)`. ferrometrics' `params[0]` was 4.299321, statsmodels' 4.292021 (7.3e-3 apart, 1.7e-3 relative);
+both report convergence after 3 iterations, and every other field agrees (`df_resid` is 2, so the
+covariance fields are not compared).
+
+* No finite MLE. With an intercept only the score is zero where `mu = mean(y) = 1`, and the
+  cloglog mean `1 - exp(-exp(b))` reaches 1 only as `b -> inf`. 60-digit mpmath: the deviance
+  decreases strictly towards its limit 1.82507905577858920; its derivative is -9.2e-6 at `b = 2`,
+  -2.3e-16 at 3, -7.4e-62 at statsmodels' answer and -2.6e-62 at ferrometrics'; the two deviances
+  differ by 4.7e-61. In float64 `mu` is exactly 1.0 for every `b` above 3.63.
+* Where the digits go: statsmodels' `CLogLog` clips `mu` to `1 - eps` in `deriv`, so the working
+  response `eta + g'(mu) (y - mu)` holds terms of `+-g'(1 - eps) = +-1.2e14` that cancel; their
+  rounding, `eps * 1.2e14 = 0.028`, is what the weighted least-squares step returns as the
+  parameter. statsmodels disagrees with itself at that level: its last IRLS iterate (`lstsq`) is
+  4.290868, the parameter it reports (the final WLS refit with `pinv` on the same working response)
+  4.292021, and over the six orders of the three rows it reports 4.289574 to 4.305616 (1.6e-2).
+  ferrometrics' 4.299321 is inside that range. Neither answer is better: the IRLS deviance that
+  the stopping rule compares is the same float at statsmodels' last two iterates (0.2093533), which
+  is why it stops after 3. The family's alpha is the same on both sides; the link has none.
+* Not a cut-off on `mu`. Seed 312 index 210 (negative binomial / cloglog / HC0, 47 rows, two
+  columns) also has fitted means that round to 1, yet statsmodels' parameters are the same to 1e-15
+  over seven row orders and ferrometrics agrees: the rows at the clip have IRLS weights of order
+  `1 / g'^2 = 1e-28`, so their working-response rounding does not reach the parameters. Whether it
+  does depends on the weights of the other rows. A gray rule at `1 - max(mu) < 1e-10` (an earlier
+  revision of this change) would have hidden that case too.
+* Rule, a per-case measurement: for a non-binomial family with the cloglog link (the only link
+  with a mean below 1 that the draw gives a family whose mean is not bounded by 1) and
+  `1 - max(mu) < CLOGLOG_NEAR_ONE = 1e-10` (models/genmod.py; the working-response term is
+  `g'(mu) = 1 / (d |ln d|)` at `1 - mu = d`, 4e8 at `d = 1e-10`), the generator records
+  `params_ref_spread`, the absolute range of each statsmodels parameter over the case and the seven
+  row orders of `robust_ref_spread` (the GLM parameters do not depend on the row order).
+  `tests/differential/genmod.rs` allows each parameter `REF_SPREAD_FACTOR` (10, as for the other
+  spreads; a different arithmetic, such as ferrometrics', is not one of the eight orders) times its
+  spread, absolute; the t statistics, p-values and confidence limits keep their comparison.
+  Index 448: spread 1.36e-2, the difference 7.3e-3 is 0.54 times it; index 210: 2.5e-15 and
+  3.1e-15, below the existing floor of 1e-8, so nothing changes. Both are kept as regression
+  lines. Where the measurement fails, the comparison stays as strict as before.
+* Over the 12,000 glm cases of seeds 301-312: 108 are a non-binomial family with the cloglog link,
+  102 with statsmodels results (statsmodels raised in the other 6), 58 of these 102 with `1 - max(mu)` below 1e-10 (57 at 0 or at the
+  clip, one at 4.3e-11), and 56 of the 58 gray already (diverging or chaotic IRLS paths). The two
+  others are index 448 and seed 312 index 210. A local run of seeds 304 and 312 with the new
+  generator has no mismatch (seed 304: 808 pass, was 807 and one mismatch). Index 448 and seed 312
+  index 210 are the third and fourth lines of `tests/differential/regressions/glm.jsonl`.
+
 ## (k) GLM HAC standard errors: a variance that is exactly zero, and the spread of the HAC sandwich
 
 [Issue #73](https://github.com/kzcat/ferrometrics/issues/73), from the local run of glm seeds 301-312

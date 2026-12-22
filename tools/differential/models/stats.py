@@ -430,9 +430,15 @@ def build_proportions_ztest(rng, index):
             "sm_error": err, "meta": {}, "divergence": divergence}
 
 
-MT_METHODS = ["bonferroni", "sidak", "holm-sidak", "holm", "simes-hochberg", "hommel", "fdr_bh", "fdr_by"]
+MT_METHODS = ["bonferroni", "sidak", "holm-sidak", "holm", "simes-hochberg", "hommel", "fdr_bh", "fdr_by",
+              "fdr_tsbh", "fdr_tsbky", "fdr_gbs"]
 MT_ALIASES = {"bonferroni": ["b", "bonf"], "sidak": ["s"], "holm-sidak": ["hs"], "holm": ["h"],
-              "simes-hochberg": ["sh"], "hommel": ["ho"], "fdr_bh": ["fdr_i", "fdrp"], "fdr_by": ["fdr_n", "fdrcorr"]}
+              "simes-hochberg": ["sh"], "hommel": ["ho"], "fdr_bh": ["fdr_i", "fdrp"], "fdr_by": ["fdr_n", "fdrcorr"],
+              "fdr_tsbh": ["fdr_2sbh"], "fdr_tsbky": ["fdr_2sbky", "fdr_twostage"], "fdr_gbs": []}
+# maxiter of the two-stage methods: the default, a single stage, a few iterations, full iteration (-1),
+# the negative values that statsmodels treats as 0 (an empty range) and one larger than the number of
+# p-values. The other methods ignore it, and are given it too.
+MT_MAXITERS = [1, 1, 1, 0, 2, 3, 5, -1, -1, -2, -7, 1000]
 
 
 def draw_pvalues(rng, n):
@@ -485,17 +491,19 @@ def build_multipletests(rng, index):
         p = p[np.argsort(-p, kind="stable")]  # descending: not sorted unless all equal
         is_sorted = True
         divergence = "multipletests rejects is_sorted=True for p-values not in ascending order (documented)"
-    inp = {"pvals": p, "alpha": alpha, "method": spelling, "is_sorted": is_sorted, "returnsorted": returnsorted}
+    maxiter = int(rng.choice(MT_MAXITERS))
+    inp = {"pvals": p, "alpha": alpha, "method": spelling, "maxiter": maxiter, "is_sorted": is_sorted,
+           "returnsorted": returnsorted}
 
     def go():
         reject, corrected, a_sidak, a_bonf = multipletests(
-            p, alpha=alpha, method=spelling, is_sorted=is_sorted, returnsorted=returnsorted)
+            p, alpha=alpha, method=spelling, maxiter=maxiter, is_sorted=is_sorted, returnsorted=returnsorted)
         return {"reject": reject.astype(float), "pvals_corrected": corrected,
                 "alphac_sidak": np.asarray(a_sidak), "alphac_bonf": np.asarray(a_bonf)}
 
     expected, err = run_sm(go)
     return {"kind": f"multipletests-{method}", "input": inp, "expected": expected, "sm_error": err,
-            "meta": {"n": n, "pvals": pkind}, "divergence": divergence}
+            "meta": {"n": n, "pvals": pkind, "maxiter": maxiter}, "divergence": divergence}
 
 
 MODELS = {
