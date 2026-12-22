@@ -84,3 +84,39 @@ fn missing_rows_are_dropped_like_patsy() {
 fn invalid_formulas_are_rejected() {
     run("formula_design_errors");
 }
+
+// Integer columns above 2^53: `C()` keeps every distinct int64 as a level
+// (tools/fixtures/formula_int_levels.py), where a float64 conversion merged them.
+
+/// The reproduction of issue #51: two adjacent identifiers above 2^53.
+#[test]
+fn adjacent_int64_ids_stay_distinct_groups() {
+    use ferrometrics::formula::{Column, DataFrame};
+    let a = 1_i64 << 53;
+    let data = DataFrame::from_columns([("group", Column::int([a, a + 1, a, a + 1]))]).unwrap();
+    let design = dmatrix("C(group)", &data).unwrap();
+    assert_eq!(design.x.shape(), (4, 2));
+    assert_eq!(design.names, ["Intercept", "C(group)[T.9007199254740993]"]);
+    let dummy: Vec<f64> = design.x.column(1).iter().copied().collect();
+    assert_eq!(dummy, [0.0, 1.0, 0.0, 1.0]);
+}
+
+#[test]
+fn int_levels_above_2_pow_53_match_patsy() {
+    run("formula_int_levels_main");
+}
+
+#[test]
+fn int_levels_mixed_signs_and_sizes_match_patsy() {
+    run("formula_int_levels_mixed");
+}
+
+#[test]
+fn int_levels_at_the_int64_limits_match_patsy() {
+    run("formula_int_levels_extremes");
+}
+
+#[test]
+fn int_level_references_that_are_not_levels_are_rejected() {
+    run("formula_int_levels_errors");
+}

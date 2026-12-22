@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `C(x)` on an integer column converted the values to `f64` before it looked for the levels, so
+  integers above 2^53 that differ by 1 (two 64-bit identifiers, for example) became one level and
+  the dummy column vanished. Integer columns now keep their `i64` values as levels: the levels,
+  their order, their names (`C(group)[T.9007199254740993]`), a reference level given as an
+  integer (`Treatment(reference=...)`, `Sum(omit=...)`, `levels=[...]`) and integer arithmetic
+  inside `C()` (`C(group + 1)`, which wraps around like numpy's `int64`) match patsy over the
+  whole `i64` range. An integer literal that does not fit in 64 bits is an `Error::Formula`
+  instead of silently becoming `i64::MAX` (#51).
 - `Sarimax` / `Arima` with leading missing observations on a stationary start: the Kalman filter
   took the unchanged covariance during the missing period for the steady state and reused it for
   the observed periods that followed, which kept the unconditional variance. The log-likelihood
