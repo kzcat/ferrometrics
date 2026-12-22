@@ -895,6 +895,9 @@ fn hpfilter_rejects_invalid_lamb() {
     for bad in [-1.0, -1e-300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(hpfilter(&series(10), bad).is_err(), "{bad}");
     }
+    // Negative zero is zero.
+    let (_, trend) = hpfilter(&series(10), -0.0).unwrap();
+    assert_eq!(trend, series(10));
     // Zero is a valid lamb: the trend is the series.
     let (cycle, trend) = hpfilter(&series(10), 0.0).unwrap();
     assert_eq!(trend, series(10));
@@ -910,6 +913,13 @@ fn hpfilter_never_returns_non_finite_values() {
             assert_finite("hpfilter", &trend);
         }
     }
+    // The trend of values near f64::MAX is finite here but overshoots the range of x, so
+    // `x - trend` overflows: an error, not an infinite cycle.
+    let edge: Vec<f64> = [0.9080919050092662, -0.9689351935382822, 0.6955965470096515]
+        .iter()
+        .map(|v| v * f64::MAX)
+        .collect();
+    assert!(hpfilter(&edge, 1.0).is_err());
     // Large values of x with a large lamb stay finite or error out.
     let big: Vec<f64> = series(12).iter().map(|v| v * 1e300).collect();
     if let Ok((cycle, trend)) = hpfilter(&big, 1e10) {

@@ -21,6 +21,8 @@ const TOL: f64 = 1e-7;
 /// so each side errs by up to about `1.6e-16 * lamb` (at 1e16 statsmodels' trend is wrong in the
 /// first digit: a 2-norm error of 10 times the trend). The largest difference between the two
 /// in the fixtures, 1.2e-6 at `lamb = 1e10` (1.2e-16 * lamb), is 8 times below `1e-15 * lamb`.
+/// The fixtures stop at 1e10; the same measurement at 1e14 (largest element, this crate against
+/// statsmodels) gives 2.5e-16 * lamb, so the factor of 1e-15 is not tightened.
 /// Up to `lamb = 1e8` the 1e-7 of the other tests holds as it is.
 fn trend_tol(lamb: f64) -> f64 {
     TOL.max(1e-15 * lamb)

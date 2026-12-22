@@ -113,6 +113,8 @@ pub fn hpfilter(x: &[f64], lamb: f64) -> Result<(Vec<f64>, Vec<f64>)> {
             "hpfilter: the solution is not finite for lamb = {lamb}"
         )));
     }
+    // The trend can overshoot the range of x, so `x - trend` can overflow even when both are
+    // finite (values near `f64::MAX`).
     let cycle: Vec<f64> = x.iter().zip(&t).map(|(v, tr)| v - tr).collect();
     if cycle.iter().any(|v| !v.is_finite()) {
         return Err(Error::InvalidInput(format!(
