@@ -538,6 +538,35 @@ Rust `Ok` with non-finite `llf`).
   absolute floor, as in every case: it is not compared more tightly than that floor. Seed 305
   index 77 is the sixth line of `tests/differential/regressions/glm.jsonl`.
 
+## (m) SARIMAX at a nearly defective transition matrix: statsmodels' numbers are not a reference
+
+[Issue #79](https://github.com/kzcat/ferrometrics/issues/79), nightly seed 20261221 index 87:
+SARIMAX (2,0,1)x(1,0,0,3), n = 129. statsmodels' fit stays at its start parameters
+(`sm_converged` false); the AR polynomial has a root 4e-8 inside the unit circle, the seasonal factor
+one at 2.3e-7, so the 5 x 5 transition matrix has three eigenvalues within 2e-7 of the unit circle and
+is nearly defective. `Sarimax::fit` returned an error.
+
+* ferrometrics. `solve_discrete_lyapunov` (doubling) squared `A` until `A^(2^k)` overflowed. The
+  overflowed increment was NaN, the `fold` that takes its maximum ignores NaN, so `imax == 0.0` passed
+  the convergence test and the function returned `Some(x)` with `inf`/`NaN` in `x`. It now treats a
+  non-finite increment as failure and falls back to the Kronecker system `(I - T (x) T) vec(X) =
+  vec(Q)` solved in double-double arithmetic (about 32 digits; the condition number of the system is
+  4e21). Checked against a 120-digit mpmath solve of the same system for the same f64 entries:
+  the five diagonal entries (7.6e17, 5.2e16, 1.2e4, 7.6e17, 5.2e16) agree to better than 1e-9
+  (`near_defective_matrix_is_solved_in_double_double` in src/tsa/statespace.rs).
+* statsmodels. Its bilinear solver is 12% off that exact solution (largest entry, relative to the
+  largest), the log-likelihood it returns (-38.34 default fit, -38.28 best) is not the one of an
+  exactly initialized filter (-131.5 from a 100-digit Kalman filter, -134.5 in ferrometrics), and its
+  forecast variances are negative (-1.5e5 to -1.8e5). The issue's acceptance criterion "log-likelihood
+  at least as high as statsmodels'" is therefore not meaningful here; the test asserts a result, finite
+  numbers and positive forecast variances instead (`tests/parity_tsa_diff_sarimax_near_defective.rs`).
+* Open. The initialization is extremely sensitive to the last bit of a parameter (a relative change of
+  1e-16 moves a first-state variance of 7.6e17 by 1e-16 * 4e21), and the real-arithmetic Kalman
+  filter loses all digits of the forecast error variance after the first states have 1e18 variance:
+  at one ulp from the case's parameters `F_4 = -14.0` where the true value is positive, and the
+  log-likelihood is NaN. Those points still return the error "the log-likelihood is not finite".
+  The case stays gray in the harness (`stationary_ill_conditioned`).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,

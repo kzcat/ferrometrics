@@ -34,6 +34,10 @@ pub(crate) trait Scalar:
 {
     fn from_f64(v: f64) -> Self;
     fn re(self) -> f64;
+    /// Imaginary part (zero for reals).
+    fn im(self) -> f64;
+    /// Build a value from its parts (reals ignore `im`).
+    fn from_parts(re: f64, im: f64) -> Self;
     /// Largest absolute value of the components (used for pivoting and
     /// convergence checks).
     fn mag(self) -> f64;
@@ -50,6 +54,12 @@ impl Scalar for f64 {
     }
     fn re(self) -> f64 {
         self
+    }
+    fn im(self) -> f64 {
+        0.0
+    }
+    fn from_parts(re: f64, _im: f64) -> Self {
+        re
     }
     fn mag(self) -> f64 {
         self.abs()
@@ -74,6 +84,12 @@ impl Scalar for Complex64 {
     }
     fn re(self) -> f64 {
         self.re
+    }
+    fn im(self) -> f64 {
+        self.im
+    }
+    fn from_parts(re: f64, im: f64) -> Self {
+        Complex64::new(re, im)
     }
     fn mag(self) -> f64 {
         self.re.abs().max(self.im.abs())
@@ -408,17 +424,46 @@ fn transpose<T: Scalar>(a: &[T], n: usize) -> Vec<T> {
     out
 }
 
-/// Solve the discrete Lyapunov equation `X = A X A' + Q` (row-major `n x n`)
-/// by the doubling algorithm. Returns `None` if `A` is not stable enough for
-/// the iteration to converge.
+/// Solve the discrete Lyapunov equation `X = A X A' + Q` (row-major `n x n`).
+///
+/// The doubling algorithm runs first. When it does not converge (the
+/// iterate leaves the finite range, as it does at a nearly defective `A` with
+/// eigenvalues within 1e-7 of the unit circle) the linear system
+/// `(I - A (x) A) vec(X) = vec(Q)` is solved in double-double arithmetic, which
+/// carries the 1e20 condition number of such a system. Returns `None` if
+/// neither method gives a finite covariance with a non-negative diagonal.
 pub(crate) fn solve_discrete_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
+    if let Some(x) = doubling_lyapunov(a, q, n) {
+        return Some(x);
+    }
+    let x = kron_lyapunov(a, q, n)?;
+    let sane = x.iter().all(|v| v.mag().is_finite()) && (0..n).all(|i| x[i * n + i].re() >= 0.0);
+    sane.then_some(x)
+}
+
+/// Doubling algorithm: `X_{k+1} = X_k + A_k X_k A_k'`, `A_{k+1} = A_k^2`.
+/// `None` when `A` is not stable enough for the iteration to converge to a
+/// finite result.
+fn doubling_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
     let mut ak = a.to_vec();
     let mut x = q.to_vec();
     for _ in 0..200 {
         let akt = transpose(&ak, n);
         let inc = matmul(&matmul(&ak, &x, n), &akt, n);
         let xmax = x.iter().fold(0.0_f64, |m, v| m.max(v.mag()));
-        let imax = inc.iter().fold(0.0_f64, |m, v| m.max(v.mag()));
+        // `f64::max` ignores NaN, so a non-finite increment has to be caught
+        // on its own: it would otherwise look like a vanishing one.
+        let imax = inc.iter().fold(0.0_f64, |m, v| {
+            let mag = v.mag();
+            if mag.is_nan() {
+                f64::INFINITY
+            } else {
+                m.max(mag)
+            }
+        });
+        if !imax.is_finite() {
+            return None;
+        }
         for (xi, ii) in x.iter_mut().zip(&inc) {
             *xi += *ii;
         }
@@ -431,4 +476,278 @@ pub(crate) fn solve_discrete_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> 
         }
     }
     None
+}
+
+/// Double-double number: an unevaluated sum `hi + lo` with about 32 digits.
+#[derive(Clone, Copy)]
+struct Dd {
+    hi: f64,
+    lo: f64,
+}
+
+impl Dd {
+    const ZERO: Dd = Dd { hi: 0.0, lo: 0.0 };
+
+    fn new(v: f64) -> Dd {
+        Dd { hi: v, lo: 0.0 }
+    }
+
+    fn two_sum(a: f64, b: f64) -> Dd {
+        let s = a + b;
+        let bb = s - a;
+        Dd {
+            hi: s,
+            lo: (a - (s - bb)) + (b - bb),
+        }
+    }
+
+    fn add(self, o: Dd) -> Dd {
+        let s = Dd::two_sum(self.hi, o.hi);
+        let t = Dd::two_sum(self.lo, o.lo);
+        let c = Dd::two_sum(s.hi, s.lo + t.hi);
+        let d = Dd::two_sum(c.hi, c.lo + t.lo);
+        Dd { hi: d.hi, lo: d.lo }
+    }
+
+    fn neg(self) -> Dd {
+        Dd {
+            hi: -self.hi,
+            lo: -self.lo,
+        }
+    }
+
+    fn sub(self, o: Dd) -> Dd {
+        self.add(o.neg())
+    }
+
+    fn mul(self, o: Dd) -> Dd {
+        let p = self.hi * o.hi;
+        let e = self.hi.mul_add(o.hi, -p);
+        let lo = e + (self.hi * o.lo + self.lo * o.hi);
+        Dd::two_sum(p, lo)
+    }
+
+    fn div(self, o: Dd) -> Dd {
+        let q1 = self.hi / o.hi;
+        let r = self.sub(o.mul(Dd::new(q1)));
+        let q2 = r.hi / o.hi;
+        let r = r.sub(o.mul(Dd::new(q2)));
+        let q3 = r.hi / o.hi;
+        Dd::two_sum(q1, q2).add(Dd::new(q3))
+    }
+}
+
+/// Solve the dense row-major system `a x = b` in double-double arithmetic by
+/// Gaussian elimination with partial pivoting (`None` if singular).
+fn solve_dd(mut a: Vec<Dd>, mut b: Vec<Dd>) -> Option<Vec<Dd>> {
+    let n = b.len();
+    for col in 0..n {
+        let piv = (col..n).max_by(|&i, &j| {
+            a[i * n + col]
+                .hi
+                .abs()
+                .partial_cmp(&a[j * n + col].hi.abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
+        if a[piv * n + col].hi == 0.0 {
+            return None;
+        }
+        if piv != col {
+            for k in 0..n {
+                a.swap(piv * n + k, col * n + k);
+            }
+            b.swap(piv, col);
+        }
+        let d = a[col * n + col];
+        for r in col + 1..n {
+            if a[r * n + col].hi == 0.0 {
+                continue;
+            }
+            let factor = a[r * n + col].div(d);
+            for k in col..n {
+                let v = a[col * n + k];
+                a[r * n + k] = a[r * n + k].sub(factor.mul(v));
+            }
+            b[r] = b[r].sub(factor.mul(b[col]));
+        }
+    }
+    for col in (0..n).rev() {
+        let mut s = b[col];
+        for k in col + 1..n {
+            s = s.sub(a[col * n + k].mul(b[k]));
+        }
+        b[col] = s.div(a[col * n + col]);
+    }
+    Some(b)
+}
+
+/// Largest real system (after splitting a complex one into real and imaginary
+/// parts) that [`kron_lyapunov`] solves; the cost grows with its cube.
+const KRON_MAX_ORDER: usize = 400;
+
+/// Solve `(I - A (x) A) vec(X) = vec(Q)` in double-double arithmetic. `None`
+/// when the system is too large or singular. Complex entries are split into
+/// the real block system `[Re -Im; Im Re]`.
+fn kron_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
+    let nn = n * n;
+    let complex = a.iter().chain(q).any(|v| v.im() != 0.0);
+    let size = if complex { 2 * nn } else { nn };
+    if n == 0 || size > KRON_MAX_ORDER {
+        return None;
+    }
+    // K = I - A (x) A with row-major vec: K[(i,j),(k,l)] = delta - A[i,k] A[j,l].
+    let mut kre = vec![Dd::ZERO; nn * nn];
+    let mut kim = vec![Dd::ZERO; nn * nn];
+    for i in 0..n {
+        for j in 0..n {
+            let row = i * n + j;
+            for k in 0..n {
+                for l in 0..n {
+                    let (x, y) = (a[i * n + k], a[j * n + l]);
+                    let (xr, xi, yr, yi) = (x.re(), x.im(), y.re(), y.im());
+                    let col = k * n + l;
+                    let mut re = Dd::new(xr).mul(Dd::new(yr));
+                    let mut im = Dd::new(xr)
+                        .mul(Dd::new(yi))
+                        .add(Dd::new(xi).mul(Dd::new(yr)));
+                    if complex {
+                        re = re.sub(Dd::new(xi).mul(Dd::new(yi)));
+                    } else {
+                        im = Dd::ZERO;
+                    }
+                    kre[row * nn + col] = re.neg();
+                    kim[row * nn + col] = im.neg();
+                }
+            }
+            kre[row * nn + row] = kre[row * nn + row].add(Dd::new(1.0));
+        }
+    }
+    let mut mat = vec![Dd::ZERO; size * size];
+    let mut rhs = vec![Dd::ZERO; size];
+    for r in 0..nn {
+        rhs[r] = Dd::new(q[r].re());
+        for c in 0..nn {
+            mat[r * size + c] = kre[r * nn + c];
+        }
+        if complex {
+            rhs[nn + r] = Dd::new(q[r].im());
+            for c in 0..nn {
+                mat[r * size + nn + c] = kim[r * nn + c].neg();
+                mat[(nn + r) * size + c] = kim[r * nn + c];
+                mat[(nn + r) * size + nn + c] = kre[r * nn + c];
+            }
+        }
+    }
+    let x = solve_dd(mat, rhs)?;
+    Some(
+        (0..nn)
+            .map(|r| {
+                T::from_parts(
+                    x[r].hi + x[r].lo,
+                    if complex {
+                        x[nn + r].hi + x[nn + r].lo
+                    } else {
+                        0.0
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Transition matrix of the ARMA(5, 0) state space of SARIMAX (2,0,1)x(1,0,0,3) with
+    /// the start parameters of issue #79 (seed 20261221, index 87): the AR polynomial has a
+    /// root 4e-8 inside the unit circle and the seasonal factor one at 2e-7, so the matrix
+    /// is nearly defective with three eigenvalues within 2e-7 of the unit circle.
+    fn near_defective() -> (Vec<f64>, Vec<f64>) {
+        #[rustfmt::skip]
+        let t = vec![
+            1.2617187345221268, 1.0, 0.0, 0.0, 0.0,
+            -0.26171876209222233, 0.0, 1.0, 0.0, 0.0,
+            0.9999993214594909, 0.0, 0.0, 1.0, 0.0,
+            -1.2617178783948544, 0.0, 0.0, 0.0, 1.0,
+            0.2617185845054403, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let mut q = vec![0.0; 25];
+        q[0] = 0.01669250975330082;
+        (t, q)
+    }
+
+    #[test]
+    fn doubling_gives_up_where_it_overflows() {
+        let (t, q) = near_defective();
+        assert!(doubling_lyapunov(&t, &q, 5).is_none());
+    }
+
+    #[test]
+    fn near_defective_matrix_is_solved_in_double_double() {
+        let (t, q) = near_defective();
+        let x = solve_discrete_lyapunov(&t, &q, 5).expect("solved by the fallback");
+        // Diagonal of the exact solution of the equation for these f64 entries (mpmath,
+        // 120 digits, the Kronecker system `(I - T (x) T) vec(X) = vec(Q)`); the system's
+        // condition number is 4e21.
+        let exact = [
+            7.6213485550621757e17,
+            52203719508525191.0,
+            12298.578209627587,
+            7.6213377920362304e17,
+            52203659662378692.0,
+        ];
+        for (i, e) in exact.iter().enumerate() {
+            let got = x[i * 5 + i];
+            assert!(((got - e) / e).abs() < 1e-9, "diag {i}: {got} vs {e}");
+        }
+        // The residual of the equation, relative to the size of X.
+        let xt = matmul(&matmul(&t, &x, 5), &transpose(&t, 5), 5);
+        let scale = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for k in 0..25 {
+            let r = x[k] - xt[k] - q[k];
+            assert!(r.abs() < 1e-3 * scale, "residual {r} at {k}");
+        }
+    }
+
+    #[test]
+    fn complex_input_goes_through_the_complex_split() {
+        let (t, q) = near_defective();
+        let real = solve_discrete_lyapunov(&t, &q, 5).unwrap();
+        // A tiny imaginary part (the complex step) leaves the real part where it was.
+        let tc: Vec<Complex64> = t.iter().map(|&v| Complex64::new(v, 1e-30 * v)).collect();
+        let qc: Vec<Complex64> = q.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+        let x = solve_discrete_lyapunov(&tc, &qc, 5).expect("solved in complex arithmetic");
+        for k in 0..25 {
+            assert!(x[k].re.is_finite() && x[k].im.is_finite());
+            let scale = real[0].abs();
+            assert!((x[k].re - real[k]).abs() < 1e-6 * scale, "entry {k}");
+        }
+    }
+
+    #[test]
+    fn well_conditioned_input_keeps_the_doubling_result() {
+        let t = vec![0.5, 0.1, 0.0, 0.3];
+        let q = vec![1.0, 0.0, 0.0, 2.0];
+        let doubling = doubling_lyapunov(&t, &q, 2).unwrap();
+        assert_eq!(solve_discrete_lyapunov(&t, &q, 2).unwrap(), doubling);
+        // Same answer from the double-double solve, to rounding.
+        let kron = kron_lyapunov(&t, &q, 2).unwrap();
+        for k in 0..4 {
+            assert!((kron[k] - doubling[k]).abs() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn unit_root_and_oversized_systems_return_none() {
+        // A = I: X = X + Q has no solution.
+        let eye = vec![1.0, 0.0, 0.0, 1.0];
+        let q = vec![1.0, 0.0, 0.0, 1.0];
+        assert!(solve_discrete_lyapunov(&eye, &q, 2).is_none());
+        // 21 x 21 real needs a 441 x 441 system, above the limit.
+        let n = 21;
+        let mut a = vec![0.0; n * n];
+        a[0] = 0.5;
+        assert!(kron_lyapunov(&a, &vec![0.0; n * n], n).is_none());
+    }
 }
