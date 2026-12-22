@@ -156,8 +156,11 @@ impl Gls {
 
     /// Fit with a robust covariance, like `fit(cov_type=...)` in statsmodels.
     /// For the robust estimators inference uses the normal distribution
-    /// (`use_t=False`); [`CovType::NonRobust`] keeps the t distribution.
+    /// (`use_t=False`), unlike [`RegressionResults::get_robustcov_results`] with `None`,
+    /// which keeps the `use_t` of the plain fit; [`CovType::NonRobust`] keeps the t
+    /// distribution.
     pub fn fit_cov(&self, cov_type: CovType) -> Result<GlsResults> {
-        self.fit()?.get_robustcov_results(cov_type, None)
+        self.fit()?
+            .get_robustcov_results(cov_type, Some(cov_type == CovType::NonRobust))
     }
 }
