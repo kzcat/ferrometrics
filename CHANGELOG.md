@@ -14,7 +14,7 @@ All notable changes to this project are documented here. The format follows
   returned an error there (#45), on an ARIMA (0,2,2) series it stopped at llf -102.36 against
   statsmodels' -99.01 (#18). The L-BFGS optimizer now uses the line search of scipy's
   L-BFGS-B, which statsmodels calls (Moré-Thuente `dcsrch` with scipy's parameters, a first
-  step of unit length, a memory reset when the search fails and scipy's rule for skipping an
+  step scaled to unit length, a memory reset when the search fails and scipy's rule for skipping an
   update), instead of a doubling strong-Wolfe search. Both series now reach statsmodels'
   log-likelihood or slightly above it.
 - `Probit::new` now rejects a response that is not 0 or 1 (`Error::InvalidInput`), as

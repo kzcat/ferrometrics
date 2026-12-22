@@ -122,7 +122,9 @@ where
         };
         iterations += 1;
         if fnew > f {
-            // dcsrch stopped on a warning (rounding errors) at a point that is
+            // Only a warning can end dcsrch here: its convergence test needs a
+            // sufficient decrease. dcsrch stopped on a warning (rounding errors, the xtol test)
+            // at a point that is
             // worse than the current one. scipy moves there and then stops on
             // its relative-reduction test; keep the better point instead.
             converged = true;
@@ -503,6 +505,172 @@ fn dcstep(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Search {
+        function: u8,
+        ftol: f64,
+        gtol: f64,
+        xtol: f64,
+        steps: Vec<f64>,
+        task: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Run {
+        x0: Vec<f64>,
+        pgtol: f64,
+        factr: f64,
+        iterates: Vec<Vec<f64>>,
+        x: Vec<f64>,
+        nit: usize,
+    }
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        searches: Vec<Search>,
+        lbfgsb: Vec<Run>,
+    }
+
+    /// scipy's dcsrch and fmin_l_bfgs_b on small problems:
+    /// `uv run tools/gen_fixtures.py tsa_optimize_lbfgsb`.
+    fn fixture() -> Fixture {
+        serde_json::from_str(include_str!(
+            "../../tests/fixtures/tsa_optimize_lbfgsb.json"
+        ))
+        .unwrap()
+    }
+
+    /// Moré-Thuente test function `k` and its derivative (as in the fixture module).
+    fn phi(k: u8, a: f64) -> (f64, f64) {
+        use std::f64::consts::PI;
+        match k {
+            1 => {
+                let b = 2.0;
+                (-a / (a * a + b), (a * a - b) / (a * a + b).powi(2))
+            }
+            2 => {
+                let b = 0.004;
+                (
+                    (a + b).powi(5) - 2.0 * (a + b).powi(4),
+                    5.0 * (a + b).powi(4) - 8.0 * (a + b).powi(3),
+                )
+            }
+            3 => {
+                let (b, l) = (0.01, 39.0);
+                let (f0, g0) = if a <= 1.0 - b {
+                    (1.0 - a, -1.0)
+                } else if a >= 1.0 + b {
+                    (a - 1.0, 1.0)
+                } else {
+                    ((a - 1.0).powi(2) / (2.0 * b) + b / 2.0, (a - 1.0) / b)
+                };
+                let c = 2.0 * (1.0 - b) / (l * PI);
+                (
+                    f0 + c * (l * PI * a / 2.0).sin(),
+                    g0 + (1.0 - b) * (l * PI * a / 2.0).cos(),
+                )
+            }
+            _ => {
+                let (b1, b2) = match k {
+                    4 => (0.001, 0.001),
+                    5 => (0.01, 0.001),
+                    _ => (0.001, 0.01),
+                };
+                let gam = |b: f64| (1.0 + b * b).sqrt() - b;
+                let r1 = ((1.0 - a).powi(2) + b2 * b2).sqrt();
+                let r2 = (a * a + b1 * b1).sqrt();
+                (
+                    gam(b1) * r1 + gam(b2) * r2,
+                    gam(b1) * (a - 1.0) / r1 + gam(b2) * a / r2,
+                )
+            }
+        }
+    }
+
+    /// The same trial steps as scipy's dcsrch, in all four cases of dcstep (the fixture module
+    /// asserts that the searches cover them) and in both ways a search ends.
+    #[test]
+    fn dcsrch_matches_scipy() {
+        let f = fixture();
+        assert_eq!(f.searches.len(), 48);
+        for (i, t) in f.searches.iter().enumerate() {
+            let (f0, g0) = phi(t.function, 0.0);
+            let mut ls = Dcsrch::new(f0, g0, t.steps[0], t.ftol, t.gtol, t.xtol, 0.0, STEP_MAX);
+            let mut stp = t.steps[0];
+            let mut steps = vec![stp];
+            loop {
+                let (fv, gv) = phi(t.function, stp);
+                match ls.iterate(stp, fv, gv) {
+                    Task::Fg(next) => {
+                        stp = next;
+                        steps.push(stp);
+                        assert!(steps.len() <= 100, "search {i}: no end");
+                    }
+                    Task::Done => break,
+                }
+            }
+            assert_eq!(
+                steps.len(),
+                t.steps.len(),
+                "search {i} ({}): steps {steps:?}",
+                t.task
+            );
+            for (g, w) in steps.iter().zip(&t.steps) {
+                assert!(
+                    approx::relative_eq!(*g, *w, max_relative = 1e-10),
+                    "search {i}: steps {steps:?}, scipy {:?}",
+                    t.steps
+                );
+            }
+        }
+    }
+
+    fn rosen(x: &[f64]) -> (f64, Vec<f64>) {
+        let n = x.len();
+        let mut f = 0.0;
+        let mut g = vec![0.0; n];
+        for i in 0..n - 1 {
+            let t = x[i + 1] - x[i] * x[i];
+            f += 100.0 * t * t + (1.0 - x[i]).powi(2);
+            g[i] += -400.0 * x[i] * t - 2.0 * (1.0 - x[i]);
+            g[i + 1] += 200.0 * t;
+        }
+        (f, g)
+    }
+
+    /// The iterates of scipy's fmin_l_bfgs_b without bounds, and its end point.
+    #[test]
+    fn lbfgs_follows_scipy() {
+        for r in &fixture().lbfgsb {
+            let (gtol, ftol) = (r.pgtol, r.factr * f64::EPSILON);
+            // Iterate k: the run stopped after k iterations.
+            for (k, want) in r.iterates.iter().enumerate().take(20) {
+                let m = lbfgs(rosen, &r.x0, k + 1, gtol, ftol);
+                assert_eq!(m.iterations, k + 1);
+                for (g, w) in m.x.iter().zip(want) {
+                    assert!(
+                        (g - w).abs() < 1e-8,
+                        "iterate {}: {:?} vs {want:?}",
+                        k + 1,
+                        m.x
+                    );
+                }
+            }
+            let m = lbfgs(rosen, &r.x0, 1000, gtol, ftol);
+            assert!(m.converged);
+            assert!(
+                m.iterations.abs_diff(r.nit) <= 3,
+                "{} vs {}",
+                m.iterations,
+                r.nit
+            );
+            for (g, w) in m.x.iter().zip(&r.x) {
+                assert!((g - w).abs() < 1e-8, "{:?} vs {:?}", m.x, r.x);
+            }
+        }
+    }
 
     /// Rosenbrock's function from the usual start (-1.2, 1).
     #[test]
@@ -519,6 +687,42 @@ mod tests {
         let m = lbfgs(fg, &[-1.2, 1.0], 200, 1e-10, 1e-15);
         assert!(m.converged);
         assert!((m.x[0] - 1.0).abs() < 1e-6 && (m.x[1] - 1.0).abs() < 1e-6);
+    }
+
+    /// A first trial step where the objective is not finite is halved (from x = 1.5 the first
+    /// step has unit length, to 2.5).
+    #[test]
+    fn non_finite_first_trial() {
+        let fg = |x: &[f64]| {
+            if x[0] > 2.0 {
+                (f64::INFINITY, vec![0.0])
+            } else {
+                ((x[0] - 1.99).powi(2), vec![2.0 * (x[0] - 1.99)])
+            }
+        };
+        let m = lbfgs(fg, &[1.5], 100, 1e-10, 1e-15);
+        assert!(m.converged);
+        assert!((m.x[0] - 1.99).abs() < 1e-6, "{:?}", m.x);
+    }
+
+    /// A gradient that points uphill: every line search fails, the memory is reset, and the
+    /// run stops where it started, not converged.
+    #[test]
+    fn failed_line_search() {
+        let calls = std::cell::Cell::new(0);
+        let fg = |x: &[f64]| {
+            calls.set(calls.get() + 1);
+            // Correct for the first iterations, then of the wrong sign.
+            let sign = if calls.get() <= 3 { 1.0 } else { -1.0 };
+            (
+                x[0] * x[0] + 4.0 * x[1] * x[1],
+                vec![sign * 2.0 * x[0], sign * 8.0 * x[1]],
+            )
+        };
+        let m = lbfgs(fg, &[3.0, 1.0], 100, 1e-12, 1e-15);
+        assert!(!m.converged, "{m:?} after {} calls", calls.get());
+        assert!(m.iterations >= 1 && m.iterations < 100);
+        assert!(m.x.iter().all(|v| v.is_finite()));
     }
 
     /// The line search steps back from points where the objective is not finite.

@@ -28,6 +28,8 @@ struct Case {
     seasonal_order: (usize, usize, usize, usize),
     trend: Option<String>,
     concentrate_scale: bool,
+    /// The harness's draw. It applies to SARIMAX only: statsmodels' `ARIMA` was built with its
+    /// defaults (stationarity and invertibility enforced), as is ferrometrics' `Arima`.
     enforce: bool,
     llf: f64,
     llf_tight: f64,
