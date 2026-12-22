@@ -80,7 +80,9 @@ fn run(name: &str) {
     };
     let res = match f["cov_type"].as_str().unwrap() {
         "nonrobust" => res,
-        "HC1" => res.get_robustcov_results(CovType::Hc1, None).unwrap(),
+        "HC1" => res
+            .get_robustcov_results(CovType::Hc1, Some(false))
+            .unwrap(),
         c => panic!("unknown cov_type {c}"),
     };
     check(&res, &f);

@@ -530,8 +530,11 @@ impl RegressionResults {
     /// in statsmodels. Returns a new result with `bse`, `tvalues`, `pvalues`,
     /// `cov_params`, `fvalue` and `f_pvalue` based on `cov_type`.
     ///
-    /// `use_t = None` picks the statsmodels default: Student t for
-    /// [`CovType::NonRobust`], normal for every robust estimator.
+    /// `use_t = None` keeps the `use_t` of `self`, as statsmodels does: a plain fit uses
+    /// the Student t distribution, so its robust results do too; a result from
+    /// `fit(cov_type=...)` ([`Ols::fit_cov`](crate::regression::Ols::fit_cov)) uses the
+    /// normal distribution, and so do the results derived from it. Pass `Some(false)` to
+    /// get the normal distribution from a plain fit.
     ///
     /// # Examples
     ///
@@ -550,15 +553,16 @@ impl RegressionResults {
     /// // Python: res.get_robustcov_results(cov_type="HC1")
     /// let hc1 = res.get_robustcov_results(CovType::Hc1, None)?;
     /// assert!((hc1.bse[1] - 0.036_731_942_6).abs() < 1e-9);
-    /// assert!(!hc1.use_t);
+    /// assert!(hc1.use_t); // inherited from the plain fit
     ///
-    /// // Python: res.get_robustcov_results(cov_type="HC1", use_t=True)
-    /// let hc1_t = res.get_robustcov_results(CovType::Hc1, Some(true))?;
-    /// assert_eq!(hc1_t.bse, hc1.bse);
-    /// assert!(hc1_t.pvalues[0] > hc1.pvalues[0]);
+    /// // Python: res.get_robustcov_results(cov_type="HC1", use_t=False)
+    /// let hc1_z = res.get_robustcov_results(CovType::Hc1, Some(false))?;
+    /// assert_eq!(hc1_z.bse, hc1.bse);
+    /// assert!(!hc1_z.use_t);
+    /// assert!(hc1.pvalues[0] > hc1_z.pvalues[0]);
     ///
-    /// // Back to the classical covariance.
-    /// let classic = hc1.get_robustcov_results(CovType::NonRobust, None)?;
+    /// // Back to the classical covariance (the use_t of `hc1_z` is kept).
+    /// let classic = hc1_z.get_robustcov_results(CovType::NonRobust, Some(true))?;
     /// assert_eq!(classic.bse, res.bse);
     /// # Ok(())
     /// # }
@@ -578,7 +582,7 @@ impl RegressionResults {
         }
         let mut res = self.clone();
         res.cov_type = cov_type;
-        res.use_t = use_t.unwrap_or(cov_type == CovType::NonRobust);
+        res.use_t = use_t.unwrap_or(self.use_t);
         res.cov_params = match cov_type {
             CovType::NonRobust => &self.normalized_cov_params * self.scale,
             _ => self.sandwich(cov_type)?,
