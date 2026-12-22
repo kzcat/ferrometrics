@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `tsa::hpfilter(x, lamb)`: the Hodrick-Prescott filter of
+  `statsmodels.tsa.filters.hp_filter.hpfilter`, returning `(cycle, trend)`. statsmodels solves
+  `(I + lamb K'K) trend = x` with `scipy.sparse`; the system is pentadiagonal and symmetric
+  positive definite, so it is solved on the band in O(n) time with no new dependency. It returns
+  an `Err` for fewer than 3 observations, a NaN or infinite value and a `lamb` that is negative,
+  NaN or infinite (statsmodels does not check these; with 2 observations it returns the trend
+  `x`). The condition number of the system is about `1 + 16 lamb`, so for `lamb` above 1e8 both
+  statsmodels and this function lose digits (`tools/differential/hpfilter_precision.py`
+  measures it against a 60-digit solution) (#40).
+
 ### Fixed
 
 - `Probit::new` now rejects a response that is not 0 or 1 (`Error::InvalidInput`), as
