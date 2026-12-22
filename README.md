@@ -109,14 +109,15 @@ println!("{} {}", res.params, res.pvalues);
 | `regression` | OLS, WLS, GLS; robust covariance HC0-HC3 and HAC; `summary()`; `t_test`, `f_test`, `wald_test` (matrix form, also on GLM results) |
 | `genmod` | GLM by IRLS: Gaussian, Binomial, Poisson, Gamma, InverseGaussian, NegativeBinomial, Tweedie; 13 links; offset, exposure, frequency and variance weights; scale options; HC/HAC covariance |
 | `discrete` | Logit, Probit (Newton), with perfect-separation flag |
-| `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF, `ttest_ind`, `ztest`, ANOVA types I-III (also robust) and nested-model comparison |
+| `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF, `ttest_ind`, `ztest`, `multipletests` (Bonferroni, Sidak, Holm, Holm-Sidak, Simes-Hochberg, Hommel, FDR BH and BY), ANOVA types I-III (also robust) and nested-model comparison |
 | `tsa` | `acf`, `pacf`, `adfuller`, `kpss`, Ljung-Box, AutoReg, ARIMA and SARIMAX (state space, exog, missing values, forecasts) |
 | `formula.api` (patsy) | formulas with interactions, `C()` with Treatment/Sum/Helmert/Poly/Diff contrasts, `center`, `standardize`, `np.log` etc.; optional Polars input |
 
 Not implemented yet, each tracked as an issue (contributions welcome, the
 [good first issues](https://github.com/kzcat/ferrometrics/labels/good%20first%20issue)
 are small and well specified): prediction intervals for linear models
-([#26](https://github.com/kzcat/ferrometrics/issues/26)), influence measures
+([#26](https://github.com/kzcat/ferrometrics/issues/26)), the two-stage FDR methods of `multipletests`
+([#63](https://github.com/kzcat/ferrometrics/issues/63)), influence measures
 ([#25](https://github.com/kzcat/ferrometrics/issues/25)), Goldfeld-Quandt and
 Breusch-Godfrey tests ([#23](https://github.com/kzcat/ferrometrics/issues/23),
 [#24](https://github.com/kzcat/ferrometrics/issues/24)), robust regression
