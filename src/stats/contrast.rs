@@ -4,12 +4,16 @@
 //! [`RegressionResults::t_test`](crate::regression::RegressionResults::t_test),
 //! [`f_test`](crate::regression::RegressionResults::f_test) and
 //! [`wald_test`](crate::regression::RegressionResults::wald_test), and the same three on
-//! [`GlmResults`](crate::genmod::GlmResults). This module holds what they return.
+//! [`GlmResults`](crate::genmod::GlmResults) and
+//! [`BinaryResults`](crate::discrete::BinaryResults) (Logit and Probit). Each has a `_with`
+//! variant that takes the options `cov_p`, `invcov` and `df_constraints`
+//! ([`WaldOptions`]). This module holds what they return.
 //!
 //! A restriction is a matrix `R` (one row per restriction, one column per parameter) and
 //! optionally a vector `q`; the null hypothesis is `R * params = q`, with `q = 0` when it
 //! is not given. This is the `r_matrix` and `(R, q)` form of statsmodels. Constraint
-//! strings such as `"x1 = x2"` are not supported yet.
+//! strings such as `"x1 = x2"` are not supported yet
+//! ([#75](https://github.com/kzcat/ferrometrics/issues/75)).
 //!
 //! ```
 //! use ferrometrics::regression::Ols;
@@ -113,6 +117,69 @@ pub struct WaldTestResults {
     pub df_denom: Option<f64>,
 }
 
+/// The options of `wald_test` and `f_test` beyond the restrictions: `cov_p`, `invcov` and
+/// `df_constraints` of statsmodels. `scalar` has no counterpart, the statistic is always a
+/// number.
+///
+/// ```
+/// use ferrometrics::stats::contrast::WaldOptions;
+/// use nalgebra::DMatrix;
+///
+/// // Python: res.wald_test(R, cov_p=cov, df_constraints=2, scalar=True)
+/// let opts = WaldOptions::new()
+///     .cov_p(DMatrix::identity(2, 2))
+///     .df_constraints(2);
+/// assert_eq!(opts.df_constraints, Some(2));
+/// ```
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct WaldOptions {
+    /// An alternative covariance of the parameters (`k x k`), used instead of the one of
+    /// the results and not rescaled. `None`: the covariance of the results.
+    pub cov_p: Option<DMatrix<f64>>,
+    /// The inverse covariance of the restrictions, a `J x J` matrix for `J` restrictions.
+    /// The statistic is `(R b - q)' invcov (R b - q)`, with `J` as the number of
+    /// restrictions unless `df_constraints` is given. Exclusive with `cov_p`.
+    pub invcov: Option<DMatrix<f64>>,
+    /// The number of restrictions to use as the degrees of freedom, instead of `J` or the
+    /// rank of the covariance of the restrictions. Must be positive.
+    pub df_constraints: Option<usize>,
+}
+
+impl WaldOptions {
+    /// No options: the covariance of the results and the number of restrictions from the
+    /// matrix.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn from_parts(cov_p: Option<&DMatrix<f64>>, invcov: Option<&DMatrix<f64>>) -> Self {
+        Self {
+            cov_p: cov_p.cloned(),
+            invcov: invcov.cloned(),
+            df_constraints: None,
+        }
+    }
+
+    /// Set `cov_p`, the covariance of the parameters.
+    pub fn cov_p(mut self, cov_p: DMatrix<f64>) -> Self {
+        self.cov_p = Some(cov_p);
+        self
+    }
+
+    /// Set `invcov`, the inverse covariance of the restrictions.
+    pub fn invcov(mut self, invcov: DMatrix<f64>) -> Self {
+        self.invcov = Some(invcov);
+        self
+    }
+
+    /// Set `df_constraints`, the number of restrictions.
+    pub fn df_constraints(mut self, df_constraints: usize) -> Self {
+        self.df_constraints = Some(df_constraints);
+        self
+    }
+}
+
 fn la(e: impl ToString) -> Error {
     Error::LinAlg(e.to_string())
 }
@@ -187,16 +254,33 @@ fn two_sided_p(use_t: bool, df: f64, t: f64) -> Result<f64> {
     })
 }
 
+/// A covariance given by the caller: `k x k` and finite.
+fn check_cov_p(m: &Inference<'_>, name: &str, cov: &DMatrix<f64>) -> Result<()> {
+    let k = m.params.len();
+    if cov.shape() != (k, k) {
+        return Err(Error::InvalidInput(format!(
+            "{name} must be {k}x{k} (one row and column per parameter), got {}x{}",
+            cov.nrows(),
+            cov.ncols()
+        )));
+    }
+    crate::validate::check_finite(name, cov.as_slice())
+}
+
 pub(crate) fn t_test(
     m: &Inference<'_>,
     r_matrix: &DMatrix<f64>,
     q: Option<&DVector<f64>>,
     use_t: Option<bool>,
+    cov_p: Option<&DMatrix<f64>>,
 ) -> Result<TTestResults> {
     let q = check_restrictions(m, r_matrix, q)?;
+    if let Some(c) = cov_p {
+        check_cov_p(m, "cov_p", c)?;
+    }
     let use_t = use_t.unwrap_or(m.use_t);
     let effect = r_matrix * m.params;
-    let cov_r = r_matrix * m.cov_params * r_matrix.transpose();
+    let cov_r = r_matrix * cov_p.unwrap_or(m.cov_params) * r_matrix.transpose();
     let sd = cov_r.diagonal().map(f64::sqrt);
     // statsmodels `recipr`: 1 / x for x > 0, 0 for x <= 0 (so a zero standard error gives
     // a t value of 0), NaN stays NaN.
@@ -229,9 +313,24 @@ pub(crate) fn wald_test(
     r_matrix: &DMatrix<f64>,
     q: Option<&DVector<f64>>,
     use_f: Option<bool>,
+    opts: &WaldOptions,
 ) -> Result<WaldTestResults> {
     let q = check_restrictions(m, r_matrix, q)?;
     let use_f = use_f.unwrap_or(m.use_t);
+    if opts.cov_p.is_some() && opts.invcov.is_some() {
+        return Err(Error::InvalidInput(
+            "give cov_p or invcov, not both (statsmodels ignores cov_p when invcov is given)"
+                .into(),
+        ));
+    }
+    if opts.df_constraints == Some(0) {
+        return Err(Error::InvalidInput(
+            "df_constraints must be positive".into(),
+        ));
+    }
+    if let Some(c) = &opts.cov_p {
+        check_cov_p(m, "cov_p", c)?;
+    }
     // A restriction matrix with dependent rows (duplicated or redundant restrictions)
     // is refused. statsmodels accepts it and lowers the degrees of freedom.
     let n_restrictions = r_matrix.nrows();
@@ -242,41 +341,56 @@ pub(crate) fn wald_test(
         )));
     }
     let rbq = r_matrix * m.params - &q;
-    let cov_r = r_matrix * m.cov_params * r_matrix.transpose();
-    if cov_r.iter().any(|v| v.is_nan()) {
-        return Err(Error::InvalidInput(
-            "the covariance of the restrictions R V R' is NaN (cov_params holds NaN, as with a leverage-one observation in HC2 or HC3)"
-                .into(),
-        ));
-    }
-    if cov_r.iter().any(|v| v.is_infinite()) {
-        return Err(Error::NonFinite);
-    }
-    // numpy: `pinv(cov)` with rcond 1e-15 and `matrix_rank(cov)` with its default tolerance.
-    let svd = crate::linalg::svd(&cov_r)?;
-    let smax = svd.singular_values.max();
-    let rank_tol = smax * n_restrictions as f64 * f64::EPSILON;
-    let rank_cov = svd
-        .singular_values
-        .iter()
-        .filter(|s| **s > rank_tol)
-        .count();
-    let j = rank_cov.min(n_restrictions) as f64;
-    if rank_cov == 0 {
-        // statsmodels computes 0 / 0 here.
-        return Ok(WaldTestResults {
-            statistic: f64::NAN,
-            pvalue: f64::NAN,
-            distribution: if use_f {
-                WaldDistribution::F
-            } else {
-                WaldDistribution::ChiSquared
-            },
-            df_num: 0.0,
-            df_denom: use_f.then_some(m.df_resid),
-        });
-    }
-    let inv = svd.pseudo_inverse(1e-15 * smax).map_err(la)?;
+    // The inverse covariance of the restrictions, and the number of restrictions J.
+    let (inv, j) = if let Some(invcov) = &opts.invcov {
+        if invcov.shape() != (n_restrictions, n_restrictions) {
+            return Err(Error::InvalidInput(format!(
+                "invcov must be {n_restrictions}x{n_restrictions} (one row and column per restriction), got {}x{}",
+                invcov.nrows(),
+                invcov.ncols()
+            )));
+        }
+        crate::validate::check_finite("invcov", invcov.as_slice())?;
+        (invcov.clone(), n_restrictions)
+    } else {
+        let cov_r = r_matrix * opts.cov_p.as_ref().unwrap_or(m.cov_params) * r_matrix.transpose();
+        if cov_r.iter().any(|v| v.is_nan()) {
+            return Err(Error::InvalidInput(
+                "the covariance of the restrictions R V R' is NaN (cov_params holds NaN, as with a leverage-one observation in HC2 or HC3)"
+                    .into(),
+            ));
+        }
+        if cov_r.iter().any(|v| v.is_infinite()) {
+            return Err(Error::NonFinite);
+        }
+        // numpy: `pinv(cov)` with rcond 1e-15 and `matrix_rank(cov)` with its default tolerance.
+        let svd = crate::linalg::svd(&cov_r)?;
+        let smax = svd.singular_values.max();
+        let rank_tol = smax * n_restrictions as f64 * f64::EPSILON;
+        let rank_cov = svd
+            .singular_values
+            .iter()
+            .filter(|s| **s > rank_tol)
+            .count();
+        let j = rank_cov.min(n_restrictions);
+        if rank_cov == 0 && opts.df_constraints.is_none() {
+            // statsmodels computes 0 / 0 here.
+            return Ok(WaldTestResults {
+                statistic: f64::NAN,
+                pvalue: f64::NAN,
+                distribution: if use_f {
+                    WaldDistribution::F
+                } else {
+                    WaldDistribution::ChiSquared
+                },
+                df_num: 0.0,
+                df_denom: use_f.then_some(m.df_resid),
+            });
+        }
+        (svd.pseudo_inverse(1e-15 * smax).map_err(la)?, j)
+    };
+    // `df_constraints` overrides the number of restrictions.
+    let j = opts.df_constraints.unwrap_or(j) as f64;
     let w = rbq.dot(&(inv * &rbq));
     if use_f {
         let f = w / j;

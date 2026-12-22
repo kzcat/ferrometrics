@@ -9,6 +9,11 @@
 //! usable estimate when the classes are perfectly separated; check
 //! [`BinaryResults::perfect_separation`] and [`BinaryResults::converged`].
 //!
+//! The results have [`BinaryResults::t_test`], [`BinaryResults::f_test`] and
+//! [`BinaryResults::wald_test`] for linear restrictions on the parameters, in the matrix
+//! form of statsmodels. Like statsmodels they use the normal and chi-squared
+//! distributions by default.
+//!
 //! ```
 //! use ferrometrics::discrete::{Logit, Probit};
 //! use ferrometrics::tools::add_constant;
