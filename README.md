@@ -110,7 +110,7 @@ println!("{} {}", res.params, res.pvalues);
 | `genmod` | GLM by IRLS: Gaussian, Binomial, Poisson, Gamma, InverseGaussian, NegativeBinomial, Tweedie; 13 links; offset, exposure, frequency and variance weights; scale options; HC/HAC covariance |
 | `discrete` | Logit, Probit (Newton), with perfect-separation flag |
 | `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF, `ttest_ind`, `ztest`, `multipletests` (Bonferroni, Sidak, Holm, Holm-Sidak, Simes-Hochberg, Hommel, FDR BH and BY), ANOVA types I-III (also robust) and nested-model comparison |
-| `tsa` | `acf`, `pacf`, `adfuller`, `kpss`, Ljung-Box, AutoReg, ARIMA and SARIMAX (state space, exog, missing values, forecasts) |
+| `tsa` | `acf`, `pacf`, `adfuller`, `kpss`, Ljung-Box, `hpfilter`, AutoReg, ARIMA and SARIMAX (state space, exog, missing values, forecasts) |
 | `formula.api` (patsy) | formulas with interactions, `C()` with Treatment/Sum/Helmert/Poly/Diff contrasts, `center`, `standardize`, `np.log` etc.; optional Polars input |
 
 Not implemented yet, each tracked as an issue (contributions welcome, the
