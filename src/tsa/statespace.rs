@@ -36,8 +36,6 @@ pub(crate) trait Scalar:
     fn re(self) -> f64;
     /// Imaginary part (zero for reals).
     fn im(self) -> f64;
-    /// Build a value from its parts (reals ignore `im`).
-    fn from_parts(re: f64, im: f64) -> Self;
     /// Largest absolute value of the components (used for pivoting and
     /// convergence checks).
     fn mag(self) -> f64;
@@ -57,9 +55,6 @@ impl Scalar for f64 {
     }
     fn im(self) -> f64 {
         0.0
-    }
-    fn from_parts(re: f64, _im: f64) -> Self {
-        re
     }
     fn mag(self) -> f64 {
         self.abs()
@@ -87,9 +82,6 @@ impl Scalar for Complex64 {
     }
     fn im(self) -> f64 {
         self.im
-    }
-    fn from_parts(re: f64, im: f64) -> Self {
-        Complex64::new(re, im)
     }
     fn mag(self) -> f64 {
         self.re.abs().max(self.im.abs())
@@ -581,78 +573,40 @@ fn solve_dd(mut a: Vec<Dd>, mut b: Vec<Dd>) -> Option<Vec<Dd>> {
     Some(b)
 }
 
-/// Largest real system (after splitting a complex one into real and imaginary
-/// parts) that [`kron_lyapunov`] solves; the cost grows with its cube.
+/// Largest system that [`kron_lyapunov`] solves; the cost grows with its cube.
 const KRON_MAX_ORDER: usize = 400;
 
 /// Solve `(I - A (x) A) vec(X) = vec(Q)` in double-double arithmetic. `None`
-/// when the system is too large or singular. Complex entries are split into
-/// the real block system `[Re -Im; Im Re]`.
+/// when the system is larger than [`KRON_MAX_ORDER`] unknowns or singular.
+///
+/// Real inputs only: a complex-step evaluation (a non-zero imaginary part)
+/// returns `None`, as the doubling algorithm does where it overflows. Near a
+/// unit root the stationary initialization is a function with a singularity,
+/// and the complex step that the OPG scores take moves the parameters across
+/// it, so the scores (and with them the covariance) are reported as `NaN`
+/// there (#69).
 fn kron_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
     let nn = n * n;
-    let complex = a.iter().chain(q).any(|v| v.im() != 0.0);
-    let size = if complex { 2 * nn } else { nn };
-    if n == 0 || size > KRON_MAX_ORDER {
+    if n == 0 || nn > KRON_MAX_ORDER || a.iter().chain(q).any(|v| v.im() != 0.0) {
         return None;
     }
     // K = I - A (x) A with row-major vec: K[(i,j),(k,l)] = delta - A[i,k] A[j,l].
-    let mut kre = vec![Dd::ZERO; nn * nn];
-    let mut kim = vec![Dd::ZERO; nn * nn];
+    let mut mat = vec![Dd::ZERO; nn * nn];
     for i in 0..n {
         for j in 0..n {
             let row = i * n + j;
             for k in 0..n {
                 for l in 0..n {
-                    let (x, y) = (a[i * n + k], a[j * n + l]);
-                    let (xr, xi, yr, yi) = (x.re(), x.im(), y.re(), y.im());
-                    let col = k * n + l;
-                    let mut re = Dd::new(xr).mul(Dd::new(yr));
-                    let mut im = Dd::new(xr)
-                        .mul(Dd::new(yi))
-                        .add(Dd::new(xi).mul(Dd::new(yr)));
-                    if complex {
-                        re = re.sub(Dd::new(xi).mul(Dd::new(yi)));
-                    } else {
-                        im = Dd::ZERO;
-                    }
-                    kre[row * nn + col] = re.neg();
-                    kim[row * nn + col] = im.neg();
+                    let prod = Dd::new(a[i * n + k].re()).mul(Dd::new(a[j * n + l].re()));
+                    mat[row * nn + k * n + l] = prod.neg();
                 }
             }
-            kre[row * nn + row] = kre[row * nn + row].add(Dd::new(1.0));
+            mat[row * nn + row] = mat[row * nn + row].add(Dd::new(1.0));
         }
     }
-    let mut mat = vec![Dd::ZERO; size * size];
-    let mut rhs = vec![Dd::ZERO; size];
-    for r in 0..nn {
-        rhs[r] = Dd::new(q[r].re());
-        for c in 0..nn {
-            mat[r * size + c] = kre[r * nn + c];
-        }
-        if complex {
-            rhs[nn + r] = Dd::new(q[r].im());
-            for c in 0..nn {
-                mat[r * size + nn + c] = kim[r * nn + c].neg();
-                mat[(nn + r) * size + c] = kim[r * nn + c];
-                mat[(nn + r) * size + nn + c] = kre[r * nn + c];
-            }
-        }
-    }
+    let rhs: Vec<Dd> = q.iter().map(|v| Dd::new(v.re())).collect();
     let x = solve_dd(mat, rhs)?;
-    Some(
-        (0..nn)
-            .map(|r| {
-                T::from_parts(
-                    x[r].hi + x[r].lo,
-                    if complex {
-                        x[nn + r].hi + x[nn + r].lo
-                    } else {
-                        0.0
-                    },
-                )
-            })
-            .collect(),
-    )
+    Some(x.iter().map(|v| T::from_f64(v.hi + v.lo)).collect())
 }
 
 #[cfg(test)]
@@ -711,18 +665,19 @@ mod tests {
     }
 
     #[test]
-    fn complex_input_goes_through_the_complex_split() {
+    fn complex_step_input_is_not_solved_by_the_fallback() {
         let (t, q) = near_defective();
-        let real = solve_discrete_lyapunov(&t, &q, 5).unwrap();
-        // A tiny imaginary part (the complex step) leaves the real part where it was.
-        let tc: Vec<Complex64> = t.iter().map(|&v| Complex64::new(v, 1e-30 * v)).collect();
         let qc: Vec<Complex64> = q.iter().map(|&v| Complex64::new(v, 0.0)).collect();
-        let x = solve_discrete_lyapunov(&tc, &qc, 5).expect("solved in complex arithmetic");
+        // Zero imaginary parts: the same result as the real evaluation.
+        let tc: Vec<Complex64> = t.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+        let real = solve_discrete_lyapunov(&t, &q, 5).unwrap();
+        let x = solve_discrete_lyapunov(&tc, &qc, 5).expect("zero imaginary part");
         for k in 0..25 {
-            assert!(x[k].re.is_finite() && x[k].im.is_finite());
-            let scale = real[0].abs();
-            assert!((x[k].re - real[k]).abs() < 1e-6 * scale, "entry {k}");
+            assert_eq!(x[k].re, real[k]);
         }
+        // A complex step (non-zero imaginary part) is reported as a failure (#69).
+        let ts: Vec<Complex64> = t.iter().map(|&v| Complex64::new(v, 1e-30 * v)).collect();
+        assert!(solve_discrete_lyapunov(&ts, &qc, 5).is_none());
     }
 
     #[test]

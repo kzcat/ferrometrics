@@ -551,7 +551,9 @@ is nearly defective. `Sarimax::fit` returned an error.
   the convergence test and the function returned `Some(x)` with `inf`/`NaN` in `x`. It now treats a
   non-finite increment as failure and falls back to the Kronecker system `(I - T (x) T) vec(X) =
   vec(Q)` solved in double-double arithmetic (about 32 digits; the condition number of the system is
-  4e21). Checked against a 120-digit mpmath solve of the same system for the same f64 entries:
+  4e21). Real evaluations only: the complex-step scores of the OPG covariance do not use it, so the
+  covariance is `NaN` there as at a unit root (#69; its test asserts that, and the doubling-only
+  behaviour was kept for it). Checked against a 120-digit mpmath solve of the same system for the same f64 entries:
   the five diagonal entries (7.6e17, 5.2e16, 1.2e4, 7.6e17, 5.2e16) agree to better than 1e-9
   (`near_defective_matrix_is_solved_in_double_double` in src/tsa/statespace.rs).
 * statsmodels. Its bilinear solver is 12% off that exact solution (largest entry, relative to the
