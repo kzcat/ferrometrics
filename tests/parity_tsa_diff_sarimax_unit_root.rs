@@ -33,6 +33,8 @@ const GAP_FACTOR: f64 = 3.0;
 /// covariance converges slowly, so which step triggers the shortcut moves the variance by up to
 /// 4.6e-7 (relative), where statsmodels' default and its doubling-initialized run, which trigger
 /// at the same step, differ by 9e-10.
+/// (`check` allows `TOL + GAP_FACTOR * gap`, so the floor enters as `FORECAST_VAR_FLOOR /
+/// GAP_FACTOR`.)
 const FORECAST_VAR_FLOOR: f64 = 1e-6;
 
 #[derive(Deserialize)]

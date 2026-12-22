@@ -304,25 +304,25 @@ pub struct Sarimax {
 /// `cov_type="opg"` (outer product of complex-step scores).
 ///
 /// `llf`, the information criteria, `params`, `sigma2`, `scale`,
-/// `fittedvalues` and `llf_obs` are finite. Three kinds of `NaN` remain.
-/// Two are as in statsmodels: `resid` at missing observations; and `bse`,
-/// `zvalues` and `pvalues` of a parameter whose OPG covariance diagonal is
-/// not positive (a flat or unidentified likelihood, e.g. a redundant AR/MA
-/// pair).
+/// `fittedvalues` and `llf_obs` are finite. Three kinds of `NaN` remain:
 ///
-/// The third is where ferrometrics gives `NaN` and statsmodels does not:
-/// at parameters where a lag polynomial has a root on the unit circle (the
-/// cases measured are 1e-12 to 2e-7 from it), the complex step of the scores moves the roots past
-/// the circle, where the stationary initialization is not defined, so
-/// `cov_params`, `bse`, `zvalues` and `pvalues` are all `NaN` (and the
-/// bounds of [`SarimaxResults::conf_int`]). statsmodels returns finite
-/// standard errors there with its direct Lyapunov solver, but they are
-/// noise: at the end point of issue #45 they change by a factor of 100 or
-/// more when the step of the scores is multiplied by 0.1 or 10 (the
-/// fixture `tsa_diff_sarimax_unit_root` records it). Everything else,
-/// including the log-likelihood, residuals and forecasts, is returned and
-/// matches statsmodels. statsmodels itself sets `cov_params` to `NaN` when
-/// its covariance raises `LinAlgError`.
+/// * `resid` at missing observations, as in statsmodels;
+/// * `bse`, `zvalues` and `pvalues` of a parameter whose OPG covariance
+///   diagonal is not positive (a flat or unidentified likelihood, e.g. a
+///   redundant AR/MA pair), as in statsmodels;
+/// * `cov_params`, `bse`, `zvalues` and `pvalues` at parameters where a lag
+///   polynomial has a root on the unit circle (the cases measured are 1e-12
+///   to 2e-7 from it), and the bounds of [`SarimaxResults::conf_int`].
+///   Here ferrometrics gives `NaN` and statsmodels does not: the complex
+///   step of the scores moves the roots past the circle, where the
+///   stationary initialization is not defined. statsmodels returns finite
+///   standard errors there with its direct Lyapunov solver, but they are
+///   noise: at the end point of issue #45 they change by a factor of 100 or
+///   more when the step of the scores is multiplied by 0.1 or 10 (the
+///   fixture `tsa_diff_sarimax_unit_root` records it). Everything else,
+///   including the log-likelihood, residuals and forecasts, is returned and
+///   matches statsmodels. statsmodels itself sets `cov_params` to `NaN`
+///   when its covariance raises `LinAlgError`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SarimaxResults {
