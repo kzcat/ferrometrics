@@ -1,0 +1,3373 @@
+{
+ "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
+ "results": [
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.007,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.21
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "bonferroni",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.007,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.21
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "bonferroni",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.007,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.21
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "bonferroni",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.007,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.21
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "bonferroni",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "bonferroni",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.007,
+    0.21,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.006979034965020993,
+    1.0,
+    0.9921875,
+    1.0,
+    0.0,
+    0.19201715521887
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "sidak",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.006979034965020993,
+    1.0,
+    0.9921875,
+    1.0,
+    0.0,
+    0.19201715521887
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "sidak",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.006979034965020993,
+    1.0,
+    0.9921875,
+    1.0,
+    0.0,
+    0.19201715521887
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "sidak",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.006979034965020993,
+    1.0,
+    0.9921875,
+    1.0,
+    0.0,
+    0.19201715521887
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "sidak",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "sidak",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.006979034965020993,
+    0.19201715521887,
+    0.9921875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.004990009995001,
+    1.0,
+    0.875,
+    1.0,
+    0.0,
+    0.11470719
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.004990009995001,
+    1.0,
+    0.875,
+    1.0,
+    0.0,
+    0.11470719
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.004990009995001,
+    1.0,
+    0.875,
+    1.0,
+    0.0,
+    0.11470719
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.004990009995001,
+    1.0,
+    0.875,
+    1.0,
+    0.0,
+    0.11470719
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm-sidak",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.004990009995001,
+    0.11470719,
+    0.875,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "holm",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "holm",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "simes-hochberg",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "hommel",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "hommel",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "hommel",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.005,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.12
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "hommel",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "hommel",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.005,
+    0.12,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0023333333333333335,
+    1.0,
+    0.7,
+    1.0,
+    0.0,
+    0.0525
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0023333333333333335,
+    1.0,
+    0.7,
+    1.0,
+    0.0,
+    0.0525
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0023333333333333335,
+    1.0,
+    0.7,
+    1.0,
+    0.0,
+    0.0525
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0023333333333333335,
+    1.0,
+    0.7,
+    1.0,
+    0.0,
+    0.0525
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_bh",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.0023333333333333335,
+    0.0525,
+    0.7,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.00605,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.136125
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.05,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_by",
+   "alpha": 0.05,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.007300831979014766,
+   "alphac_bonf": 0.0071428571428571435
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.00605,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.136125
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.01,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_by",
+   "alpha": 0.01,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.0014347320512516637,
+   "alphac_bonf": 0.0014285714285714286
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.00605,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.136125
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.1,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_by",
+   "alpha": 0.1,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.014938794558884472,
+   "alphac_bonf": 0.014285714285714287
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.00605,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.136125
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.001,
+    1.0,
+    0.5,
+    1.0,
+    0.0,
+    0.03
+   ],
+   "method": "fdr_by",
+   "alpha": 0.25,
+   "is_sorted": false,
+   "returnsorted": true,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  },
+  {
+   "pvals": [
+    0.0,
+    0.0,
+    0.001,
+    0.03,
+    0.5,
+    1.0,
+    1.0
+   ],
+   "method": "fdr_by",
+   "alpha": 0.25,
+   "is_sorted": true,
+   "returnsorted": false,
+   "reject": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+   ],
+   "pvals_corrected": [
+    0.0,
+    0.0,
+    0.00605,
+    0.136125,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "alphac_sidak": 0.04026439021129746,
+   "alphac_bonf": 0.03571428571428571
+  }
+ ]
+}

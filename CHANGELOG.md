@@ -70,6 +70,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tsa::hpfilter(x, lamb)`: the Hodrick-Prescott filter of
+  `statsmodels.tsa.filters.hp_filter.hpfilter`, returning `(cycle, trend)`. statsmodels solves
+  `(I + lamb K'K) trend = x` with `scipy.sparse`; the system is pentadiagonal and symmetric
+  positive definite, so it is solved on the band in O(n) time with no new dependency. It returns
+  an `Err` for fewer than 3 observations, a NaN or infinite value and a `lamb` that is negative,
+  NaN or infinite (statsmodels does not check these; with 2 observations it returns the trend
+  `x`). The condition number of the system is about `1 + 16 lamb`, so for `lamb` above 1e8 both
+  statsmodels and this function lose digits (`tools/differential/hpfilter_precision.py`
+  measures it against a 60-digit solution) (#40).
+- `stats::multitest::multipletests`, the p-value corrections of
+  `statsmodels.stats.multitest.multipletests` for the methods `bonferroni`, `sidak`,
+  `holm-sidak` (the statsmodels default), `holm`, `simes-hochberg`, `hommel`, `fdr_bh` and
+  `fdr_by`, with `is_sorted` and `returnsorted`. The method is a `MultiTestMethod`, which
+  parses the names and aliases of statsmodels (`"hs"`, `"fdr_bh"`, ...); the result is a
+  `MultiTestResult` (`reject`, `pvals_corrected`, `alphac_sidak`, `alphac_bonf`). Where
+  statsmodels computes with invalid input, this is an `Err`: an empty vector, a p-value that
+  is NaN or outside [0, 1], an `alpha` outside (0, 1), and `is_sorted = true` for p-values that
+  are not in ascending order. The two-stage methods and `fdr_gbs` are not implemented yet
+  ([#63](https://github.com/kzcat/ferrometrics/issues/63)) (#38).
 - `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
   `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
   results types in the new `stats::contrast` module (`TTestResults`,
