@@ -903,11 +903,12 @@ impl Evaluated {
 const INT_TOO_LARGE: &str = "Python int too large to convert to C long";
 
 fn int_overflow<T>() -> Result<T> {
-    err("integer arithmetic on literals needs more than 127 bits, which is not supported")
+    err("Python integer arithmetic needs more than 127 bits, which is not supported")
 }
 
 /// Correctly rounded `a / b` for two Python integers (`int.__truediv__`), `b != 0`.
 fn int_true_div(a: i128, b: i128) -> f64 {
+    debug_assert!(b != 0, "the caller rejects a zero divisor");
     let neg = (a < 0) != (b < 0);
     let (a, b) = (a.unsigned_abs(), b.unsigned_abs());
     let value = if a < (1 << 53) && b < (1 << 53) {
