@@ -106,6 +106,9 @@ def option_tests(res, alt_cov):
         test("wald", r2, df_constraints=1, option=True),
         test("wald", r2, cov_p=alt_cov, df_constraints=3, option=False),
         test("wald", r3, invcov=inv_of(r3, own), df_constraints=4, option=True),
+        # a zero covariance of the restrictions: the statistic is 0, df_constraints decides df
+        test("wald", r2, cov_p=0.0 * own, df_constraints=2, option=False),
+        test("wald", r2, cov_p=0.0 * own, df_constraints=2, option=True),
         # a covariance that is not positive definite gives a negative statistic
         test("wald", r2, cov_p=-own, option=False),
     ]

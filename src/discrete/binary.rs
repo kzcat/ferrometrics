@@ -544,8 +544,9 @@ impl BinaryResults {
     /// (`use_t` is false), so `tvalue` is a z statistic unless `use_t = Some(true)` asks
     /// for the t distribution with `df_resid` degrees of freedom.
     ///
-    /// The standard errors are those of `cov_params` (the inverse of the negative
-    /// Hessian). See [`RegressionResults::t_test`](crate::regression::RegressionResults::t_test)
+    /// `use_t = Some(true)` switches `tvalue` to the t distribution, as `t_test(use_t=True)`
+    /// does in statsmodels. The standard errors are those of `cov_params` (the inverse of
+    /// the negative Hessian). See [`RegressionResults::t_test`](crate::regression::RegressionResults::t_test)
     /// for the arguments and the errors.
     ///
     /// # Examples

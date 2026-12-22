@@ -366,7 +366,7 @@ impl RegressionResults {
     ///
     /// Constraint strings and the other `r_matrix` forms of statsmodels are not supported
     /// yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)); an alternative
-    /// covariance `cov_p` is [`t_test_with`](Self::t_test_with).
+    /// covariance `cov_p` is available through [`t_test_with`](Self::t_test_with).
     ///
     /// # Examples
     ///
@@ -550,9 +550,14 @@ impl RegressionResults {
     /// With `invcov` the statistic is `(R b - q)' invcov (R b - q)`, `invcov` is
     /// `J x J` for `J` restrictions, and `J` is the number of degrees of freedom of the
     /// numerator. With `cov_p` the covariance of the restrictions is `R cov_p R'`.
-    /// `df_constraints` replaces `J` (or the rank of `R cov_p R'`). `cov_p` and `invcov`
-    /// together are an error (statsmodels ignores `cov_p` then), and so is a non-finite
-    /// `cov_p` or `invcov`, a wrong shape, or `df_constraints = 0`.
+    /// `invcov` is used as given: it is not checked against `R` and `cov_p` (it need not
+    /// be the inverse of `R V R'`, symmetric or positive definite), as in statsmodels.
+    /// `df_constraints` replaces `J` (or the rank of `R cov_p R'`), with `invcov` as well
+    /// as without it. A covariance that is not positive definite gives a negative
+    /// statistic and, for both distributions, a p-value of 1, as in statsmodels.
+    /// `cov_p` and `invcov` together are an error (statsmodels ignores `cov_p` then), and
+    /// so is a non-finite `cov_p` or `invcov`, a wrong shape, or `df_constraints = 0`
+    /// (statsmodels would return NaN or infinity).
     ///
     /// # Examples
     ///
