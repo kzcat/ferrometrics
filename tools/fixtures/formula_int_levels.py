@@ -6,6 +6,9 @@ a reference level by exact comparison, while a conversion to float64 merges
 neighbours above 2**53. The reference values come from `patsy.dmatrix(es)` on a
 pandas DataFrame, the same call as in formula_design.py.
 
+Integer arithmetic inside `C()` stays int64 and wraps around on overflow, as numpy
+does (`C(group * 4)` on 2**62 gives 0); the fixtures include such cases.
+
 Writes: formula_int_levels_main.json, formula_int_levels_mixed.json,
 formula_int_levels_extremes.json and formula_int_levels_errors.json. See tools/gen_fixtures.py.
 """
@@ -97,6 +100,10 @@ EXTREME_FORMULAS = [
     "y ~ C(group) + x",
     f"C(group, Treatment(reference={I64_MAX - 1}))",
     f"C(group, Treatment(reference={I64_MIN}))",
+    # -2**63 is a float64 and an int64: equal, so it names the level
+    f"C(group, Treatment(reference={I64_MIN}.0))",
+    # 2**63 is a float64 but not an int64: no level equals it
+    f"C(group, Treatment(reference={I64_MAX + 1}.0))",
     f"C(group, Sum(omit={I64_MIN + 1}))",
     f"C(group, levels=[{I64_MIN}, {I64_MIN + 1}, {I64_MAX - 1}, {I64_MAX}])",
     "C(-group)",

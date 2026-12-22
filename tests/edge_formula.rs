@@ -698,4 +698,12 @@ fn integer_literals_beyond_64_bits_are_errors() {
     let df = DataFrame::from_columns([("g", Column::int([i64::MIN, 0, 7]))]).unwrap();
     let d = dmatrix("C(g, Treatment(reference=-9223372036854775808))", &df).unwrap();
     assert_eq!(d.x.ncols(), 3);
+    // The reference is the lowest level, so the dummies are 0 for it and the others.
+    let dummies: Vec<f64> =
+        d.x.column(1)
+            .iter()
+            .chain(d.x.column(2).iter())
+            .copied()
+            .collect();
+    assert_eq!(dummies, [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
 }

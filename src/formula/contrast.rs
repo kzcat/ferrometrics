@@ -382,6 +382,23 @@ mod tests {
     }
 
     #[test]
+    fn int_and_float_levels_compare_exactly() {
+        let two63 = 2f64.powi(63);
+        // -2^63 is both an i64 and an f64; 2^63 is only an f64.
+        assert!(Num::Int(i64::MIN).same(Num::Float(-two63)));
+        assert!(Num::Float(-two63).same(Num::Int(i64::MIN)));
+        assert!(!Num::Int(i64::MAX).same(Num::Float(two63)));
+        assert!(!Num::Int(i64::MIN).same(Num::Float(-two63 * 2.0)));
+        // 2^53 + 1 has no f64 of its own.
+        let a = 1_i64 << 53;
+        assert!(Num::Int(a).same(Num::Float(a as f64)));
+        assert!(!Num::Int(a + 1).same(Num::Float(a as f64)));
+        assert!(!Num::Int(1).same(Num::Float(f64::NAN)));
+        assert!(!Num::Int(1).same(Num::Float(f64::INFINITY)));
+        assert!(!Num::Int(1).same(Num::Float(1.5)));
+    }
+
+    #[test]
     fn level_references() {
         let l = lv(&["a", "b", "c"]);
         let lev = Levels {

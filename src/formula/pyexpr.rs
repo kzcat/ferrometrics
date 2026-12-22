@@ -191,7 +191,7 @@ pub(crate) enum Expr {
         value: f64,
         is_int: bool,
         /// The exact value of an integer token, which `value` cannot hold above 2^53.
-        /// `None` for a float token or an integer of more than 38 digits.
+        /// `None` for a float token or an integer that does not fit in an `i128`.
         exact: Option<i128>,
     },
     Name(String),
@@ -671,7 +671,7 @@ fn int_literal(e: &Expr) -> Result<Lit> {
         other => (false, other),
     };
     let Expr::Number { exact: Some(v), .. } = number else {
-        return err("integer literal is too large (more than 38 digits)");
+        return err("integer literal is too large");
     };
     let v = if negate { -*v } else { *v };
     i64::try_from(v)
