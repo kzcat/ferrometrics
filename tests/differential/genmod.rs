@@ -208,6 +208,20 @@ fn glm(c: &Case) -> Result<Out, Error> {
     // tests/parity_genmod_glm_families.rs, WRIGHT_BESSEL_LLF_TOL).
     let wright = matches!(family, Family::Tweedie { var_power, eql: false } if var_power > 1.0 && var_power < 2.0);
     let tol_llf = if wright { tol.max(1e-6) } else { tol };
+    // A cloglog fit with a fitted mean at 1: the generator measures how far statsmodels' own
+    // parameters move over eight row orders (`meta.params_ref_spread`, absolute, per parameter;
+    // tools/differential/models/genmod.py, findings/README.md (j)). Each parameter gets
+    // `REF_SPREAD_FACTOR` times its spread as an absolute allowance, and its t statistic, p-value
+    // and confidence limits the same allowance carried through `b`. Zero for every other case.
+    let b_spread: Vec<f64> = {
+        let v = &c.meta["params_ref_spread"];
+        let s = if v.is_array() { flatten(v) } else { Vec::new() };
+        if s.len() == k {
+            s.iter().map(|s| REF_SPREAD_FACTOR * s).collect()
+        } else {
+            vec![0.0; k]
+        }
+    };
     let (lo, hi) = res.conf_int(c.f64("alpha"))?;
     let ci_abs: Vec<f64> = res
         .params
@@ -222,6 +236,8 @@ fn glm(c: &Case) -> Result<Out, Error> {
                 r * (b.abs() + 2.0 * se.abs())
             }
         })
+        .zip(&b_spread)
+        .map(|(a, s)| a + s)
         .collect();
     let pmax = max_abs(res.params.as_slice());
     // b is accurate to 1e-8 absolute (see `params` below), se to the bse field's floor.
@@ -240,6 +256,12 @@ fn glm(c: &Case) -> Result<Out, Error> {
         tol,
         (tol * pmax).max(1e-8),
     )
+    .with_abs_each(
+        b_spread
+            .iter()
+            .map(|s| (tol * pmax).max(1e-8).max(*s))
+            .collect(),
+    )
     .push("bse", res.bse.iter().copied(), tol_cov)
     .with_abs_each(
         res.bse
@@ -256,8 +278,13 @@ fn glm(c: &Case) -> Result<Out, Error> {
             .iter()
             .zip(&t_noise)
             .zip(res.tvalues.iter().zip(&rel_se))
-            .map(|((se, noise), (t, r))| {
-                let b_noise = if *se > 0.0 { 1e-8 / se + noise } else { 0.0 };
+            .zip(&b_spread)
+            .map(|(((se, noise), (t, r)), s)| {
+                let b_noise = if *se > 0.0 {
+                    (1e-8 + s) / se + noise
+                } else {
+                    0.0
+                };
                 b_noise + extra(*r, *t)
             })
             .collect(),
@@ -266,6 +293,8 @@ fn glm(c: &Case) -> Result<Out, Error> {
     .with_abs_each(
         t_noise
             .iter()
+            .zip(res.bse.iter().zip(&b_spread))
+            .map(|(n, (se, s))| if *se > 0.0 { n + s / se } else { *n })
             .zip(res.tvalues.iter().zip(res.pvalues.iter()))
             .zip(&rel_se)
             .map(|((n, (t, p)), r)| {

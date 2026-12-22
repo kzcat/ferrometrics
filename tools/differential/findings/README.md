@@ -386,7 +386,7 @@ most limits are then below 1e-4). Without the `ref_spread` rule one case fails
 loosens the comparison for most of them, and 844 of the 845 agree to 1e-7 without it. In the
 standard draw (`nobs` up to 1e6) a limit below 1e-4 is rare (count 1 to 2 and a small alpha).
 
-## (j) GLM with a link whose mean is below 1, fitted at mu -> 1: the parameters are rounding noise
+## (j) GLM with the cloglog link fitted at mu -> 1: the parameters can be rounding noise
 
 [Issue #71](https://github.com/kzcat/ferrometrics/issues/71), from the local run of glm seeds 301-312
 in (h). Negative binomial (alpha 0.84) / cloglog / HAC, seed 304 index 448: an intercept and
@@ -408,21 +408,29 @@ covariance fields are not compared).
   ferrometrics' 4.299321 is inside that range. Neither answer is better: the IRLS deviance that
   the stopping rule compares is the same float at statsmodels' last two iterates (0.2093533), which
   is why it stops after 3. The family's alpha is the same on both sides; the link has none.
-* Rule: for a non-binomial family with the cloglog link (the only link with a mean below 1 that
-  the draw gives a family whose mean is not bounded by 1: the negative binomial), the case is gray
-  (`boundary`, as for the binomial at `mu -> 0, 1`) when `1 - max(mu)` is below
-  `UNIT_MEAN_BOUNDARY = 1e-10` in models/genmod.py. The cut-off is set by the rounding, not by
-  whether the MLE is finite: at `1 - mu = d` the working-response term is
-  `g'(mu) = 1 / (d |ln d|)` and its rounding `eps / (d |ln d|)` is 1e-7 at `d = 1e-10`, a tenth of
-  the harness's parameter tolerance of 1e-6, and 0.028 at the clip; closer to 1 no float64 IRLS
-  determines the parameters to that tolerance. Another link would need its own derivation (the
-  Cauchy derivative, for one, grows like `1 / (pi d^2)`). The binomial's cut-off of 1e-5 would
-  also hide seed 302 index 705 (`1 - mu` 9.9e-6, rounding 1.9e-12), which agrees.
-* Over the 12,000 glm cases of seeds 301-312: 108 are a non-binomial family with such a link,
+* Not a cut-off on `mu`. Seed 312 index 210 (negative binomial / cloglog / HC0, 47 rows, two
+  columns) also has fitted means that round to 1, yet statsmodels' parameters are the same to 1e-15
+  over seven row orders and ferrometrics agrees: the rows at the clip have IRLS weights of order
+  `1 / g'^2 = 1e-28`, so their working-response rounding does not reach the parameters. Whether it
+  does depends on the weights of the other rows. A gray rule at `1 - max(mu) < 1e-10` (an earlier
+  revision of this change) would have hidden that case too.
+* Rule, a per-case measurement: for a non-binomial family with the cloglog link (the only link
+  with a mean below 1 that the draw gives a family whose mean is not bounded by 1) and
+  `1 - max(mu) < CLOGLOG_NEAR_ONE = 1e-10` (models/genmod.py; the working-response term is
+  `g'(mu) = 1 / (d |ln d|)` at `1 - mu = d`, 4e8 at `d = 1e-10`), the generator records
+  `params_ref_spread`, the absolute range of each statsmodels parameter over the case and the seven
+  row orders of `robust_ref_spread` (the GLM parameters do not depend on the row order).
+  `tests/differential/genmod.rs` allows each parameter `REF_SPREAD_FACTOR` (10) times its spread,
+  absolute, and carries the same allowance through `b` into its t statistic, p-value and
+  confidence limits. Index 448: spread 1.36e-2, so 0.136 against the 7.3e-3 difference (3.2%
+  relative, still compared); index 210: 2.5e-15 and 3.1e-15, below the existing floor of 1e-8, so
+  nothing changes. Where the measurement fails, the comparison stays as strict as before.
+* Over the 12,000 glm cases of seeds 301-312: 108 are a non-binomial family with the cloglog link,
   102 with statsmodels results, 58 of these 102 with `1 - max(mu)` below 1e-10 (57 at 0 or at the
-  clip, one at 4.3e-11). Of the 58, 57 were gray already (diverging or chaotic IRLS paths); the
-  rule adds only index 448, which is kept as the third line of
-  `tests/differential/regressions/glm.jsonl`.
+  clip, one at 4.3e-11), and 56 of the 58 gray already (diverging or chaotic IRLS paths). The two
+  others are index 448 and seed 312 index 210. A local run of seeds 304 and 312 with the new
+  generator has no mismatch (seed 304: 808 pass, was 807 and one mismatch). Index 448 is kept as
+  the third line of `tests/differential/regressions/glm.jsonl`.
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
