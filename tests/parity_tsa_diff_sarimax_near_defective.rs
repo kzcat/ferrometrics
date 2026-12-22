@@ -33,6 +33,7 @@ struct Case {
     x: Vec<f64>,
     order: (usize, usize, usize),
     seasonal_order: (usize, usize, usize, usize),
+    trend: String,
     sm_params: Vec<f64>,
     sm_converged: bool,
     sm_forecast_var: Vec<f64>,
@@ -62,6 +63,7 @@ fn model(c: &Case) -> Sarimax {
 fn fixture_is_the_documented_point() {
     let c = load();
     // statsmodels did not move from its start, and its forecast variances are unusable.
+    assert_eq!(c.trend, "n", "the model below is built without a trend");
     assert!(!c.sm_converged);
     assert!(c.sm_forecast_var.iter().all(|v| *v < 0.0));
 }

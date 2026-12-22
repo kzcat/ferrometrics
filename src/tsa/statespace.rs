@@ -426,9 +426,8 @@ fn transpose<T: Scalar>(a: &[T], n: usize) -> Vec<T> {
 /// real evaluations with at most 20 states (see [`kron_lyapunov`]).
 ///
 /// Returns `None` if neither method gives a finite result. The fallback's
-/// result must also look like a covariance matrix (non-negative diagonal,
-/// `|X_ij| <= sqrt(X_ii X_jj)`), which rejects the indefinite solution that an
-/// unstable `A` has.
+/// result must also look like a covariance matrix (positive semidefinite to a
+/// relative 1e-6), which rejects the indefinite solution that an unstable `A` has.
 pub(crate) fn solve_discrete_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
     let finite = |x: &[T]| x.iter().all(|v| v.mag().is_finite());
     if let Some(x) = doubling_lyapunov(a, q, n).filter(|x| finite(x)) {
@@ -438,17 +437,17 @@ pub(crate) fn solve_discrete_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> 
     (finite(&x) && looks_like_covariance(&x, n)).then_some(x)
 }
 
-/// Necessary conditions for a positive semidefinite matrix: a non-negative
-/// diagonal and `|X_ij| <= sqrt(X_ii X_jj)` (to a relative 1e-6, far above the
-/// 1e-9 accuracy of the double-double solve of a 1e21-conditioned system).
+/// Whether `x` can be a covariance matrix: its symmetric part has no
+/// eigenvalue below `-1e-6` times the largest one. (The tolerance is far above the
+/// 1e-9 accuracy of the double-double solve of a 1e21-conditioned system; an
+/// unstable `A` gives an indefinite solution, whose negative eigenvalues are of
+/// the size of the positive ones.)
 fn looks_like_covariance<T: Scalar>(x: &[T], n: usize) -> bool {
-    (0..n).all(|i| x[i * n + i].re() >= 0.0)
-        && (0..n).all(|i| {
-            (0..i).all(|j| {
-                let bound = (x[i * n + i].re() * x[j * n + j].re()).sqrt();
-                x[i * n + j].modulus() <= bound * (1.0 + 1e-6)
-            })
-        })
+    let sym =
+        nalgebra::DMatrix::from_fn(n, n, |i, j| 0.5 * (x[i * n + j].re() + x[j * n + i].re()));
+    let eig = sym.symmetric_eigen().eigenvalues;
+    let (lo, hi) = (eig.min(), eig.max());
+    lo.is_finite() && hi.is_finite() && lo >= -1e-6 * hi.abs()
 }
 
 /// Doubling algorithm: `X_{k+1} = X_k + A_k X_k A_k'`, `A_{k+1} = A_k^2`.
@@ -661,29 +660,33 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::excessive_precision)]
     fn near_defective_matrix_is_solved_in_double_double() {
         let (t, q) = near_defective();
         let x = solve_discrete_lyapunov(&t, &q, 5).expect("solved by the fallback");
-        // Diagonal of the exact solution of the equation for these f64 entries (mpmath,
-        // 120 digits, the Kronecker system `(I - T (x) T) vec(X) = vec(Q)`); the system's
-        // condition number is 4e21.
+        // The exact solution of the equation for these f64 entries (mpmath, 120 digits, the
+        // Kronecker system `(I - T (x) T) vec(X) = vec(Q)`; the condition number of the system
+        // is 4e21).
+        #[rustfmt::skip]
         let exact = [
-            7.621_348_555_062_176e17,
-            52203719508525191.0,
-            12298.578209627587,
-            7.621_337_792_036_23e17,
-            52203659662378692.0,
+            7.6213485550621757e17, -1.9946496991829753e17, 21012122747.650155, -7.6213431735472445e17, 1.9946485558534387e17,
+            -1.9946496991829753e17, 52203719508525191.0, -5499266104.2188658, 1.9946482907397226e17, -52203689585437506.0,
+            21012122747.650155, -5499266104.2188658, 12298.578209627587, -21012108491.787458, 5499262371.0302751,
+            -7.6213431735472445e17, 1.9946482907397226e17, -21012108491.787458, 7.6213377920362304e17, -1.9946471474109991e17,
+            1.9946485558534387e17, -52203689585437506.0, 5499262371.0302751, -1.9946471474109991e17, 52203659662378692.0,
         ];
-        for (i, e) in exact.iter().enumerate() {
-            let got = x[i * 5 + i];
-            assert!(((got - e) / e).abs() < 1e-9, "diag {i}: {got} vs {e}");
-        }
-        // The residual of the equation, relative to the size of X.
-        let xt = matmul(&matmul(&t, &x, 5), &transpose(&t, 5), 5);
-        let scale = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        for k in 0..25 {
-            let r = x[k] - xt[k] - q[k];
-            assert!(r.abs() < 1e-3 * scale, "residual {r} at {k}");
+        // Every entry to 1e-9 of the scale of its row and column, sqrt(X_ii X_jj).
+        for i in 0..5 {
+            for j in 0..5 {
+                let scale = (exact[i * 6] * exact[j * 6]).sqrt();
+                let err = (x[i * 5 + j] - exact[i * 5 + j]).abs() / scale;
+                assert!(
+                    err < 1e-9,
+                    "entry ({i}, {j}): {} vs {} ({err:e})",
+                    x[i * 5 + j],
+                    exact[i * 5 + j]
+                );
+            }
         }
     }
 
@@ -731,6 +734,18 @@ mod tests {
         );
         assert!((x[0] - d).abs() < 1e-12 && (x[1] - o).abs() < 1e-12);
         assert!(solve_discrete_lyapunov(&a, &q, 2).is_none());
+        // Positive diagonal and small 2 x 2 minors do not make it a covariance: A = 0.4 I +
+        // (1.6/3) J (3 x 3, J all ones, eigenvalues 2, 0.4, 0.4) with Q = 1.596 I + (0.804/3) J
+        // has the solution X = 1.9 I - 0.9 J, with eigenvalues 1.9, 1.9 and -0.8.
+        let (a3, q3): (Vec<f64>, Vec<f64>) = (0..9)
+            .map(|k| {
+                let d = if k / 3 == k % 3 { 1.0 } else { 0.0 };
+                (0.4 * d + 1.6 / 3.0, 1.596 * d + 0.804 / 3.0)
+            })
+            .unzip();
+        let x3 = kron_lyapunov(&a3, &q3, 3).unwrap();
+        assert!((x3[0] - 1.0).abs() < 1e-12 && (x3[1] + 0.9).abs() < 1e-12);
+        assert!(solve_discrete_lyapunov(&a3, &q3, 3).is_none());
         // A non-finite input is rejected, not solved.
         assert!(solve_discrete_lyapunov(&[f64::NAN, 0.0, 0.0, 0.5], &q, 2).is_none());
     }
