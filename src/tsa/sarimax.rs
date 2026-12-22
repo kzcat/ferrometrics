@@ -394,6 +394,11 @@ impl Forecast {
 impl Sarimax {
     /// `SARIMAX(endog, order=(p, d, q), seasonal_order=(P, D, Q, s), trend=trend)`.
     /// Use `(0, 0, 0, 0)` for no seasonal component.
+    ///
+    /// A lag that is in both the seasonal and the non-seasonal polynomial is
+    /// an error, for AR and MA separately, as in statsmodels: for example
+    /// `(4, 0, 0)` with `(1, 0, 0, 4)` has AR lag 4 twice, while `(3, 0, 0)`
+    /// with `(1, 0, 0, 4)` is allowed.
     pub fn new(
         endog: &[f64],
         order: (usize, usize, usize),
@@ -424,6 +429,7 @@ impl Sarimax {
             ));
         }
         Self::check_sizes(order, seasonal_order)?;
+        Self::check_overlapping_lags(order, seasonal_order)?;
         let model = Self {
             endog: endog.to_vec(),
             order,
@@ -444,6 +450,36 @@ impl Sarimax {
             });
         }
         Ok(model)
+    }
+
+    /// Reject a lag that is in both the seasonal and the non-seasonal polynomial, for AR and
+    /// MA separately (`SARIMAXSpecification`: "Invalid model: autoregressive lag(s) ... are in
+    /// both the seasonal and non-seasonal autoregressive components"). The non-seasonal lags
+    /// are `1..=p` and the seasonal ones `s, 2s, ..., P s`.
+    fn check_overlapping_lags(
+        order: (usize, usize, usize),
+        seasonal_order: (usize, usize, usize, usize),
+    ) -> Result<()> {
+        let (p, _, q) = order;
+        let (sp, _, sq, s) = seasonal_order;
+        if s < 2 {
+            return Ok(());
+        }
+        let overlap = |name: &str, plain: usize, seasonal: usize| {
+            // The seasonal lags k s up to the non-seasonal order, k = 1..=min(seasonal, plain / s).
+            let k_max = seasonal.min(plain / s);
+            if k_max == 0 {
+                return Ok(());
+            }
+            let lags: Vec<String> = (1..=k_max).map(|k| (k * s).to_string()).collect();
+            Err(Error::InvalidInput(format!(
+                "invalid model: {name} lag(s) {} are in both the seasonal and non-seasonal \
+                 {name} components",
+                lags.join(", ")
+            )))
+        };
+        overlap("autoregressive", p, sp)?;
+        overlap("moving average", q, sq)
     }
 
     /// Reject orders whose state vector would overflow `usize` or exceed
@@ -476,6 +512,11 @@ impl Sarimax {
     /// `y_t = x_t b + u_t`. The coefficients are named `x1`, `x2`, ...
     /// (after the trend regressors of [`Arima`](super::Arima), which take
     /// the first names) and sit between the trend and the AR parameters.
+    ///
+    /// As in statsmodels, an `exog` column that is a nonzero constant is an
+    /// error when the trend already has a constant term (`Trend::C` or
+    /// `Trend::Ct`; for [`Arima`](super::Arima) that includes the default
+    /// trend without integration), because the two are not identified.
     ///
     /// # Examples
     ///
@@ -538,6 +579,25 @@ impl Sarimax {
         }
         if exog.iter().any(|v| !v.is_finite()) {
             return Err(Error::NonFinite);
+        }
+        // `SARIMAXSpecification`: a trend with a constant term next to an `exog` column that
+        // is a nonzero constant (`ptp == 0` exactly and a nonzero first row) is not
+        // identified. `Sarimax` has this trend only when asked for one; `Arima` has it by
+        // default.
+        let has_constant_trend = matches!(self.trend, Trend::C | Trend::Ct)
+            || matches!(self.reg_trend, Trend::C | Trend::Ct);
+        if has_constant_trend
+            && exog.nrows() > 0
+            && (0..exog.ncols()).any(|j| {
+                let col = exog.column(j);
+                col[0] != 0.0 && col.iter().all(|&v| v == col[0])
+            })
+        {
+            return Err(Error::InvalidInput(
+                "a constant trend was included in the model specification, but the `exog` \
+                 data already contains a column of constants"
+                    .into(),
+            ));
         }
         self.k_user_exog = exog.ncols();
         self.exog = (0..exog.nrows())

@@ -374,6 +374,79 @@ fn arima_constructor_rejects_invalid_input() {
     assert!(Arima::new(&y, (1, 0, 0), (0, 0, 0, 1), None).is_err());
 }
 
+/// statsmodels' `SARIMAXSpecification` rejects a lag that is in both the seasonal and the
+/// non-seasonal polynomial, for AR and MA separately, in `SARIMAX` and `ARIMA` alike.
+#[test]
+fn sarimax_and_arima_reject_overlapping_seasonal_lags() {
+    let y = series(60);
+    let new = |order, seas| Sarimax::new(&y, order, seas, Trend::N);
+    // AR lag 4 is in both: (4,0,0) x (1,0,0,4).
+    assert!(new((4, 0, 0), (1, 0, 0, 4)).is_err());
+    // Any non-seasonal order at or above the seasonal lag overlaps.
+    assert!(new((5, 0, 0), (1, 0, 0, 4)).is_err());
+    // Lag 2 (and 4) of (4,0,0) x (2,0,0,2).
+    assert!(new((4, 0, 0), (2, 0, 0, 2)).is_err());
+    assert!(new((2, 0, 0), (1, 0, 0, 2)).is_err());
+    // MA lag 4 is in both.
+    assert!(new((0, 0, 4), (0, 0, 1, 4)).is_err());
+    assert!(new((0, 0, 6), (0, 0, 1, 3)).is_err());
+    // The same through ARIMA.
+    assert!(Arima::new(&y, (4, 0, 0), (1, 0, 0, 4), None).is_err());
+    assert!(Arima::new(&y, (0, 0, 4), (0, 0, 1, 4), None).is_err());
+    // Allowed: the non-seasonal order stays below the seasonal lag.
+    assert!(new((3, 0, 0), (1, 0, 0, 4)).is_ok());
+    assert!(new((0, 0, 3), (0, 0, 1, 4)).is_ok());
+    assert!(Arima::new(&y, (3, 0, 0), (1, 0, 0, 4), None).is_ok());
+    assert!(Arima::new(&y, (0, 0, 3), (0, 0, 1, 4), None).is_ok());
+    // AR and MA are checked separately: an AR lag may equal a seasonal MA lag.
+    assert!(new((4, 0, 0), (0, 0, 1, 4)).is_ok());
+    assert!(new((0, 0, 4), (1, 0, 0, 4)).is_ok());
+    // No seasonal AR (or MA) terms means nothing to overlap.
+    assert!(new((6, 0, 6), (0, 1, 0, 4)).is_ok());
+    // Huge orders stay an error, without overflow.
+    assert!(new((usize::MAX, 0, 0), (usize::MAX, 0, 0, 2)).is_err());
+}
+
+/// statsmodels' `SARIMAXSpecification` rejects an `exog` column of nonzero constants when the
+/// trend already includes a constant. `ARIMA` always passes its trend (default `'c'` without
+/// integration), while `SARIMAX` has none by default.
+#[test]
+fn arima_and_sarimax_reject_constant_exog_beside_a_constant_trend() {
+    let y = series(40);
+    let ones = DMatrix::from_element(y.len(), 1, 1.0);
+    let fives = DMatrix::from_element(y.len(), 1, 5.0);
+    let tiny = DMatrix::from_element(y.len(), 1, 1e-12);
+    let zeros = DMatrix::zeros(y.len(), 1);
+    let ramp = DMatrix::from_fn(y.len(), 1, |i, _| i as f64);
+    let ones_and_ramp = DMatrix::from_fn(y.len(), 2, |i, j| if j == 0 { i as f64 } else { 1.0 });
+    let arima = |order, trend| Arima::new(&y, order, (0, 0, 0, 0), trend).unwrap();
+
+    // The default trend is a constant without integration.
+    assert!(arima((0, 0, 0), None).with_exog(&ones).is_err());
+    assert!(arima((1, 0, 1), None).with_exog(&fives).is_err());
+    assert!(arima((0, 0, 0), None).with_exog(&tiny).is_err());
+    assert!(arima((0, 0, 0), None).with_exog(&ones_and_ramp).is_err());
+    assert!(arima((0, 0, 0), Some(Trend::C)).with_exog(&ones).is_err());
+    assert!(arima((0, 0, 0), Some(Trend::Ct)).with_exog(&ones).is_err());
+    // Control: no constant in the trend.
+    assert!(arima((0, 0, 0), Some(Trend::N)).with_exog(&ones).is_ok());
+    assert!(arima((0, 0, 0), Some(Trend::T)).with_exog(&ones).is_ok());
+    // With integration the default trend is none.
+    assert!(arima((0, 1, 0), None).with_exog(&ones).is_ok());
+    // Not a nonzero constant column.
+    assert!(arima((0, 0, 0), None).with_exog(&ramp).is_ok());
+    assert!(arima((0, 0, 0), None).with_exog(&zeros).is_ok());
+
+    // Sarimax has no trend by default, so it accepts the column; with a constant trend it does not.
+    let sarimax = |trend| Sarimax::new(&y, (0, 0, 0), (0, 0, 0, 0), trend).unwrap();
+    assert!(sarimax(Trend::N).with_exog(&ones).is_ok());
+    assert!(sarimax(Trend::T).with_exog(&ones).is_ok());
+    assert!(sarimax(Trend::C).with_exog(&ones).is_err());
+    assert!(sarimax(Trend::Ct).with_exog(&ones).is_err());
+    assert!(sarimax(Trend::C).with_exog(&ramp).is_ok());
+    assert!(sarimax(Trend::C).with_exog(&zeros).is_ok());
+}
+
 // ---------------------------------------------------------------------------
 // AutoReg
 // ---------------------------------------------------------------------------
