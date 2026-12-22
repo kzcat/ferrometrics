@@ -137,8 +137,9 @@ def robust_ref_spread(fit, n, k, bse, cov, hac=False):
     and 1e-12 times the largest entry (the harness's `ABS_FLOOR`). Per entry, because one unstable
     coefficient or an off-diagonal entry near zero moves far more, relative to itself, than the
     others, and must not loosen the comparison of the stable ones. A presentation in which a
-    variance comes out negative (its `bse` is NaN, its `cov_params` finite) shows that statsmodels'
-    rounding error of that variance is at least its own size: that `bse` gets the spread 1
+    variance comes out negative (a negative diagonal of `cov_params`, so its `bse` is NaN) while
+    the case's own is positive shows that statsmodels' rounding error of that variance is at least
+    half its size: that `bse` gets the spread 1
     (seed 311 index 617, a variance that is exactly 0; findings/README.md (k)).
 
     statsmodels' GLM sandwich (`cov_white_simple`, which is also what HC1-HC3 give for GLM, and
@@ -168,7 +169,12 @@ def robust_ref_spread(fit, n, k, bse, cov, hac=False):
             return None, "non-finite cov_params in a presentation"
         if not np.all(np.isfinite(b[0])):
             return None, "non-finite bse"
-        negative = ~np.all(np.isfinite(b), axis=0)  # a variance below 0 in a presentation
+        # a variance below 0 in a presentation: the presentations are equal in exact arithmetic, so
+        # one with the opposite sign of the case's own (positive) variance puts that variance's
+        # rounding error at half its size or more
+        negative = np.any(np.diagonal(c, axis1=1, axis2=2) < 0, axis=0)
+        if np.any(~np.isfinite(b) & ~negative):
+            return None, "non-finite bse with a non-negative variance in a presentation"
         # those entries get the spread 1 below; the fill only keeps NaN out of the others' arithmetic
         b = np.where(np.isfinite(b), b, b[0])
 

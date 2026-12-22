@@ -416,8 +416,11 @@ agree.
   needed: with the three reorderings alone, seed 304 index 501 (an intercept, a uniform kernel and
   a middle matrix that is 0 in exact arithmetic) rounded identically, spread 0, while its `bse`
   was 1.2e-4 off the exact sandwich on statsmodels' own factors; with them the spread is 2.1e-4.
-  A presentation in which a variance comes out negative gives that `bse` the spread 1 (its
-  rounding error is at least its size); its `cov_params` entries keep their measured spread.
+  A presentation in which a variance comes out negative (a negative diagonal of `cov_params`)
+  gives that `bse` the spread 1: the presentations are equal in exact arithmetic, so a sign
+  opposite to the case's own positive variance puts its rounding error at half its size or more,
+  whatever the exact value (a uniform kernel can make it negative; then statsmodels' own `bse` is
+  NaN and the case is gray). Its `cov_params` entries keep their measured spread.
   HC0-HC3 keep their nine presentations, and none of their 1,501 non-gray spreads changed.
 * Measurement (`tools/differential/glm_sandwich_ref.py --hac`, the exact sandwich on statsmodels'
   own factors, now with the kernel, the lags and `use_correction`), over the 813 non-gray HAC cases
