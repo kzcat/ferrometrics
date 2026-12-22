@@ -40,7 +40,7 @@ pub enum ConfintMethod {
 
 /// Beyond 2^53 a count is no longer a whole number in a double, and the beta functions
 /// (a continued fraction that needs about `sqrt(nobs)` terms near the mode) lose accuracy.
-const MAX_NOBS: f64 = 9_007_199_254_740_992.0;
+const MAX_NOBS: f64 = 9_007_199_254_740_992.0; // 2^53
 
 fn check_counts(count: f64, nobs: f64) -> Result<()> {
     if !(nobs.is_finite() && nobs > 0.0) {
@@ -65,6 +65,19 @@ fn check_counts(count: f64, nobs: f64) -> Result<()> {
 /// and do not adjust alpha at the boundaries. `binom_test` inverts the exact test with a
 /// root finder, as statsmodels does (bracketing, `brentq` tolerances, the bisection that makes the
 /// limit conservative, and the symmetry `count -> nobs - count`).
+///
+/// # Precision
+///
+/// `normal`, `agresti_coull` and `wilson` are closed forms and agree with statsmodels to about
+/// 1e-13. `beta` and `jeffreys` (beta quantiles) and `binom_test` (a root finder with the
+/// tolerances of scipy) agree to 5e-10 or better for `nobs` up to 2.5e7. A limit that is
+/// close to 0 for a very large `nobs` (an upper limit of about 1e-9 for a count of 0 to a few
+/// at `nobs` of 1e9 or more) has a relative error of about `1e-16 / limit` in `beta` and
+/// `jeffreys`, because the tail is computed from `1 - limit`, which is rounded to a double (4e-7
+/// at a limit of 2.5e-10). `binom_test` limits below 1e-4 are only determined to `brentq`'s
+/// absolute tolerance of 2e-12, in statsmodels as well, and can differ from it by more than 1e-7.
+///
+/// # Errors
 ///
 /// Returns an error if `nobs` is not finite and positive, `count` is not in `[0, nobs]`,
 /// `alpha` is not in `(0, 1)`, `nobs` is above 2^53 for `beta` and `jeffreys` (statsmodels
