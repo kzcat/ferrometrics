@@ -408,17 +408,21 @@ covariance fields are not compared).
   ferrometrics' 4.299321 is inside that range. Neither answer is better: the IRLS deviance that
   the stopping rule compares is the same float at statsmodels' last two iterates (0.2093533), which
   is why it stops after 3. The family's alpha is the same on both sides; the link has none.
-* Rule: for a family whose mean is not bounded by 1 and a link whose mean is (`UNIT_MEAN_LINKS`
-  in models/genmod.py; in the draw this is only cloglog for the negative binomial), the case is
-  gray (`boundary`, as for the binomial at `mu -> 0, 1`) when `1 - max(mu)` is below
-  `UNIT_MEAN_BOUNDARY = 1e-10`. At `1 - mu = d` the term is `g'(mu) = 1 / (d |ln d|)` and its
-  rounding `eps / (d |ln d|)`: 1e-7 at `d = 1e-10`, a tenth of the harness's parameter tolerance
-  of 1e-6, and 0.028 at the clip. The binomial's cut-off of 1e-5 would also hide seed 302 index 705
-  (`1 - mu` 9.9e-6, rounding 1.9e-12), which agrees.
+* Rule: for a non-binomial family with the cloglog link (the only link with a mean below 1 that
+  the draw gives a family whose mean is not bounded by 1: the negative binomial), the case is gray
+  (`boundary`, as for the binomial at `mu -> 0, 1`) when `1 - max(mu)` is below
+  `UNIT_MEAN_BOUNDARY = 1e-10` in models/genmod.py. The cut-off is set by the rounding, not by
+  whether the MLE is finite: at `1 - mu = d` the working-response term is
+  `g'(mu) = 1 / (d |ln d|)` and its rounding `eps / (d |ln d|)` is 1e-7 at `d = 1e-10`, a tenth of
+  the harness's parameter tolerance of 1e-6, and 0.028 at the clip; closer to 1 no float64 IRLS
+  determines the parameters to that tolerance. Another link would need its own derivation (the
+  Cauchy derivative, for one, grows like `1 / (pi d^2)`). The binomial's cut-off of 1e-5 would
+  also hide seed 302 index 705 (`1 - mu` 9.9e-6, rounding 1.9e-12), which agrees.
 * Over the 12,000 glm cases of seeds 301-312: 108 are a non-binomial family with such a link,
-  102 with statsmodels results, 58 of them with `1 - max(mu)` below 1e-10 (57 at 0 or at the clip,
-  one at 4.3e-11). 57 were gray already (diverging or chaotic IRLS paths); the rule adds only
-  index 448, which is kept as the third line of `tests/differential/regressions/glm.jsonl`.
+  102 with statsmodels results, 58 of these 102 with `1 - max(mu)` below 1e-10 (57 at 0 or at the
+  clip, one at 4.3e-11). Of the 58, 57 were gray already (diverging or chaotic IRLS paths); the
+  rule adds only index 448, which is kept as the third line of
+  `tests/differential/regressions/glm.jsonl`.
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 

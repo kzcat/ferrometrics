@@ -16,15 +16,15 @@ LINK_CLASSES = {
     "logc": L.LogC, "cauchy": L.Cauchy, "cloglog": L.CLogLog, "loglog": L.LogLog,
 }
 
-# links whose mean is below 1 (`inverse` maps onto (0, 1), or below 1 for logc)
-UNIT_MEAN_LINKS = ("logit", "probit", "cauchy", "cloglog", "loglog", "logc")
-# How close to 1 the largest fitted mean of such a link may come for a family whose mean is not
-# bounded by 1. At 1 - mu = d the working response of IRLS holds the term g'(mu) (y - mu), and for
-# cloglog g'(mu) = 1 / (d |ln d|): its rounding, eps / (d |ln d|), is 1e-7 at d = 1e-10, a tenth of
-# the harness's parameter tolerance 1e-6 (the factor of `REF_SPREAD_FACTOR`). At statsmodels' clip
-# (d = eps, g' = 1.2e14) it is 0.028; seed 304 index 448, a fit whose MLE is at infinity, had the
+# How close to 1 the largest fitted mean may come for the cloglog link of the negative binomial
+# (the only link with a mean below 1 that `ALLOWED` gives a family whose mean is not bounded by 1).
+# At 1 - mu = d the working response of IRLS holds the term g'(mu) (y - mu) with
+# g'(mu) = 1 / (d |ln d|): its rounding, eps / (d |ln d|) with eps = 2.2e-16, is 1e-7 at
+# d = 1e-10, a tenth of the harness's parameter tolerance 1e-6 (the factor of `REF_SPREAD_FACTOR`),
+# so no float64 IRLS determines the parameters better than that there, whether or not the MLE is
+# finite. At statsmodels' clip (d = eps, g' = 1.2e14) it is 0.028; seed 304 index 448 had the
 # parameters 7.3e-3 apart and statsmodels' own moved by 1.6e-2 under row permutations.
-# findings/README.md (j)
+# The derivation is cloglog's; another link would need its own. findings/README.md (j)
 UNIT_MEAN_BOUNDARY = 1e-10
 
 # links allowed per family, as in statsmodels (`family.links`)
@@ -353,9 +353,9 @@ def build_glm(rng, index):
         if lo < 1e-5:
             meta["gray"] = True  # fit on the boundary of the mean's domain (separation / mu -> 0)
             meta["boundary"] = True
-        if name != "binomial" and lname in UNIT_MEAN_LINKS and 1 - mu_hat.max() < UNIT_MEAN_BOUNDARY:
-            # a link whose mean is below 1 for a family whose mean is not (cloglog for the negative
-            # binomial), fitted at mu -> 1: findings/README.md (j)
+        if name != "binomial" and lname == "cloglog" and 1 - mu_hat.max() < UNIT_MEAN_BOUNDARY:
+            # a link whose mean is below 1 for a family whose mean is not, fitted at mu -> 1
+            # (`1 - mu` is 0 when mu rounds to 1): findings/README.md (j)
             meta["gray"] = True
             meta["boundary"] = True
     if info["rank"] < X.shape[1]:
