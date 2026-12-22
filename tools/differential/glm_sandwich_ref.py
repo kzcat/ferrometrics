@@ -1,0 +1,112 @@
+# /// script
+# requires-python = "==3.11.*"
+# dependencies = [
+#     "statsmodels==0.14.6",
+#     "numpy==2.4.6",
+#     "scipy==1.17.1",
+#     "pandas==3.1.2",
+#     "patsy==1.0.3",
+#     "mpmath",
+# ]
+# ///
+"""Rounding error of statsmodels' GLM HC standard errors, against `robust_ref_spread`.
+
+For every non-gray HC0-HC3 case of the given `glm.jsonl` files, refits statsmodels, takes its own
+per-observation factors at its own parameters (`hessian_factor`, `score_factor / sqrt(freq_weights)`)
+and computes the sandwich `H^-1 (X' diag(s^2) X) H^-1`, `H = -X' diag(h) X`, with 40-digit mpmath:
+the exact value of what statsmodels computes in floating point (`cov_white_simple`). The error of
+statsmodels' `bse` against it is printed next to the case's `meta.robust_ref_spread`
+(models/genmod.py) and the condition number of statsmodels' Hessian. Rounding the factors
+themselves moves this reference by about 4e-16 (seed 302, index 423: random relative perturbations
+of 2.2e-16), so the reference measures the linear algebra only. Evidence for `REF_SPREAD_FACTOR` in
+tests/differential/genmod.rs; see findings/README.md (h). Not part of the nightly run:
+
+    uv run tools/differential/glm_sandwich_ref.py <dir>/glm.jsonl [...]
+"""
+import json
+import math
+import sys
+import warnings
+from pathlib import Path
+
+import mpmath as mp
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "models"))
+
+import statsmodels.api as sm  # noqa: E402
+
+from models.genmod import make_family  # noqa: E402
+
+mp.mp.dps = 40
+
+
+def arr(v):
+    return np.array([[float(x) for x in r] for r in v]) if isinstance(v[0], list) else np.array([float(x) for x in v])
+
+
+def spec(d):
+    if d is None:
+        return None
+    return {k: (v if k == "name" or isinstance(v, bool) else float(v)) for k, v in d.items()}
+
+
+def case_error(c):
+    inp = c["input"]
+    X = arr(inp["x"])
+    endog = np.column_stack([arr(inp["successes"]), arr(inp["failures"])]) if "successes" in inp else arr(inp["y"])
+    kw = {k: arr(inp[k]) for k in ("offset", "exposure", "freq_weights", "var_weights") if k in inp}
+    fit_kw = {"cov_type": inp["cov_type"]}
+    if inp["scale"] is not None:
+        fit_kw["scale"] = inp["scale"] if inp["scale"] in ("X2", "dev") else float(inp["scale"])
+    res = sm.GLM(endog, X, family=make_family(spec(inp["family"]), spec(inp["link"])), **kw).fit(**fit_kw)
+    model, p = res.model, res.params
+    h = model.hessian_factor(p)
+    s = model.score_factor(p) / np.sqrt(model.freq_weights)
+    n, k = X.shape
+    Xm = [[mp.mpf(v) for v in r] for r in X]
+    hm = [mp.mpf(v) for v in h]
+    s2 = [mp.mpf(v) ** 2 for v in s]
+    H, S = mp.matrix(k, k), mp.matrix(k, k)
+    for a in range(k):
+        for b in range(a, k):
+            H[a, b] = H[b, a] = -mp.fsum(hm[i] * Xm[i][a] * Xm[i][b] for i in range(n))
+            S[a, b] = S[b, a] = mp.fsum(s2[i] * Xm[i][a] * Xm[i][b] for i in range(n))
+    Hi = H**-1
+    C = Hi * S * Hi.T
+    ref = np.array([float(mp.sqrt(C[j, j])) if C[j, j] > 0 else np.nan for j in range(k)])
+    bse = np.asarray(res.bse, float)
+    err = float(np.nanmax(np.abs(bse - ref) / np.abs(ref)))
+    return err, float(np.linalg.cond(model.hessian(p)))
+
+
+def main(paths):
+    rows = []
+    for path in paths:
+        for line in open(path):
+            c = json.loads(line)
+            if c["expected"] is None or c["input"]["cov_type"] not in ("HC0", "HC1", "HC2", "HC3") or c["meta"].get("gray"):
+                continue
+            with warnings.catch_warnings(), np.errstate(all="ignore"):
+                warnings.simplefilter("ignore")
+                try:
+                    err, cond_h = case_error(c)
+                except Exception as e:  # noqa: BLE001
+                    print(f"seed {c['seed']} index {c['index']}: {type(e).__name__}: {e}", file=sys.stderr)
+                    continue
+            spread = float(c["meta"].get("robust_ref_spread", "nan"))
+            rows.append((c["seed"], c["index"], c["kind"], err, spread, cond_h))
+    big = [r for r in rows if r[3] > 1e-12]
+    print(f"{len(rows)} cases, error above 1e-12: {len(big)}, above 1e-7: {sum(r[3] > 1e-7 for r in rows)}")
+    ratios = sorted(r[3] / r[4] if r[4] > 0 else math.inf for r in big)
+    if ratios:
+        print(f"error / robust_ref_spread above 1e-12: max {ratios[-1]:.3g}, median {ratios[len(ratios) // 2]:.3g}")
+    for seed, index, kind, err, spread, cond_h in sorted(big, key=lambda r: -r[3])[:20]:
+        print(f"seed {seed} index {index} {kind}: error {err:.3g}, spread {spread:.3g}, "
+              f"ratio {err / spread if spread > 0 else math.inf:.2f}, Hessian condition {cond_h:.3g}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

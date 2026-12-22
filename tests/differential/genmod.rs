@@ -77,6 +77,17 @@ fn scale_of(c: &Case) -> Scale {
     }
 }
 
+/// Factor between the spread of statsmodels' HC standard errors under reordering
+/// (`meta.robust_ref_spread`, tools/differential/models/genmod.py) and the tolerance of the
+/// covariance fields. In 1,501 non-gray HC cases (glm seeds 301-312, 1,000 cases each) the error
+/// of statsmodels' `bse` against an exact evaluation of its own sandwich
+/// (tools/differential/glm_sandwich_ref.py) was at most 1.07 times the spread measured on the same
+/// machine (48 cases above 1e-12, median 0.42). Ten, as for the White test (stats.rs), leaves room
+/// for a machine that is further off than the one measured.
+/// A case without `robust_ref_spread` (the measurement failed, HAC, non-robust) is compared as
+/// strictly as before. See tools/differential/findings/README.md (h).
+const REF_SPREAD_FACTOR: f64 = 10.0;
+
 fn glm(c: &Case) -> Result<Out, Error> {
     let x = c.matrix("x");
     let family = family_of(c.get("family"));
@@ -126,7 +137,16 @@ fn glm(c: &Case) -> Result<Out, Error> {
     let tol_cov = if robust {
         // IRLS adds its own noise to the `cond^2 * eps` of the Hessian inverse: allow ten times
         // the factor used for OLS (largest observed ratio of the difference to cond^2: 1e-14).
-        clamp_tol((10.0 * cond2_tol(cond)).max(base))
+        // The Hessian is weighted by the IRLS weights, which can make it far worse conditioned
+        // than the design (`cond`); for HC0-HC3 the generator measures how far statsmodels' own
+        // `bse` move under a reordering of the same input (`robust_ref_spread`), and the
+        // comparison is no tighter than `REF_SPREAD_FACTOR` times that.
+        let spread = c.meta_f64("robust_ref_spread").unwrap_or(0.0);
+        clamp_tol(
+            (10.0 * cond2_tol(cond))
+                .max(base)
+                .max(REF_SPREAD_FACTOR * spread),
+        )
     } else {
         tol
     };

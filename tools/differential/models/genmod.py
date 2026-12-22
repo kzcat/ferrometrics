@@ -1,4 +1,6 @@
 """GLM: every family and link, offset, exposure, freq/var weights, scale options, HC/HAC."""
+import warnings
+
 import numpy as np
 import statsmodels.api as sm
 
@@ -118,6 +120,38 @@ def draw_response(rng, fam, mu, n):
     return mu + 0.3 * np.abs(mu) * rng.normal(size=n)
 
 
+def robust_ref_spread(fit, n, k, bse):
+    """How far statsmodels' own HC standard errors move when the same input is presented
+    differently: rows reversed, six fixed random row permutations, columns reversed (the same nine
+    presentations as `het_white_ref_spread` in models/stats.py). The largest relative range
+    (max - min over the 9 runs, divided by the largest magnitude) over the coefficients' `bse`.
+
+    statsmodels' GLM sandwich (`cov_white_simple`, which is also what HC1-HC3 give for GLM)
+    inverts the observed Hessian `X' diag(w) X` with `numpy.linalg.inv`. Its rounding error grows
+    with the condition number of that Hessian, which the IRLS weights can make far worse than the
+    design's `cond` (seed 302, index 423: `cond` 71, Hessian condition 6e13, statsmodels' `bse`
+    4.6e-3 off an 80-digit reference); findings/README.md (h). A fixed generator keeps the case a
+    pure function of (seed, index). Returns None when a run raises or gives a non-finite value;
+    the key is then left out of `meta` and the harness compares as strictly as before. Only for
+    HC0-HC3: the HAC estimator depends on the row order."""
+    try:
+        rng = np.random.default_rng(12345)
+        perms = [np.arange(n)[::-1]] + [rng.permutation(n) for _ in range(6)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with np.errstate(all="ignore"):
+                outs = [bse] + [np.asarray(fit(rows=p).bse, float) for p in perms]
+                outs.append(np.asarray(fit(cols=np.arange(k)[::-1]).bse, float)[::-1])
+        v = np.array(outs)
+        if not np.all(np.isfinite(v)):
+            return None
+        top = np.abs(v).max(axis=0)
+        rel = np.where(top > 0, (v.max(axis=0) - v.min(axis=0)) / np.where(top > 0, top, 1.0), 0.0)
+        return float(rel.max())
+    except Exception:  # noqa: BLE001 - a failed measurement leaves the comparison strict
+        return None
+
+
 def build_glm(rng, index):
     fam, link = draw_spec(rng)
     p = min(draw_p(rng), 8)
@@ -184,10 +218,14 @@ def build_glm(rng, index):
         if v is not None:
             inp[k] = v
 
-    def go():
-        endog = np.column_stack(counts) if counts is not None else y
-        kw = {k: inp[k] for k in ("offset", "exposure", "freq_weights", "var_weights") if k in inp}
-        m = sm.GLM(endog, X, family=make_family(fam, link), **kw)
+    def fit(rows=None, cols=None):
+        """The statsmodels fit of this case; `rows` / `cols` present the same input in another
+        order (`robust_ref_spread`)."""
+        r = slice(None) if rows is None else rows
+        c = slice(None) if cols is None else cols
+        endog = np.column_stack(counts)[r] if counts is not None else y[r]
+        kw = {k: np.asarray(inp[k])[r] for k in ("offset", "exposure", "freq_weights", "var_weights") if k in inp}
+        m = sm.GLM(endog, X[r][:, c], family=make_family(fam, link), **kw)
         fit_kw = {"cov_type": cov}
         if cov == "HAC":
             hk = {"maxlags": cov_kwds["maxlags"], "use_correction": cov_kwds["use_correction"]}
@@ -196,7 +234,10 @@ def build_glm(rng, index):
             fit_kw["cov_kwds"] = hk
         if scale is not None:
             fit_kw["scale"] = scale
-        res = m.fit(**fit_kw)
+        return m.fit(**fit_kw)
+
+    def go():
+        res = fit()
         ci = lambda: np.asarray(res.conf_int(0.05))  # noqa: E731
         fields, errs = collect_fields({
             "params": lambda: res.params, "bse": lambda: res.bse, "tvalues": lambda: res.tvalues,
@@ -309,6 +350,10 @@ def build_glm(rng, index):
     if cov != "nonrobust" and info["rank"] < X.shape[1]:
         meta["err_ok"] = ("robust covariance of a rank-deficient design: statsmodels inverts the singular "
                           "Hessian with numpy.linalg.inv and returns arbitrary values")
+    if expected is not None and cov in ("HC0", "HC1", "HC2", "HC3"):
+        spread = robust_ref_spread(fit, n, X.shape[1], np.asarray(expected["bse"], float))
+        if spread is not None:
+            meta["robust_ref_spread"] = spread
     return {"kind": f"{name}-{lname}-{cov}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
 
 
