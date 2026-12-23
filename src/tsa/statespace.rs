@@ -234,7 +234,11 @@ const CONVERGENCE_TOLERANCE: f64 = 1e-19;
 /// later period reuses `F_tc` and predicts `P_tc` (the first period after
 /// convergence still forms its gain from the already computed `P_tc+1`).
 /// A missing observation resets the shortcut (the covariance is recomputed
-/// and convergence is checked again afterwards).
+/// and convergence is checked again afterwards). As in statsmodels, convergence is
+/// not checked at a period whose own or previous observation is missing: the
+/// covariance entering the period after a gap is the one a missing step left
+/// behind, so its change over the next step says nothing about the fixed point of
+/// the observed recursion.
 /// `steady_state = false` disables this shortcut, which keeps the
 /// likelihood a smooth function of the parameters (used while optimizing).
 pub(crate) fn kalman_filter<T: Scalar>(
@@ -249,6 +253,7 @@ pub(crate) fn kalman_filter<T: Scalar>(
     let time_invariant =
         steady_state && ssm.obs_intercept.is_empty() && ssm.state_intercept.is_empty();
     let mut converged: Option<(T, Vec<T>)> = None;
+    let mut prev_missing = false;
     let mut a = ssm.a0.clone();
     let mut p = ssm.p0.clone();
     let mut llf_obs = Vec::with_capacity(n);
@@ -295,11 +300,12 @@ pub(crate) fn kalman_filter<T: Scalar>(
                 ssm.transition_cov(&pf)
             }
         };
-        // Only an observed step can show convergence. A missing step skips the
-        // measurement update, so on a stationary start it leaves the covariance at
-        // the unconditional value, which is not the fixed point of the filter
-        // recursion on observed steps.
-        if time_invariant && converged.is_none() && !missing && t >= 1 {
+        // Only an observed step that follows an observed step can show convergence
+        // (statsmodels' `check_convergence` skips a period when it or the previous
+        // one is missing). A missing step skips the measurement update, so on a
+        // stationary start it leaves the covariance at the unconditional value,
+        // which is not the fixed point of the filter recursion on observed steps.
+        if time_invariant && converged.is_none() && !missing && !prev_missing && t >= 1 {
             let mut ss = T::from_f64(0.0);
             for (x, y) in p.iter().zip(&p_next) {
                 let d = *x - *y;
@@ -310,6 +316,7 @@ pub(crate) fn kalman_filter<T: Scalar>(
             }
         }
         p = p_next;
+        prev_missing = missing;
     }
     FilterOutput {
         llf_obs,
