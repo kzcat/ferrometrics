@@ -12,8 +12,11 @@ use serde::Deserialize;
 
 /// Same likelihood at the same parameters, so only rounding differs.
 const TOL: f64 = 1e-7;
-/// Absolute floor for values that are numerically zero.
+/// Absolute floor for the log-likelihood, which is of order 1 to 100 here.
 const ABS: f64 = 1e-10;
+/// Absolute floor for forecast means and variances. Innovation variances go down to
+/// 1e-12, so a floor like `ABS` would hide a wrong variance (1.64e-10 for 1e-10).
+const ABS_SCALED: f64 = 1e-40;
 
 #[derive(Deserialize)]
 struct Case {
@@ -34,17 +37,17 @@ struct Fixture {
     cases: Vec<Case>,
 }
 
-fn close(name: &str, got: f64, want: f64) {
+fn close(name: &str, got: f64, want: f64, abs: f64) {
     assert!(
-        approx::relative_eq!(got, want, max_relative = TOL, epsilon = ABS),
+        approx::relative_eq!(got, want, max_relative = TOL, epsilon = abs),
         "{name}: got {got}, want {want}"
     );
 }
 
-fn check_vec(name: &str, got: &[f64], want: &[f64]) {
+fn check_vec(name: &str, got: &[f64], want: &[f64], abs: f64) {
     assert_eq!(got.len(), want.len(), "{name}: length");
     for (i, (g, w)) in got.iter().zip(want).enumerate() {
-        close(&format!("{name}[{i}]"), *g, *w);
+        close(&format!("{name}[{i}]"), *g, *w, abs);
     }
 }
 
@@ -69,19 +72,22 @@ fn interior_missing_observations_match_statsmodels() {
             &format!("{t} loglikeobs"),
             &m.loglikeobs(&c.params).unwrap(),
             &c.loglikeobs,
+            ABS,
         );
         let r = m.results_at(&c.params).unwrap();
-        close(&format!("{t} llf"), r.llf, c.llf);
+        close(&format!("{t} llf"), r.llf, c.llf, ABS);
         let fc = r.get_forecast(c.forecast_var.len()).unwrap();
         check_vec(
             &format!("{t} forecast mean"),
             &fc.predicted_mean,
             &c.forecast_mean,
+            ABS_SCALED,
         );
         check_vec(
             &format!("{t} forecast var"),
             &fc.var_pred_mean,
             &c.forecast_var,
+            ABS_SCALED,
         );
     }
 }
