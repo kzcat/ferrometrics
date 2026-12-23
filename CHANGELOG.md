@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax` / `Arima` with an interior missing observation: the Kalman filter took the first
+  observed step after the gap for the steady state when the innovation variance was small (the
+  squared change of the covariance fell below the absolute `1e-19` cutoff), cached the covariance
+  from before that step and kept it for the rest of the series. The log-likelihood and the
+  forecast variance were wrong at identical parameters (for example `1.64e-10` instead of `1e-10`
+  at `sigma2 = 1e-10`). As in statsmodels, convergence is now not checked at a period whose own or
+  previous observation is missing (#84).
 - `Sarimax::fit` (and `Arima::fit`) returned the error "the log-likelihood is not finite" at
   parameters where the transition matrix of the stationary initialization is nearly defective
   (eigenvalues within 1e-7 of the unit circle), although statsmodels returns a result (#79). The
