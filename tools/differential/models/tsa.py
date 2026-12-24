@@ -343,6 +343,109 @@ def stationary_init_error(make, params, steps, exog_future):
         return None, f"{type(e).__name__}: {e}"[:200]
 
 
+def exact_diffuse_model(make):
+    """The model `make()` builds, started from statsmodels' exact diffuse initialization instead
+    of its default approximate one (prior variance `initial_variance`, 1e6). This is what
+    SARIMAX's own `use_exact_diffuse=True` does; it is set through the attribute and
+    `initialize_default()` because ARIMA's constructor does not take the argument (checked on
+    ARIMA and SARIMAX cases: the terms agree with a 60-digit reference, findings (n)). The
+    burn-in is 0: the diffuse periods are `nobs_diffuse` of the filter's results."""
+    model = make()
+    model.use_exact_diffuse = True
+    model.initialize_default()
+    model.loglikelihood_burn = 0
+    return model
+
+
+def diffuse_init_differences(make, params, steps, exog_future):
+    """Differences between statsmodels' default (approximate diffuse) filter and its exact diffuse
+    filter at `params`, whether or not the exact one is a reference there (that is
+    `diffuse_init_error`). Raises ValueError when the terms cannot be paired. Returns a dict:
+    - "loglikeobs": the largest difference of the log-likelihood terms after the burn-in,
+      relative to max(|term|, 1). The terms of the burn-in are not compared: the exact filter
+      defines them differently (the diffuse part of the likelihood is dropped), and the default
+      model sets them to 0. They are paired only when the exact diffuse periods (`nobs_diffuse`)
+      end within the burn-in, which they do unless a missing value early on delays the end of
+      the diffuse phase (ValueError otherwise);
+    - "resid": the largest absolute difference of the residuals (one-step forecast errors) from
+      the burn-in on. The residuals of the diffuse periods are left out: there the two filters
+      differ by the difference between the models (up to 1.5e-7) while the approximate filter's
+      own error is at most 1.3e-12 (findings (n)). "resid_diffuse" is the same over the periods
+      before the burn-in;
+    - "forecast": the largest absolute difference of the forecast means and the bounds of their
+      95% intervals, for the `steps` forecasts that are compared;
+    - "burn", "nobs_diffuse": the burn-in of the default model and the diffuse periods of the
+      exact one."""
+    params = np.asarray(params, dtype=float)
+    model = make()
+    burn = int(model.loglikelihood_burn)
+    default = np.asarray(model.loglikeobs(params), dtype=float)
+    default_res = make().filter(params, cov_type="none")
+    reference_res = exact_diffuse_model(make).filter(params, cov_type="none")
+    nobs_diffuse = int(reference_res.nobs_diffuse)
+    if nobs_diffuse > burn:
+        raise ValueError(f"the exact diffuse periods ({nobs_diffuse}) outlast the burn-in ({burn})")
+    reference = np.asarray(reference_res.llf_obs, dtype=float)
+    a, b = default[burn:], reference[burn:]
+    both = np.isfinite(a) & np.isfinite(b)
+    if a.shape != b.shape or not both.any():
+        raise ValueError("no comparable log-likelihood terms")
+    resid = [np.asarray(r.resid, dtype=float) for r in (default_res, reference_res)]
+    post = _largest_difference(resid[0][burn:], resid[1][burn:])
+    diffuse = _largest_difference(resid[0][:burn], resid[1][:burn])
+    out = {"loglikeobs": float(np.max(np.abs(a[both] - b[both]) / np.maximum(np.abs(b[both]), 1.0))),
+           "resid": post, "resid_diffuse": diffuse,
+           "burn": burn, "nobs_diffuse": nobs_diffuse}
+    fc = [r.get_forecast(steps, exog=exog_future) for r in (default_res, reference_res)]
+    out["forecast"] = max(
+        _largest_difference(fc[0].predicted_mean, fc[1].predicted_mean),
+        _largest_difference(fc[0].conf_int(alpha=0.05), fc[1].conf_int(alpha=0.05)))
+    return out
+
+
+# statsmodels' approximate diffuse prior has variance `initial_variance` = kappa = 1e6 on the
+# diffuse states. Its exact diffuse filter is the limit kappa -> infinity of that model, so the
+# two filters differ by two things: the difference between the models, of relative order
+# sigma2 / kappa times a conditioning factor of the model, and the rounding loss of the
+# approximate filter, of order eps * kappa / sigma2. The exact filter measures the rounding only
+# where it dominates, that is for a small sigma2. The estimate of the crossover,
+# sigma2 = kappa * sqrt(eps) = 1.5e-2, is too high; the measurement put it at 3e-3. On 712 arima
+# and sarimax cases with approximate diffuse states (seeds 20261220 to 20261224, sigma2 from 1e-8
+# to 1e2), against a 40-digit Kalman filter that replicates the steady-state shortcut
+# (tools/differential/findings/README.md (n)):
+# - below 3e-3 the measure (approximate minus exact) was at least 1/1.8 of the approximate
+#   filter's true error in every case where that error exceeded 1e-8 (log-likelihood terms; 1/1.4
+#   for residuals, 1/1.1 for forecasts);
+# - above 3e-3 the true error was at most 1.9e-8, below the strict tolerance 1e-7, while the
+#   measure is mostly the difference between the models (up to 0.3 for log-likelihood terms), so
+#   it would loosen the comparison for nothing. The first case where the measure is under a tenth
+#   of the true error is at sigma2 = 4.3e-3 (true error 1.8e-8, measure 1.1e-9: the model
+#   difference and the rounding are of the same size and nearly cancel).
+DIFFUSE_SIGMA2_MAX = 3e-3
+
+
+def diffuse_init_error(make, params, steps, exog_future):
+    """How much statsmodels' approximate diffuse initialization costs its results, measured
+    against its own exact diffuse initialization at the same parameters (a model started from
+    `use_exact_diffuse`), for the cases where that is a reference: the model has approximate
+    diffuse states (`loglikelihood_burn > 0`), a scale that is not concentrated (the filter then
+    runs at scale 1, not at `sigma2`) and `sigma2 <= DIFFUSE_SIGMA2_MAX`. Returns (errors, None),
+    (None, None) when the measurement does not apply, or (None, reason) when it fails. `errors`
+    is as in `diffuse_init_differences`: "loglikeobs", "resid" and "forecast"."""
+    try:
+        params = np.asarray(params, dtype=float)
+        model = make()
+        names = list(model.param_names)
+        if int(model.loglikelihood_burn) == 0 or "sigma2" not in names:
+            return None, None
+        if not float(params[names.index("sigma2")]) <= DIFFUSE_SIGMA2_MAX:
+            return None, None
+        d = diffuse_init_differences(make, params, steps, exog_future)
+        return {k: d[k] for k in ("loglikeobs", "resid", "forecast")}, None
+    except Exception as e:  # noqa: BLE001 - recorded in the case, never fatal
+        return None, f"{type(e).__name__}: {e}"[:200]
+
+
 def opg_step_spread(model, params):
     """How far statsmodels' own OPG standard errors move when the complex step of its scores
     (sqrt(eps) * max(|x|, 0.1), as in MLEModel.score_obs) is multiplied by 0.1 or 10: the
@@ -474,6 +577,7 @@ def build_sarimax(rng, index, cls):
         holder.update(opg_corr_cond=correlation_condition(res),
                       opg_step_spread=opg_step_spread(model, res.params),
                       init_error=stationary_init_error(mk, res.params, steps, exog_future),
+                      diffuse_error=diffuse_init_error(mk, res.params, steps, exog_future),
                       params=np.asarray(res.params), names=list(model.param_names), best=best, default=float(res.llf),
                       converged=bool(res.mle_retvals["converged"]), errs=errs,
                       burn=int(model.loglikelihood_burn))
@@ -514,6 +618,13 @@ def build_sarimax(rng, index, cls):
         meta["stationary_init_forecast_error"] = init_errors.get("forecast")
         if why:
             meta["stationary_init_error_failed"] = why
+        diffuse_errors, why = holder["diffuse_error"]
+        diffuse_errors = diffuse_errors or {}
+        meta["diffuse_init_error"] = diffuse_errors.get("loglikeobs")
+        meta["diffuse_init_resid_error"] = diffuse_errors.get("resid")
+        meta["diffuse_init_forecast_error"] = diffuse_errors.get("forecast")
+        if why:
+            meta["diffuse_init_error_failed"] = why
         ar_dist = unit_root_distance(holder["params"], names, "ar")
         ma_dist = unit_root_distance(holder["params"], names, "ma")
         meta["unit_root_distance"] = {"ar": ar_dist, "ma": ma_dist}
