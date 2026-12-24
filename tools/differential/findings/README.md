@@ -569,6 +569,180 @@ is nearly defective. `Sarimax::fit` returned an error.
   log-likelihood is NaN. Those points still return the error "the log-likelihood is not finite".
   The case stays gray in the harness (`stationary_ill_conditioned`).
 
+## (n) Nightly seed 20261224: statsmodels' approximate diffuse filter loses sigma2 to one rounding unit of the prior
+
+[Issue #96](https://github.com/kzcat/ferrometrics/issues/96), nightly run 51565721590, sarimax index 259:
+SARIMAX (1,0,2) with `trend="c"`, `enforce_stationarity=False`, n = 43, a constant plus noise, so
+statsmodels' `sigma2` is 8.36e-7. Three log-likelihood terms differed by up to 5.9e-6 (relative).
+Not a ferrometrics bug in this case; the harness had no rule for it.
+
+* **The reference is off.** A 60-digit Kalman filter of statsmodels' own state-space matrices and
+  approximate diffuse initialization (`a0 = 0`, `P0 = 1e6 I`) gives, for the log-likelihood terms
+  (t = 3 to 8, error against it): statsmodels -9.4e-7, 2.7e-5, -1.3e-5, 1.7e-6, -2.5e-6, -2.9e-7;
+  ferrometrics and statsmodels with `use_exact_diffuse=True` at most 6.7e-13. With
+  `enforce_stationarity=False` every state gets the prior variance 1e6 against an innovation
+  variance of 8.4e-7, a ratio of 1.2e12, so one rounding unit of the prior (2^-33 = 1.2e-10 for
+  1e6) is 1.4e-4 of `sigma2`. After the update at t = 2 statsmodels' filtered variance of
+  the observed state is 1.164e-10 where it is 0 in exact arithmetic, and the residue propagates.
+  Multiplying the prior 1e6 by 1 + 2^-30 removes it: the error depends on the bit pattern of the
+  prior. The existing rule `diffuse_ill_conditioned` (integrated models with `sigma2 < 1e-3`) did
+  not apply, and `stationary_init_error` measures the stationary block, which this model lacks.
+* **ferrometrics is not generally better than statsmodels here.** Both implement the approximate
+  prior in float64 and both lose digits in the same way, with different rounding. Against the
+  40-digit reference on 14 measured cases (log-likelihood terms after the burn-in; seed
+  20261224, arima and sarimax, `sigma2` 6.5e-8 to 7.1e-4) ferrometrics' error was at most that of
+  statsmodels' approximate filter in every case, equal to it to two digits in 5 of them
+  (sarimax 300 and 349: 2.6e-5 and 5.4e-5 for both), and from 1.5e-13 (index 259) to 4.3e-4
+  (sarimax 129) in the others; statsmodels' exact diffuse filter was within 1.2e-8 of it in 11
+  and 4.1e-8, 9.3e-7 and 2.4e-6 off in the other three (table (c) below). So the comparison cannot
+  be tight where the approximate filter is ill-conditioned: the two float64 filters differ by about their rounding errors, which the
+  exact filter measures.
+
+### The measurement: `diffuse_init_error`
+
+`diffuse_init_error` in `tools/differential/models/tsa.py` runs statsmodels' default model and
+the same model under its exact diffuse initialization (`use_exact_diffuse`, set through the
+attribute and `initialize_default()` because `ARIMA` does not take it in the constructor; burn-in 0)
+at statsmodels' parameters, and records, like `stationary_init_error`, the largest absolute value of
+a combination `R` taken entry by entry (the exact filter alone is a reference for the rounding of
+the approximate filter only up to the difference between the two *models*, see (a)). With
+`D(kappa) = approximate filter at prior variance kappa - exact filter`, `R = D(1e6) - D(1e5) / 10`,
+where the second approximate model has the prior variance set through `initialize_default` and
+the same burn-in. In exact arithmetic every term of the approximate model is analytic in
+`1/kappa`: `L(kappa) = L_exact + a1 / kappa + a2 / kappa^2 + ...`, so `R` has no `a1` term; the
+rounding `r(kappa)` of the float filter scales like `eps * kappa / sigma2`, so
+`R = r(1e6) - r(1e5) / 10 - 9e-12 a2 + ...` keeps the realization of `r(1e6)` (the part
+`r(1e5) / 10` is about `r(1e6) / 100`) and leaves only the second-order model difference.
+
+* `diffuse_init_error`: the largest `R` over the log-likelihood terms after the burn-in, relative
+  to max(|exact term|, 1);
+* `diffuse_init_resid_error`: the largest `R` over the residuals from the burn-in on (absolute).
+  The residuals of the diffuse periods are not measured: there the two filters differ by the
+  difference between the models (up to 1.5e-7 in the 197 cases below the threshold), while the
+  approximate filter's own error is at most 1.3e-12, below the harness's absolute floors (1e-6
+  for models with a burn-in above 1 or integration, 1e-10 otherwise);
+* `diffuse_init_forecast_error`: the same for the forecast means and the bounds of their 95%
+  intervals;
+* `diffuse_init_error_failed`: the reason, when the measurement raises. The one failure seen was
+  an exact diffuse phase longer than the burn-in (22 against 12 periods, a seasonally
+  differenced model with missing values early on), where the terms between the two cannot be
+  paired. Outside the measured range, and for a failure, the comparison stays as strict as before.
+
+It is measured when the case has approximate diffuse states (`loglikelihood_burn > 0`), a scale that
+is not concentrated (the filter then runs at scale 1) and `sigma2 <= 3e-3`
+(`DIFFUSE_SIGMA2_MAX`). `tests/differential/tsa.rs` uses, in each rule that used a
+`stationary_init_*` measurement (`layer1_tol`, and the absolute floors of `resid`, the forecasts and
+`loglikeobs`), the larger of it and the matching `diffuse_init_*`, with the factor 10 as before.
+Of 3,407 arima and sarimax cases of five seeds, 217 are measured and the rule raises the
+tolerance of the strict-layer fields in 185 of them (1,843 of 1,850 fields; median 331 times, up to
+3e5 times; in 2 of them it exceeds 5% and the fields are skipped); the other 3,222 are untouched.
+Without the combination (the difference `D(1e6)` alone, the first version of this section) it was
+186 cases and a median of 356 times.
+
+### Validation
+
+Reference: a 40-digit Kalman filter of statsmodels' state-space matrices and its approximate
+initialization at statsmodels' own parameters, with the two things that matter for a comparison.
+Missing observations skip the update (term 0). Time-invariant models use statsmodels' (and
+ferrometrics') steady-state shortcut: once the sum of squared changes of the predicted covariance
+is below 1e-19 the covariance and F stay fixed. Without replicating it the reference differs from
+both filters by 1e-3 to 1e-2 from the converged period on (sarimax index 202: 1.1e-2 without, 1.4e-4
+with; the exact filter 2.5e-14), which is the shortcut, not rounding. 712 cases of arima and
+sarimax with approximate diffuse states, seeds 20261220 (245 arima and 166 sarimax cases),
+20261221, 20261222, 20261223 (400 each) and 20261224 (the CI inputs), at most 20 states,
+`sigma2` from 1e-8 to 1e2 (above 2e-2 every third case); cases that are gray for another reason
+(not converged, near-unit-root stationary initialization) are left out (87). `T` is the true error
+of statsmodels' approximate filter against that reference, `R` the measure (`D` is the difference
+between the filters before the combination):
+
+| sigma2 | cases | log-likelihood terms: R max / T max / largest T:R | residuals: R max / T max | forecasts: R max / T max |
+|---|---|---|---|---|
+| up to 1e-6 | 52 | 1.7e-02 / 1.7e-02 / 1.1 | 8.8e-07 / 8.9e-07 | 1.4e-06 / 1.4e-06 |
+| 1e-6 to 1e-5 | 70 | 2.0e-04 / 2.0e-04 / 1.1 | 3.7e-07 / 3.7e-07 | 9.1e-08 / 9.1e-08 |
+| 1e-5 to 1e-4 | 26 | 7.3e-05 / 7.5e-05 / 1 | 6.5e-08 / 6.5e-08 | 4.5e-07 / 4.6e-07 |
+| 1e-4 to 1e-3 | 39 | 2.1e-05 / 8.3e-07 / 1.1 | 4.7e-07 / 7.1e-09 | 4.3e-09 / 4.3e-09 |
+| 1e-3 to 3e-3 | 10 | 1.3e-07 / 1.3e-07 / 1 | 3.5e-09 / 3.6e-09 | 9.3e-11 / 9.3e-11 |
+| 3e-3 to 1e-2 (not measured) | 14 | 8.1e-06 / 1.9e-08 / 1 | 1.8e-09 / 1.8e-09 | 1.5e-09 / 1.5e-09 |
+| 1e-2 to 0.1 (not measured) | 20 | 3.6e-04 / 4.2e-09 / - | 9.5e-10 / 6.7e-10 | 1.3e-10 / 1.3e-10 |
+| 0.1 to 1 (not measured) | 105 | 2.9e-01 / 1.7e-10 / - | 8.3e-01 / 1.5e-10 | 2.5e-02 / 2.5e-11 |
+| 1 to 10 (not measured) | 311 | 1.7e-01 / 1.3e-10 / - | 2.1e-03 / 5.3e-10 | 4.9e-04 / 3.1e-10 |
+| above 10 (not measured) | 65 | 1.6e-02 / 5.9e-12 / - | 8.4e-02 / 6.1e-10 | 1.1e-03 / 2.7e-10 |
+
+* **(a) The threshold.** Below 3e-3, `R` is at least 1/1.11 of the true error `T` in every case
+  where `T` exceeds 1e-8 (170 cases; log-likelihood terms; 1/2.1 where `T` exceeds 1e-10, 182
+  cases), and for residuals and forecasts over 1e-9 (138 and 34 cases) 1/1.11 as well. Ten times it
+  covers the error with a margin of at least 9.0: the smallest of `max(1e-7, 10 R) / T`, which
+  is also the smallest for residuals and forecasts against their floors. The difference `D`
+  alone was 1/1.8 at worst (margin 5.6). Above 3e-3 the true error is at most 1.9e-8
+  (log-likelihood terms), 1.8e-9 (residuals) and 1.5e-9 (forecasts), below the strict tolerance
+  1e-7. `R` is still at least 1/1.02 of it there (`D` was 1/16 at 4.3e-3: arima (0,1,1), seed
+  20261223 index 368, `T` = 1.8e-8 and the exact filter's own distance from the reference
+  1.8e-8, so `D` = 1.1e-9; `R` = 1.8e-8), but it is mostly second-order model difference: up to
+  0.29 for log-likelihood terms, and 71 of the 75 cases above the threshold that it would loosen
+  have `R` over ten times `T`. The range is therefore not extended. The first estimate of the
+  crossover, `sigma2 = 1e6 * sqrt(eps) = 1.5e-2`, is too high; 3e-3 is the largest round value
+  below which `T` is above 2e-8 in some case (3.5e-8 at 2.5e-3) and above which it never is.
+  The true error of the approximate filter is at most 6.6 times `eps * 1e6 / sigma2` in the 197
+  cases below the threshold (at most 0.9 times for `sigma2 >= 1e-4`).
+  Statsmodels' exact filter is the reference only up to the model difference: in 162 of the 197
+  cases below the threshold it is within 1e-8 of the 1e6-prior reference, in the others it is up
+  to 6.6e-4 away (nearly non-invertible MA parts and near-unit roots).
+  The forecast variances, which the tolerance also covers although they are not measured, were
+  never above 0.34 of it (relative true error of the approximate filter against the tolerance
+  `max(1e-7, 10 R)`, over the 197 cases; 50 of them above 1e-8). `bse` has its own tolerance and is
+  not widened.
+  **Over-loosening.** Of the 171 cases where the rule loosens (10 R > 1e-7), 3 have a measure over
+  ten times the true error (9 of 175 with `D`): arima index 333 of seed 20261221
+  (R = 2.1e-5, T = 1.8e-8; the exact filter is 6.6e-4 from the 1e6 prior), sarimax index 203 of
+  that seed (R = 6.5e-7, T = 1.8e-16; with `D` 1.1e-4, and the residual measure 4.7e-7 instead of
+  58) and sarimax index 37 of seed 20261223 (R = 1.5e-7, T = 6e-14). They are compared looser
+  than needed. What is left in them is the second-order model difference (an `a2` term of an
+  ill-conditioned model), which a third prior variance could take out; that is not done here.
+* The exact diffuse filter as a reference, by kind of case (below the threshold; cases with an
+  exact-filter error below 1e-8 of the 197): ARIMA 76 of 96, SARIMAX 86 of 101; missing values 26
+  of 28, exog 43 of 46; trend `c` 15 of 18, `t` 38 of 43, `ct` 13 of 16, `n` 70 of 86, none 26 of 34;
+  seasonal differencing 20 of 21; integrated 155 of 187. No kind of case is systematically off; the others
+  are the model-difference cases above. For SARIMAX the attribute and `initialize_default()` give the
+  same terms to the bit as the constructor's `use_exact_diffuse=True` (47 of 47 measured cases of
+  two seeds). Trends and exog are in the intercepts, not in the states, so the diffuse states are
+  the differencing states and, without `enforce_stationarity`, the ARMA states.
+* **(b) The harness.** The rule (with `R`) is checked with the real harness on the five seeds, each run once
+  with the case's `diffuse_ill_conditioned` gray flag removed (so that a mismatch counts) and
+  without the new measurements (the rule of main), and once with them. Failures, without and
+  with: seed 20261220 1 and 0, 20261221 11 and 0, 20261222 11 and 0, 20261223 5 and 0, 20261224 9
+  and 0; 37 and 0 in all. Of the 37, 36 are integrated models of the `diffuse_ill_conditioned`
+  gray rule (103 such cases in the five seeds, all measured, none failed), so the measurement
+  covers what that rule hides; the rule itself stays as it is. 1 is index 259. Cases that stay gray
+  for other reasons showed 50 mismatches without the measurements and 3 with them. A full local
+  run on the CI inputs of seed 20261224 (all 28 models, the new meta added to arima and sarimax):
+  no failure.
+* **(c) Who is right.** Seed 20261224, `sigma2` 6.5e-8 to 7.1e-4, error against the 40-digit
+  reference (log-likelihood terms after the burn-in, relative; residuals and forecasts absolute):
+
+| case | sigma2 | measure | log-lik: statsmodels / exact / ferrometrics | resid: statsmodels / exact / ferrometrics | forecasts: statsmodels / exact / ferrometrics |
+|---|---|---|---|---|---|
+| sarimax 259 | 8.4e-07 | 5.8e-06 | 5.9e-06 / 1.5e-13 / 1.5e-13 | 1.1e-08 / 3.7e-16 / 3.7e-16 | 1.1e-16 / 1.1e-16 / 1.1e-16 |
+| sarimax 202 | 1.6e-07 | 2.5e-05 | 2.5e-05 / 4.5e-15 / 1.3e-05 | 9.8e-08 / 1.6e-17 / 5.1e-08 | 2.4e-09 / 8.9e-19 / 1.3e-09 |
+| sarimax 300 | 1.1e-07 | 2.7e-05 | 2.6e-05 / 1.5e-11 / 2.6e-05 | 1.2e-08 / 6.0e-14 / 1.2e-08 | 2.0e-09 / 3.0e-16 / 2.0e-09 |
+| sarimax 368 | 3.6e-06 | 1.7e-06 | 1.7e-06 / 1.2e-13 / 1.2e-06 | 2.9e-10 / 4.9e-16 / 2.0e-10 | 6.5e-18 / 1.3e-18 / 3.9e-18 |
+| sarimax 182 | 1.9e-06 | 4.1e-05 | 4.1e-05 / 2.0e-14 / 1.3e-05 | 5.7e-13 / 1.1e-16 / 1.9e-13 | 1.0e-16 / 1.0e-16 / 1.0e-16 |
+| sarimax 349 | 6.5e-08 | 5.5e-05 | 5.4e-05 / 4.7e-15 / 5.4e-05 | 2.6e-09 / 6.8e-18 / 2.6e-09 | 2.9e-19 / 2.9e-19 / 1.6e-19 |
+| sarimax 129 | 1.5e-07 | 1.7e-03 | 1.7e-03 / 1.2e-08 / 4.3e-04 | 5.3e-07 / 3.4e-12 / 2.4e-07 | 3.2e-12 / 4.9e-16 / 7.9e-11 |
+| arima 55 | 3.3e-06 | 3.5e-06 | 3.6e-06 / 6.6e-13 / 9.4e-08 | 3.5e-08 / 7.3e-15 / 9.2e-10 | 1.9e-10 / 5.2e-17 / 5.0e-12 |
+| arima 289 | 9.7e-07 | 4.1e-06 | 4.1e-06 / 2.4e-06 / 4.1e-06 | 1.8e-08 / 1.9e-08 / 1.8e-08 | 4.4e-11 / 2.3e-11 / 4.4e-11 |
+| arima 372 | 3.2e-07 | 1.2e-04 | 1.2e-04 / 9.3e-07 / 3.9e-05 | 7.3e-08 / 8.8e-09 / 2.3e-08 | 1.3e-07 / 2.2e-12 / 4.1e-08 |
+| arima 373 | 1.5e-06 | 1.0e-05 | 1.0e-05 / 8.7e-12 / 1.6e-06 | 4.9e-08 / 6.8e-14 / 7.5e-09 | 1.7e-17 / 1.7e-17 / 1.7e-17 |
+| arima 341 | 1.9e-05 | 3.0e-06 | 2.9e-06 / 4.8e-13 / 2.9e-06 | 3.7e-09 / 9.9e-15 / 3.7e-09 | 3.5e-18 / 2.8e-18 / 7.0e-18 |
+| arima 351 | 1.7e-06 | 3.2e-08 | 3.5e-08 / 1.3e-11 / 3.5e-08 | 7.6e-11 / 6.5e-13 / 7.6e-11 | 8.9e-17 / 4.7e-17 / 8.9e-17 |
+| sarimax 44 | 7.1e-04 | 9.3e-08 | 9.4e-08 / 4.1e-08 / 4.1e-08 | 1.6e-09 / 3.5e-09 / 6.9e-10 | 7.0e-12 / 2.0e-12 / 3.1e-12 |
+
+  The same inputs give the same measurement from `gen.py` as from the annotation of existing
+  case files used above (4 of 4 cases regenerated).
+
+`tests/differential/regressions/sarimax.jsonl` keeps the CI line of index 259 with the new meta
+(`skip_end_to_end`, `source`); `differential_regressions` now expects 2 sarimax cases and fails
+without the rule (1 mismatch).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
