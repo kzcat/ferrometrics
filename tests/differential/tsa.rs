@@ -329,46 +329,72 @@ fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
 }
 
 /// Tolerance of the strict layer: [`STRICT`], or ten times the error of statsmodels' own
-/// stationary initialization when that is larger. The generator measures it
-/// (`stationary_init_error`) against the same statsmodels filter started from a
-/// doubling-algorithm solution of the Lyapunov equation; it is rounding level in ordinary cases
-/// and grows near the unit circle, most near a transition eigenvalue of -1 (seed 20261221:
-/// 1e-6 at |lambda + 1| = 2.8e-4, where that filter agreed with ferrometrics to 8e-11).
-/// Residuals and forecasts inherit the error and can lose a little more relative accuracy (a
-/// residual of 0.204 was 5.5e-6 off, relative, at an error of 1e-6), hence the factor ten;
-/// values near zero also need the absolute floor of [`layer1_obs_abs`].
-/// tools/differential/findings/README.md (f).
+/// initialization when that is larger. The generator measures two such errors, and the larger
+/// one counts ([`init_error`]):
+/// - `stationary_init_error`: statsmodels' stationary initialization against the same filter
+///   started from a doubling-algorithm solution of the Lyapunov equation. Rounding level in
+///   ordinary cases, and it grows near the unit circle, most near a transition eigenvalue of -1
+///   (seed 20261221: 1e-6 at |lambda + 1| = 2.8e-4, where that filter agreed with ferrometrics to
+///   8e-11).
+/// - `diffuse_init_error`: statsmodels' approximate diffuse filter (prior variance 1e6) against
+///   its own exact diffuse filter (`use_exact_diffuse`). Measured only where the rounding of the
+///   approximate filter dominates its difference from the exact one: approximate diffuse states,
+///   a scale that is not concentrated, and an innovation variance `sigma2` of at most 3e-3
+///   (`DIFFUSE_SIGMA2_MAX` in tools/differential/models/tsa.py). The prior is `1e6 / sigma2`
+///   times the innovation variance and one rounding unit of it is `eps * 1e6 / sigma2` of it: at
+///   `sigma2 = 8.4e-7` the log-likelihood terms after the burn-in were off by up to 2.7e-5, while
+///   statsmodels' exact diffuse filter was within 7e-13 of a 60-digit reference (seed 20261224,
+///   sarimax index 259, issue #96).
+///
+/// tools/differential/findings/README.md (f) and (n). Residuals and forecasts inherit the error
+/// and can lose a little more relative accuracy (a residual of 0.204 was 5.5e-6 off, relative, at
+/// an error of 1e-6), hence the factor ten; values near zero also need the absolute floor of
+/// [`layer1_obs_abs`].
 fn layer1_tol(c: &Case) -> f64 {
-    clamp_tol(STRICT.max(10.0 * init_meta(c, "stationary_init_error")))
+    clamp_tol(STRICT.max(10.0 * init_error(c, "error")))
 }
 
-/// One of the generator's measurements of statsmodels' stationary initialization
-/// (`stationary_init_error`, `stationary_init_resid_error`, `stationary_init_forecast_error`).
-/// 0 when it is missing or the measurement failed (`stationary_init_error_failed`, 1 case in
-/// 1,515 in two local seed runs: the doubling algorithm did not converge), so the comparison
-/// stays as strict as without it: a tolerance is only widened by a measurement, and a mismatch
-/// then shows the failure reason in the report's metadata.
+/// One of the generator's measurements of the precision of statsmodels' own initialization,
+/// by key (`stationary_init_error`, `diffuse_init_error`, and the `_resid_error` and
+/// `_forecast_error` variants).
+/// 0 when it is missing, not applicable or the measurement failed (`stationary_init_error_failed`,
+/// 1 case in 1,515 in two local seed runs: the doubling algorithm did not converge;
+/// `diffuse_init_error_failed`), so the comparison stays as strict as without it: a tolerance is
+/// only widened by a measurement, and a mismatch then shows the failure reason in the report's
+/// metadata.
 fn init_meta(c: &Case, key: &str) -> f64 {
     c.meta_f64(key).filter(|e| e.is_finite()).unwrap_or(0.0)
 }
 
+/// The precision of statsmodels' own initialization for one quantity: the larger of the
+/// stationary-initialization and the diffuse-initialization measurement. `what` is `error` (the
+/// log-likelihood terms, relative), `resid_error` or `forecast_error` (absolute), after the keys
+/// `stationary_init_<what>` and `diffuse_init_<what>`. The larger one, not their sum: the diffuse
+/// measurement is taken where `sigma2` is small and the model has diffuse states, the stationary
+/// one on the stationary block, and the factor ten applied to the result is the margin.
+fn init_error(c: &Case, what: &str) -> f64 {
+    init_meta(c, &format!("stationary_init_{what}"))
+        .max(init_meta(c, &format!("diffuse_init_{what}")))
+}
+
 /// Absolute floor of the strict layer's per-observation values and forecasts, on top of
-/// `obs_abs`: ten times what statsmodels' stationary initialization costs them, measured as for
-/// [`layer1_tol`]. The relative tolerance cannot cover it where a value is near zero: the error
-/// is spread over the series, not proportional to each value (seed 20261221 regenerated on
-/// another machine, arima index 352: residuals of 0.077 and 0.046 off by 1.2e-6 and 1.3e-6,
-/// relative 1.5e-5 and 2.7e-5, where the generator measured 9.9e-7 for the log-likelihood
-/// terms and 1.8e-6 for the residuals; the doubling-initialized filter agrees with
-/// ferrometrics to 2e-10 there). Each measurement is in the units of the values it floors:
-/// - residuals: `stationary_init_resid_error`, the largest absolute difference;
-/// - forecast means and interval bounds: `stationary_init_forecast_error`, the same;
-/// - log-likelihood terms: `stationary_init_error`, absolute for terms below 1 in magnitude.
+/// `obs_abs`: ten times what statsmodels' own initialization costs them, measured as for
+/// [`layer1_tol`] ([`init_error`]). The relative tolerance cannot cover it where a value is near
+/// zero: the error is spread over the series, not proportional to each value (seed 20261221
+/// regenerated on another machine, arima index 352: residuals of 0.077 and 0.046 off by 1.2e-6
+/// and 1.3e-6, relative 1.5e-5 and 2.7e-5, where the generator measured 9.9e-7 for the
+/// log-likelihood terms and 1.8e-6 for the residuals; the doubling-initialized filter agrees with
+/// ferrometrics to 2e-10 there). Each measurement is in the units of the values it floors, with
+/// `what` as in [`init_error`]:
+/// - residuals: `resid_error`, the largest absolute difference;
+/// - forecast means and interval bounds: `forecast_error`, the same;
+/// - log-likelihood terms: `error`, absolute for terms below 1 in magnitude.
 ///
 /// The factor ten is a margin for the reference's error itself varying between machines: the
 /// CI line of index 352 measures 3.7e-7 for the residuals here, while its residuals differ
 /// from those computed here by 5.2e-7.
-fn layer1_obs_abs(c: &Case, key: &str, obs_abs: f64) -> f64 {
-    obs_abs.max(10.0 * init_meta(c, key))
+fn layer1_obs_abs(c: &Case, what: &str, obs_abs: f64) -> f64 {
+    obs_abs.max(10.0 * init_error(c, what))
 }
 
 fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error> {
@@ -422,7 +448,7 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
             "resid",
             r.resid.iter().copied(),
             tol,
-            layer1_obs_abs(c, "stationary_init_resid_error", obs_abs),
+            layer1_obs_abs(c, "resid_error", obs_abs),
         );
     let steps = c.usize("steps");
     let fc = if c.has("exog_future") {
@@ -432,7 +458,7 @@ fn results_fields(c: &Case, r: &SarimaxResults, o: &mut Out) -> Result<(), Error
     };
     let (lo, hi) = fc.conf_int(0.05)?;
     // Forecast variances are not near zero, so the relative tolerance covers them.
-    let fc_abs = layer1_obs_abs(c, "stationary_init_forecast_error", 1e-10);
+    let fc_abs = layer1_obs_abs(c, "forecast_error", 1e-10);
     o.push_abs(
         "forecast_mean",
         fc.predicted_mean.iter().copied(),
@@ -463,7 +489,7 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
         layer1_tol(c),
         layer1_obs_abs(
             c,
-            "stationary_init_error",
+            "error",
             if c.meta["burn"].as_u64().unwrap_or(0) > 1
                 || c.meta["integration"].as_u64().unwrap_or(0) > 0
             {

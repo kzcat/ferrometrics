@@ -46,8 +46,10 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// see tools/differential/findings/README.md (f), the second glm line, regenerated after its
 /// CI inputs expired, (h), the third and fourth, from a local run, (j), the fifth, from
 /// a local run, (k), and the sixth, from a local run, (l): a case that statsmodels rejects only
-/// because of a row with weight 0, compared with its refit without that row; `meta.source` says
-/// which is which). Runs on
+/// because of a row with weight 0, compared with its refit without that row; the second sarimax
+/// line is the CI runner's input of seed 20261224 index 259, (n): statsmodels' approximate
+/// diffuse filter is off by 2.7e-5 in the log-likelihood terms at an innovation variance of
+/// 8.4e-7; `meta.source` says which is which). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]
@@ -59,7 +61,7 @@ fn differential_regressions() {
         ("arima", "2"),
         ("glm", "6"),
         ("het_white", "2"),
-        ("sarimax", "1"),
+        ("sarimax", "2"),
     ] {
         let row = summary
             .lines()
