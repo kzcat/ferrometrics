@@ -374,9 +374,17 @@ pub(crate) fn wald_test(
             .count();
         let j = rank_cov.min(n_restrictions);
         if rank_cov == 0 && opts.df_constraints.is_none() {
-            // statsmodels computes 0 / 0 here.
+            // statsmodels: `pinv` of a zero matrix is zero, so the quadratic form is 0 (NaN
+            // when the restriction values hold a non-finite number) and there are no degrees
+            // of freedom left. The F statistic divides by them (0 / 0 = NaN); the chi-squared
+            // statistic does not, so it is 0 with a NaN p-value.
+            let w = if rbq.iter().all(|v| v.is_finite()) {
+                0.0
+            } else {
+                f64::NAN
+            };
             return Ok(WaldTestResults {
-                statistic: f64::NAN,
+                statistic: if use_f { f64::NAN } else { w },
                 pvalue: f64::NAN,
                 distribution: if use_f {
                     WaldDistribution::F

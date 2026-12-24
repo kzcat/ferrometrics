@@ -294,19 +294,20 @@ fn hypothesis_tests_reject_inconsistent_results() {
 fn hypothesis_tests_on_degenerate_covariances() {
     let r = rows(&[&[0.0, 1.0]]);
     // A covariance that is exactly zero (what an exact fit would give without rounding
-    // noise): the t statistic is 0 (statsmodels `recipr` turns 1 / 0 into 0) and the Wald
-    // statistic is NaN (0 / 0) with no degrees of freedom left.
+    // noise): the t statistic is 0 (statsmodels `recipr` turns 1 / 0 into 0). With no degrees of
+    // freedom left the F statistic is NaN (0 / 0); the chi-squared statistic is 0 and its
+    // p-value NaN (tests/parity_regression_hypothesis_zero_variance.rs).
     let mut res = fitted();
     res.cov_params = DMatrix::zeros(2, 2);
     let t = res.t_test(&r, None, None).unwrap();
     assert_eq!((t.sd[0], t.tvalue[0], t.pvalue[0]), (0.0, 0.0, 1.0));
-    for w in [
-        res.f_test(&r, None).unwrap(),
-        res.wald_test(&r, None, Some(false)).unwrap(),
-    ] {
-        assert!(w.statistic.is_nan() && w.pvalue.is_nan());
-        assert_eq!(w.df_num, 0.0);
-    }
+    let w = res.f_test(&r, None).unwrap();
+    assert!(w.statistic.is_nan() && w.pvalue.is_nan());
+    assert_eq!(w.df_num, 0.0);
+    let w = res.wald_test(&r, None, Some(false)).unwrap();
+    assert_eq!(w.statistic, 0.0);
+    assert!(w.pvalue.is_nan());
+    assert_eq!(w.df_num, 0.0);
     // A NaN covariance (HC2 with a leverage-one observation): t_test gives NaN as
     // statsmodels does; the Wald tests return an error, where statsmodels raises.
     let mut res = fitted();

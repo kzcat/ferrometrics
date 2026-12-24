@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `wald_test` with `use_f = false` returned a `NaN` statistic when the covariance of the
+  restrictions `R V R'` is zero (a restriction with zero variance). statsmodels takes the
+  pseudo-inverse, which is zero, so the statistic is `0` with zero degrees of freedom and a `NaN`
+  p-value; the F statistic stays `NaN` (0 / 0) (#86).
 - `Sarimax` / `Arima` with an interior missing observation: the Kalman filter took the first
   observed step after the gap for the steady state when the innovation variance was small (the
   squared change of the covariance fell below the absolute `1e-19` cutoff), cached the covariance
