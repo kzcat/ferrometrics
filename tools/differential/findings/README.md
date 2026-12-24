@@ -672,6 +672,10 @@ of statsmodels' approximate filter against that reference, `M` the measure:
   Statsmodels' exact filter is the reference only up to the model difference: in 162 of the 197
   cases below the threshold it is within 1e-8 of the 1e6-prior reference, in the others it is up
   to 6.6e-4 away (nearly non-invertible MA parts and near-unit roots, where `M` is that difference).
+  The forecast variances, which the tolerance also covers although they are not measured, were
+  never above 0.34 of it (relative true error of the approximate filter against the tolerance
+  `max(1e-7, 10 M)`, over the 197 cases; 50 of them above 1e-8). `bse` has its own tolerance and is
+  not widened.
   Of the 175 cases where the rule loosens (10 M > 1e-7), 9 have a measure over ten times the true
   error, so those are compared looser than needed (seed 20261221 sarimax index 203: measure 1.1e-4
   for a true error of 2e-16; its residual measure is 58). That is the cost of the

@@ -415,7 +415,8 @@ def diffuse_init_differences(make, params, steps, exog_future):
 # (tools/differential/findings/README.md (n)):
 # - below 3e-3 the measure (approximate minus exact) was at least 1/1.8 of the approximate
 #   filter's true error in every case where that error exceeded 1e-8 (log-likelihood terms; 1/1.4
-#   for residuals, 1/1.1 for forecasts);
+#   for residuals, 1/1.1 for forecasts), so the harness's ten times the measure covered that error
+#   with a margin of at least 5.6;
 # - above 3e-3 the true error was at most 1.9e-8, below the strict tolerance 1e-7, while the
 #   measure is mostly the difference between the models (up to 0.3 for log-likelihood terms), so
 #   it would loosen the comparison for nothing. The first case where the measure is under a tenth
