@@ -337,14 +337,16 @@ fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
 ///   (seed 20261221: 1e-6 at |lambda + 1| = 2.8e-4, where that filter agreed with ferrometrics to
 ///   8e-11).
 /// - `diffuse_init_error`: statsmodels' approximate diffuse filter (prior variance 1e6) against
-///   its own exact diffuse filter (`use_exact_diffuse`). Measured only where the rounding of the
-///   approximate filter dominates its difference from the exact one: approximate diffuse states,
-///   a scale that is not concentrated, and an innovation variance `sigma2` of at most 3e-3
-///   (`DIFFUSE_SIGMA2_MAX` in tools/differential/models/tsa.py). The prior is `1e6 / sigma2`
-///   times the innovation variance and one rounding unit of it is `eps * 1e6 / sigma2` of it: at
-///   `sigma2 = 8.4e-7` the log-likelihood terms after the burn-in were off by up to 2.7e-5, while
-///   statsmodels' exact diffuse filter was within 7e-13 of a 60-digit reference (seed 20261224,
-///   sarimax index 259, issue #96).
+///   its own exact diffuse filter (`use_exact_diffuse`), with the first-order part of the
+///   difference between the two models removed: the generator takes `D(1e6) - D(1e5) / 10` of the
+///   differences `D` between the approximate filter (prior variance 1e6 and 1e5) and the exact
+///   one, term by term (`diffuse_init_differences` in tools/differential/models/tsa.py). Measured
+///   only where the rounding of the approximate filter dominates: approximate diffuse states, a
+///   scale that is not concentrated, and an innovation variance `sigma2` of at most 3e-3
+///   (`DIFFUSE_SIGMA2_MAX`). The prior is `1e6 / sigma2` times the innovation variance and one
+///   rounding unit of it is `eps * 1e6 / sigma2` of it: at `sigma2 = 8.4e-7` the log-likelihood
+///   terms after the burn-in were off by up to 2.7e-5, while statsmodels' exact diffuse filter was
+///   within 7e-13 of a 60-digit reference (seed 20261224, sarimax index 259, issue #96).
 ///
 /// tools/differential/findings/README.md (f) and (n). Residuals and forecasts inherit the error
 /// and can lose a little more relative accuracy (a residual of 0.204 was 5.5e-6 off, relative, at
