@@ -797,10 +797,11 @@ fn hypothesis_tests_reject_invalid_restrictions() {
     let q = DVector::zeros(2);
     assert!(res.t_test(&ok, Some(&q), None).is_err());
     assert!(res.wald_test(&ok, Some(&q), None).is_err());
-    // Dependent restrictions.
+    // Dependent restrictions are accepted with the rank as the number of restrictions (#76;
+    // tests/parity_stats_contrast_dependent.rs has the numbers).
     let dup = DMatrix::from_row_slice(2, k, &[0.0, 1.0, 0.0, 0.0, 2.0, 0.0]);
-    assert!(res.f_test(&dup, None).is_err());
-    assert!(res.wald_test(&dup, None, None).is_err());
+    assert_eq!(res.f_test(&dup, None).unwrap().df_num, 1.0);
+    assert_eq!(res.wald_test(&dup, None, None).unwrap().df_num, 1.0);
     let t = res.t_test(&dup, None, None).unwrap();
     for alpha in [0.0, 1.0, f64::NAN, -0.5] {
         assert!(t.conf_int(alpha).is_err());

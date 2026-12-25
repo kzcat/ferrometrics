@@ -43,6 +43,7 @@
 //! ```
 
 pub mod anova;
+mod constraint;
 pub mod contrast;
 pub mod diagnostic;
 pub mod multitest;

@@ -1,0 +1,7567 @@
+{
+ "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
+ "cases": [
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 0"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - 2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + 1 = 3"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + b = 3"
+   },
+   "r": [
+    [
+     1.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 2, b = 3"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "b = 3, a = 2"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    3.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2 * (a + b/3) + b + 2*3/4 = 1 + 2*3"
+   },
+   "r": [
+    [
+     2.0,
+     1.6666666666666665,
+     0.0
+    ]
+   ],
+   "q": [
+    5.5
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "+2 * -a"
+   },
+   "r": [
+    [
+     -2.0,
+     -0.0,
+     -0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - b, a + b = 2"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     1.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, a = 2, a = 3"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a * 2"
+   },
+   "r": [
+    [
+     2.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "-a = 1"
+   },
+   "r": [
+    [
+     -1.0,
+     -0.0,
+     -0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(2 + a - a) * b"
+   },
+   "r": [
+    [
+     0.0,
+     2.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1 = b"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    -1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = (1 = b)"
+   },
+   "r": [
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -1.0,
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a = b) = (b = 1)"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    (a = b) = (b = 1)\n    ^^^^^^^^^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, a = b = c"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a = b), (c = 0)"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a = b), (c = 0),"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    (a = b), (c = 0),\n                    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b = c = 1"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     -1.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + a = 2"
+   },
+   "r": [
+    [
+     2.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + a"
+   },
+   "r": [
+    [
+     2.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - a + b"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2*a + 3*a = 10"
+   },
+   "r": [
+    [
+     5.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    10.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a/2 = 1"
+   },
+   "r": [
+    [
+     0.5,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a + b)/2 = c"
+   },
+   "r": [
+    [
+     0.5,
+     0.5,
+     -1.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 2 * (b - c)"
+   },
+   "r": [
+    [
+     1.0,
+     -2.0,
+     2.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b/4"
+   },
+   "r": [
+    [
+     1.0,
+     -0.25,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2 * 3 * a = 6"
+   },
+   "r": [
+    [
+     6.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    6.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a * 2 * 3"
+   },
+   "r": [
+    [
+     6.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a/2/2 = 1"
+   },
+   "r": [
+    [
+     0.25,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - b - c = 0"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - (b - c)"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "-(-a) = 1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "- - a"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "+ + a"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - -b"
+   },
+   "r": [
+    [
+     1.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a -- b"
+   },
+   "r": [
+    [
+     1.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + -b = 1"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "-a*3"
+   },
+   "r": [
+    [
+     -3.0,
+     -0.0,
+     -0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "-3*a"
+   },
+   "r": [
+    [
+     -3.0,
+     -0.0,
+     -0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "3*-a"
+   },
+   "r": [
+    [
+     -3.0,
+     -0.0,
+     -0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a*-3"
+   },
+   "r": [
+    [
+     -3.0,
+     -0.0,
+     -0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 + 2 = a"
+   },
+   "r": [
+    [
+     -1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "0 = a"
+   },
+   "r": [
+    [
+     -1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 = a - b"
+   },
+   "r": [
+    [
+     -1.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a=1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a=1,b=2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a=b"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "  a   =   1  "
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "\ta\n=\r1\u000b"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1\n, b = 2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1e3"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1000.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1E-3"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.001
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = .5"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.5
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 5."
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 5.\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1.5e+2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    150.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1e+2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    100.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 0.5e1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    5.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 007"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    7.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1e0"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 100000000000000000000000"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1e+23
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 0.1 + 0.2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.30000000000000004
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 3 - 2e-1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.8
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1."
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1.\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1e"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1e\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1e+"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1e+\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1.5.2"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not '.2'\n    a = 1.5.2\n           ^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1 e3"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1 e3\n          ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 0x10"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 0x10\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1_000"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1_000\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = \u0661"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = \u0661\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 2.5E3x"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 2.5E3x\n             ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1e400"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    "inf"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "-1e400 * a"
+   },
+   "r": [
+    [
+     "-inf",
+     "nan",
+     "nan"
+    ]
+   ],
+   "q": [
+    "nan"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a / 0"
+   },
+   "r": [
+    [
+     "inf",
+     "nan",
+     "nan"
+    ]
+   ],
+   "q": [
+    "nan"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "0 / 0 * a"
+   },
+   "error": "PatsyError",
+   "message": "Can't multiply one variable by another in a linear constraint\n    0 / 0 * a\n    ^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1/0"
+   },
+   "r": [
+    [
+     "nan",
+     "nan",
+     "nan"
+    ]
+   ],
+   "q": [
+    "inf"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 0 * (1/0)"
+   },
+   "r": [
+    [
+     "nan",
+     "nan",
+     "nan"
+    ]
+   ],
+   "q": [
+    "nan"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a * (1/0)"
+   },
+   "error": "PatsyError",
+   "message": "Can't multiply one variable by another in a linear constraint\n    a * (1/0)\n    ^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": ""
+   },
+   "error": "IndexError",
+   "message": "list index out of range"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "   "
+   },
+   "error": "IndexError",
+   "message": "list index out of range"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a +"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    a +\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "+"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    +\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = "
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    a = \n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "= a"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '='\n    = a\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = = b"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '='\n    a = = b\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a == b"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '='\n    a == b\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a,,b"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not ','\n    a,,b\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": ",a"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not ','\n    ,a\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a,"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    a,\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a b"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'b'\n    a b\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a 2"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not '2'\n    a 2\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2 a"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'a'\n    2 a\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a ("
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not '('\n    a (\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a("
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not '('\n    a(\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a"
+   },
+   "error": "PatsyError",
+   "message": "Unmatched '('\n    (a\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a)"
+   },
+   "error": "PatsyError",
+   "message": "missing '(' or extra ')'\n    a)\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "()"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not ')'\n    ()\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "("
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    (\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": ")"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not ')'\n    )\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "((a)"
+   },
+   "error": "PatsyError",
+   "message": "Unmatched '('\n    ((a)\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a))"
+   },
+   "error": "PatsyError",
+   "message": "missing '(' or extra ')'\n    (a))\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = (b"
+   },
+   "error": "PatsyError",
+   "message": "Unmatched '('\n    a = (b\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + ("
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    a + (\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a * * b"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '*'\n    a * * b\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a ** 2"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '*'\n    a ** 2\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a ^ 2"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a ^ 2\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b ~ c"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = b ~ c\n          ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a == 1"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '='\n    a == 1\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a <= 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a <= 1\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a != 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a != 1\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "@"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    @\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a @ b"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a @ b\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = $"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = $\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "d = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    d = 1\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "ab = 1"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'b'\n    ab = 1\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b, d"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = b, d\n           ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "A = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    A = 1\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a; b"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a; b\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1; b = 2"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1; b = 2\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b = "
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    a = b = \n          ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a = b"
+   },
+   "error": "PatsyError",
+   "message": "Unmatched '('\n    (a = b\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b)"
+   },
+   "error": "PatsyError",
+   "message": "missing '(' or extra ')'\n    a = b)\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "[a]"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    [a]\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a[0]"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a[0]\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1,\n"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    a = 1,\n\n         ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a, = 1"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '='\n    a, = 1\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "= 1"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not '='\n    = 1\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": ", a"
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, not ','\n    , a\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 = 1"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    1 = 1\n    ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, 1 = 1, b = 1"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    a = 1, 1 = 1, b = 1\n           ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, b * 2 - b + (-2/2 * b)"
+   },
+   "error": "PatsyError",
+   "message": "term is constant, with no variables\n    a = 1, b * 2 - b + (-2/2 * b)\n           ^^^^^^^^^^^^^^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, 1, b = 2"
+   },
+   "error": "PatsyError",
+   "message": "term is constant, with no variables\n    a = 1, 1, b = 2\n           ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, 2 * b = b + b, c"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    a = 1, 2 * b = b + b, c\n           ^^^^^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + a * b + c"
+   },
+   "error": "PatsyError",
+   "message": "Can't multiply one variable by another in a linear constraint\n    a + a * b + c\n        ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + 2 / b + c"
+   },
+   "error": "PatsyError",
+   "message": "Can't divide by a variable in a linear constraint\n    a + 2 / b + c\n            ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, 2 * (a = b), c"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    a = 1, 2 * (a = b), c\n               ^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, a + (a = b), c"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    a = 1, a + (a = b), c\n               ^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, (a, b) + 2, c"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    a = 1, (a, b) + 2, c\n           ^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a * b"
+   },
+   "error": "PatsyError",
+   "message": "Can't multiply one variable by another in a linear constraint\n    a * b\n    ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a / b"
+   },
+   "error": "PatsyError",
+   "message": "Can't divide by a variable in a linear constraint\n    a / b\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b * c"
+   },
+   "error": "PatsyError",
+   "message": "Can't multiply one variable by another in a linear constraint\n    a = b * c\n        ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 / a"
+   },
+   "error": "PatsyError",
+   "message": "Can't divide by a variable in a linear constraint\n    1 / a\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a = b) + 1"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    (a = b) + 1\n    ^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "-(a = b)"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    -(a = b)\n     ^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a, b) = 1"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    (a, b) = 1\n    ^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = (b, c)"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    a = (b, c)\n        ^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - a"
+   },
+   "error": "PatsyError",
+   "message": "term is constant, with no variables\n    a - a\n    ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - a = 0"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    a - a = 0\n    ^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "0 * a"
+   },
+   "error": "PatsyError",
+   "message": "term is constant, with no variables\n    0 * a\n    ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "0 * a = 1"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    0 * a = 1\n    ^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = a"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    a = a\n    ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + b = a + b"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    a + b = a + b\n    ^^^^^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a, b)"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0,
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a = 1)"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "((a = 1))"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "((a = 1), (b = 2))"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "((a)) = ((1))"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a) = (b) = (c)"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = (b = c)"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     -1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a = b) = c = 1"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     -1.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 = x2, x3 = 0"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(x1 = x2), (x3 = 0)"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 + x2 = 2 * x3"
+   },
+   "r": [
+    [
+     1.0,
+     1.0,
+     -2.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x10 = 1"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 = 10"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    10.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 + x10"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x10x1"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'x1'\n    x10x1\n       ^^"
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1x2 = 1"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'x2'\n    x1x2 = 1\n      ^^"
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 = 1 x10"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'x10'\n    x1 = 1 x10\n           ^^^"
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 + x1 = 2"
+   },
+   "r": [
+    [
+     2.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 = x1"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    x1 = x1\n    ^^^^^^^"
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1, x3 = 10"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0,
+    10.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 = 0, x3 - 10 = x1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     -1.0,
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    10.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2 * x1 = (x1 + 2 * x1) / 3"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 = x2 = 3"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x11 = 1"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not '1'\n    x11 = 1\n      ^"
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    x = 1\n    ^"
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 = x1"
+   },
+   "r": [
+    [
+     -1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -1.0
+   ]
+  },
+  {
+   "names": [
+    "x1",
+    "x2",
+    "x3",
+    "x10"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2x1 = 1"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'x1'\n    2x1 = 1\n     ^^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b] = 2"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b] = C(g)[T.c]"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     -1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2*C(g)[T.b] - C(g)[T.c] = Intercept"
+   },
+   "r": [
+    [
+     -1.0,
+     2.0,
+     -1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(C(g)[T.b]) = 1"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b]"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    C(g)[T.b = 1\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b] + C(g)[T.c] = 2"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 + x2 = 2"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 + x2 + x1 + x2 = 2"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     2.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(x1 + x2) = 2"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1 + x2"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    x1\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "np.log(x) = 0.5"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.5
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "np.log(x)/2 = 1"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.5,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "np.log( x ) = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    np.log( x ) = 1\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a[1,1] = 3"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a[1,1], C(g)[T.c]"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0,
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a[1, 1] = 3"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a[1, 1] = 3\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "I(x ** 2) = 0"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "I(x ** 2) + Intercept = 4"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    4.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "Intercept=1,I(x ** 2)=2"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g) = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    C(g) = 1\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    C(g)[T.b\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "g = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    g = 1\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "T.b = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    T.b = 1\n    ^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b]C(g)[T.c] = 1"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'C(g)[T.c]'\n    C(g)[T.b]C(g)[T.c] = 1\n             ^^^^^^^^^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "C(g)[T.b]*C(g)[T.c] = 1"
+   },
+   "error": "PatsyError",
+   "message": "Can't multiply one variable by another in a linear constraint\n    C(g)[T.b]*C(g)[T.c] = 1\n    ^^^^^^^^^^^^^^^^^^^"
+  },
+  {
+   "names": [
+    "Intercept",
+    "C(g)[T.b]",
+    "C(g)[T.c]",
+    "x1 + x2",
+    "np.log(x)",
+    "a[1,1]",
+    "I(x ** 2)"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2 * (C(g)[T.b] = 1)"
+   },
+   "error": "PatsyError",
+   "message": "unexpected constraint object\n    2 * (C(g)[T.b] = 1)\n        ^^^^^^^^^^^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "aa"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "aaa"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a aa a"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'aa'\n    a aa a\n      ^^"
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = aa = aaa"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "aaaa"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'a'\n    aaaa\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "aaaa = 1"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'a'\n    aaaa = 1\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + aa + aaa = 1"
+   },
+   "r": [
+    [
+     1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "aa",
+    "aaa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "aaa = 1, aa = 2, a = 3"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "aa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a aa a"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'aa'\n    a aa a\n      ^^"
+  },
+  {
+   "names": [
+    "a",
+    "aa"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + aa = 1"
+   },
+   "r": [
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "aa",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a aa a"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not 'aa'\n    a aa a\n      ^^"
+  },
+  {
+   "names": [
+    "aa",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + aa = 1"
+   },
+   "r": [
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a"
+   },
+   "r": [
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 = 1"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    1 = 1\n    ^^^^^"
+  },
+  {
+   "names": [
+    "1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 + a"
+   },
+   "r": [
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1"
+   },
+   "r": [
+    [
+     -1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "1 + 1 = a"
+   },
+   "r": [
+    [
+     2.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "2 * 1 = 1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a-1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a-1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a-1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a - 1"
+   },
+   "r": [
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a-1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a-1 = 0"
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a-1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a -1"
+   },
+   "r": [
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a-1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a-1 + a"
+   },
+   "r": [
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a-1",
+    "a"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a-1-a"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    ""
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    ""
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a"
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    ""
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a=1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a=1\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    ""
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1, b"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1, b\n     ^"
+  },
+  {
+   "names": [
+    "a",
+    ""
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": ""
+   },
+   "error": "IndexError",
+   "message": "list index out of range"
+  },
+  {
+   "names": [
+    "(a)",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a) = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    (a) = 1\n     ^"
+  },
+  {
+   "names": [
+    "(a)",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "b = 1"
+   },
+   "r": [
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "(a)",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "(a)"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    (a)\n     ^"
+  },
+  {
+   "names": [
+    "(a)",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "((a))"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    ((a))\n      ^"
+  },
+  {
+   "names": [
+    "(a)",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "b + (a)"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    b + (a)\n         ^"
+  },
+  {
+   "names": [
+    "x y",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x y = 1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "x y",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x y"
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "x y",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "z = x y"
+   },
+   "r": [
+    [
+     -1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "x y",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    x\n    ^"
+  },
+  {
+   "names": [
+    "x y",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "x  y = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    x  y = 1\n    ^"
+  },
+  {
+   "names": [
+    "x y",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "z + x y"
+   },
+   "r": [
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "\u00e9",
+    "\u00f11",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "\u00e9 = 1"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "\u00e9",
+    "\u00f11",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "\u00f11 = \u00e9"
+   },
+   "r": [
+    [
+     -1.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "\u00e9",
+    "\u00f11",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "\u00e9 + \u00f11 = z"
+   },
+   "r": [
+    [
+     1.0,
+     1.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "\u00e9",
+    "\u00f11",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "\u00f1 = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    \u00f1 = 1\n    ^"
+  },
+  {
+   "names": [
+    "\u00e9",
+    "\u00f11",
+    "z"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "\u00e9\u00f11"
+   },
+   "error": "PatsyError",
+   "message": "expected an operator, not '\u00f11'\n    \u00e9\u00f11\n     ^^"
+  },
+  {
+   "names": [
+    "+a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "+a"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    +a\n     ^"
+  },
+  {
+   "names": [
+    "+a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "+a = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    +a = 1\n     ^"
+  },
+  {
+   "names": [
+    "+a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "b"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "+a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "b + c"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "+a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a\n    ^"
+  },
+  {
+   "names": [
+    "+a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "-b + +a"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    -b + +a\n          ^"
+  },
+  {
+   "names": [
+    "+a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "+ a"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    + a\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1"
+   },
+   "error": "AssertionError",
+   "message": ""
+  },
+  {
+   "names": [
+    "a",
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + b = 2"
+   },
+   "error": "AssertionError",
+   "message": ""
+  },
+  {
+   "names": [
+    "a",
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "b = 1, a = 2"
+   },
+   "error": "AssertionError",
+   "message": ""
+  },
+  {
+   "names": [
+    "a",
+    "a b",
+    "a b c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a b = 1"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "a b",
+    "a b c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a b c = 2"
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "a b",
+    "a b c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = a b"
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "a b",
+    "a b c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a b + a b c"
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "a b",
+    "a b c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a  b c"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a  b c\n       ^"
+  },
+  {
+   "names": [
+    "a",
+    "a b",
+    "a b c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a b d"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a b d\n        ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a"
+   },
+   "r": [
+    [
+     300.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------a"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))"
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a"
+   },
+   "error": "RecursionError",
+   "message": "maximum recursion depth exceeded in comparison"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------a"
+   },
+   "error": "RecursionError",
+   "message": "maximum recursion depth exceeded in comparison"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "str",
+    "value": "a = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b"
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    a = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b = b\n    ^^^^^^^^^"
+  },
+  {
+   "names": [],
+   "constraint": {
+    "kind": "str",
+    "value": "a = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    a = 1\n    ^"
+  },
+  {
+   "names": [],
+   "constraint": {
+    "kind": "str",
+    "value": ""
+   },
+   "error": "IndexError",
+   "message": "list index out of range"
+  },
+  {
+   "names": [],
+   "constraint": {
+    "kind": "str",
+    "value": "1 = 1"
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    1 = 1\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      2.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      2.0
+     ],
+     [
+      "b",
+      3.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "b",
+      3.0
+     ],
+     [
+      "a",
+      2.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    3.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      0,
+      2.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      0,
+      2.0
+     ],
+     [
+      1,
+      3.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      2.0
+     ],
+     [
+      1,
+      3.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "q",
+      1.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "unrecognized variable name/index 'q'"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      1.0
+     ],
+     [
+      0,
+      2.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "duplicated constraint on 'a'"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": []
+   },
+   "error": "ValueError",
+   "message": "must have at least one row in constraint matrix"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      0.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "d",
+      -1.5
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    -1.5
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      3,
+      1.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      -1,
+      1.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      -4,
+      1.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      4,
+      1.0
+     ]
+    ]
+   },
+   "error": "IndexError",
+   "message": "index 4 is out of bounds for axis 1 with size 4"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      -5,
+      1.0
+     ]
+    ]
+   },
+   "error": "IndexError",
+   "message": "index -5 is out of bounds for axis 1 with size 4"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      -1,
+      0.0
+     ],
+     [
+      1,
+      2.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      -1,
+      0.0
+     ],
+     [
+      3,
+      2.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      "nan"
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    "nan"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      "inf"
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    "inf"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      1e-300
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1e-300
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "",
+      1.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "unrecognized variable name/index ''"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "A",
+      1.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "unrecognized variable name/index 'A'"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a b",
+      1.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "unrecognized variable name/index 'a b'"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      1.0
+     ],
+     [
+      "b",
+      1.0
+     ],
+     [
+      "c",
+      1.0
+     ],
+     [
+      "d",
+      1.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      1.0
+     ],
+     [
+      "b",
+      2.0
+     ],
+     [
+      "c",
+      3.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      2,
+      0.0
+     ],
+     [
+      "a",
+      5.0
+     ],
+     [
+      1,
+      -5.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    5.0,
+    -5.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      1.0
+     ]
+    ]
+   },
+   "error": "AssertionError",
+   "message": ""
+  },
+  {
+   "names": [
+    "a",
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "a",
+      1.0
+     ],
+     [
+      1,
+      2.0
+     ]
+    ]
+   },
+   "error": "AssertionError",
+   "message": ""
+  },
+  {
+   "names": [
+    "a",
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "b",
+      1.0
+     ],
+     [
+      -1,
+      2.0
+     ]
+    ]
+   },
+   "error": "AssertionError",
+   "message": ""
+  },
+  {
+   "names": [
+    "a",
+    "b'c",
+    "d\"e",
+    "f'g\"h",
+    "i\nj",
+    "k\\l"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "zz",
+      1.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "unrecognized variable name/index 'zz'"
+  },
+  {
+   "names": [
+    "a",
+    "b'c",
+    "d\"e",
+    "f'g\"h",
+    "i\nj",
+    "k\\l"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "b'c",
+      1.0
+     ],
+     [
+      1,
+      2.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "duplicated constraint on \"b'c\""
+  },
+  {
+   "names": [
+    "a",
+    "b'c",
+    "d\"e",
+    "f'g\"h",
+    "i\nj",
+    "k\\l"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "d\"e",
+      1.0
+     ],
+     [
+      2,
+      2.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "duplicated constraint on 'd\"e'"
+  },
+  {
+   "names": [
+    "a",
+    "b'c",
+    "d\"e",
+    "f'g\"h",
+    "i\nj",
+    "k\\l"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "i\nj",
+      1.0
+     ],
+     [
+      4,
+      2.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "duplicated constraint on 'i\\nj'"
+  },
+  {
+   "names": [
+    "a",
+    "b'c",
+    "d\"e",
+    "f'g\"h",
+    "i\nj",
+    "k\\l"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "k\\l",
+      1.0
+     ],
+     [
+      -1,
+      2.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b'c",
+    "d\"e",
+    "f'g\"h",
+    "i\nj",
+    "k\\l"
+   ],
+   "constraint": {
+    "kind": "dict",
+    "items": [
+     [
+      "f'g\"h",
+      1.0
+     ],
+     [
+      "nope\t",
+      2.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "unrecognized variable name/index 'nope\\t'"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 2",
+     "b = 3"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    2.0,
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a",
+     "b = 0"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 1, b = 2",
+     "c"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0,
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 1",
+     "a = 2"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 1",
+     "1 = 1"
+    ]
+   },
+   "error": "PatsyError",
+   "message": "no variables appear in constraint\n    1 = 1\n    ^^^^^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 1",
+     "(a = b)"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     -1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 1",
+     ""
+    ]
+   },
+   "error": "IndexError",
+   "message": "list index out of range"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "",
+     "a = 1"
+    ]
+   },
+   "error": "IndexError",
+   "message": "list index out of range"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 1",
+     "d"
+    ]
+   },
+   "error": "PatsyError",
+   "message": "unrecognized token in constraint\n    d\n    ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = 1",
+     "b +"
+    ]
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    b +\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a +",
+     "d"
+    ]
+   },
+   "error": "PatsyError",
+   "message": "expected a noun, but instead the expression ended\n    a +\n      ^"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a = b",
+     "b = c",
+     "a = c"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     -1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "a"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    -0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": []
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      2.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b",
+    "c"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": [
+     "(a = 1)"
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ]
+    ],
+    "q": [
+     30.0
+    ],
+    "q_scalar": false
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ]
+   ],
+   "q": [
+    30.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ]
+    ],
+    "q": [
+     30.0
+    ],
+    "q_scalar": true
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ]
+   ],
+   "q": [
+    30.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ]
+    ],
+    "q": [
+     30.0
+    ],
+    "q_scalar": true
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ]
+   ],
+   "q": [
+    30.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ],
+     [
+      20.0,
+      40.0
+     ]
+    ],
+    "q": [
+     30.0,
+     35.0
+    ],
+    "q_scalar": false
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ],
+    [
+     20.0,
+     40.0
+    ]
+   ],
+   "q": [
+    30.0,
+    35.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ],
+     [
+      20.0,
+      40.0
+     ]
+    ],
+    "q": [
+     30.0,
+     35.0
+    ],
+    "q_scalar": false
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ],
+    [
+     20.0,
+     40.0
+    ]
+   ],
+   "q": [
+    30.0,
+    35.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ],
+     [
+      20.0,
+      40.0
+     ]
+    ],
+    "q": [
+     30.0
+    ],
+    "q_scalar": true
+   },
+   "error": "ValueError",
+   "message": "shape mismatch between coefs and constants"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ]
+    ],
+    "q": [
+     30.0,
+     35.0
+    ],
+    "q_scalar": false
+   },
+   "error": "ValueError",
+   "message": "shape mismatch between coefs and constants"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     3
+    ],
+    "r": [
+     [
+      1.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "q": [
+     0.0
+    ],
+    "q_scalar": true
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     1
+    ],
+    "r": [
+     [
+      1.0
+     ]
+    ],
+    "q": [
+     0.0
+    ],
+    "q_scalar": true
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     0,
+     2
+    ],
+    "r": [],
+    "q": [
+     0.0
+    ],
+    "q_scalar": true
+   },
+   "error": "ValueError",
+   "message": "must have at least one row in constraint matrix"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      0.0
+     ]
+    ],
+    "q": [
+     1.0,
+     2.0
+    ],
+    "q_scalar": false
+   },
+   "error": "ValueError",
+   "message": "shape mismatch between coefs and constants"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      0.0
+     ]
+    ],
+    "q": [
+     0.5
+    ],
+    "q_scalar": false
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.5
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      0.0,
+      0.0
+     ]
+    ],
+    "q": [
+     1.0
+    ],
+    "q_scalar": true
+   },
+   "r": [
+    [
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    1.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0
+     ]
+    ],
+    "q": [
+     1.0,
+     2.0
+    ],
+    "q_scalar": false
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    1.0,
+    2.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0
+     ]
+    ],
+    "q": [
+     0.0,
+     0.0
+    ],
+    "q_scalar": false
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      1.5,
+      "nan"
+     ]
+    ],
+    "q": [
+     0.0
+    ],
+    "q_scalar": true
+   },
+   "r": [
+    [
+     1.5,
+     "nan"
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      0.0
+     ]
+    ],
+    "q": [
+     "inf"
+    ],
+    "q_scalar": true
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "q": [
+    "inf"
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ]
+    ],
+    "q": [
+     30.5
+    ],
+    "q_scalar": true
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ]
+   ],
+   "q": [
+    30.5
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "tuple",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      2.0
+     ]
+    ],
+    "q": [
+     3.0
+    ],
+    "q_scalar": false
+   },
+   "r": [
+    [
+     1.0,
+     2.0
+    ]
+   ],
+   "q": [
+    3.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ],
+     [
+      20.0,
+      40.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ],
+    [
+     20.0,
+     40.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      10.0,
+      20.0
+     ],
+     [
+      20.0,
+      40.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     10.0,
+     20.0
+    ],
+    [
+     20.0,
+     40.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     3
+    ],
+    "r": [
+     [
+      1.0,
+      2.0,
+      3.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     0,
+     2
+    ],
+    "r": []
+   },
+   "error": "ValueError",
+   "message": "must have at least one row in constraint matrix"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     2,
+     0
+    ],
+    "r": [
+     [],
+     []
+    ]
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     1
+    ],
+    "r": [
+     [
+      5.0
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     1
+    ],
+    "r": [
+     [
+      "nan"
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     1
+    ],
+    "r": [
+     [
+      2.5
+     ]
+    ]
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     2,
+     2
+    ],
+    "r": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "matrix",
+    "shape": [
+     1,
+     2
+    ],
+    "r": [
+     [
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "r": [
+    [
+     0.0,
+     0.0
+    ]
+   ],
+   "q": [
+    0.0
+   ]
+  },
+  {
+   "names": [
+    "a",
+    "b"
+   ],
+   "constraint": {
+    "kind": "strs",
+    "value": []
+   },
+   "error": "ValueError",
+   "message": "wrong shape for coefs"
+  }
+ ]
+}

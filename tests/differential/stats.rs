@@ -5,6 +5,7 @@ use ferrometrics::Error;
 use ferrometrics::regression::CovType;
 use ferrometrics::stats::Alternative;
 use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm, anova_lm_robust};
+use ferrometrics::stats::contrast::{Constraint, ConstraintKey, linear_constraint};
 use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
 use ferrometrics::stats::multitest::{MultiTestMethod, multipletests_with_maxiter};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
@@ -13,7 +14,9 @@ use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
 use ferrometrics::stats::weightstats::{UseVar, ttest_ind, ztest};
 use serde_json::Value;
 
-use super::common::{Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, flatten, max_abs};
+use super::common::{
+    Case, Handler, Out, TOL, clamp_tol, cond_tol, cond2_tol, flatten, max_abs, parse_f64,
+};
 
 pub const HANDLERS: &[(&str, Handler)] = &[
     ("durbin_watson", dw),
@@ -28,6 +31,7 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("vif", vif),
     ("anova", anova),
     ("multipletests", multipletests_h),
+    ("constraint", constraint_h),
 ];
 
 /// Quantities computed from sums of squares about the mean: the relative error of a
@@ -373,5 +377,87 @@ fn multipletests_h(c: &Case) -> Result<Out, Error> {
     )
     .scalar("alphac_sidak", r.alphac_sidak, TOL)
     .scalar("alphac_bonf", r.alphac_bonf, TOL);
+    Ok(o)
+}
+
+/// `patsy.DesignInfo(names).linear_constraint(obj)` (tools/differential/models/stats.py,
+/// `build_constraint`): the matrix form `(R, q)`, or an error where patsy raises. The error
+/// text is not compared here (tests/parity_stats_contrast_constraints.rs does that); whether the
+/// call fails is, through the field `ok`. `R` and `q` come from the same floating-point
+/// operations in the same order as patsy's, so `TOL` is far above what is observed; the inputs
+/// are parsed exactly (strings), unlike the parity fixtures.
+fn constraint_h(c: &Case) -> Result<Out, Error> {
+    let names: Vec<String> = c
+        .get("names")
+        .as_array()
+        .expect("names")
+        .iter()
+        .map(|n| n.as_str().expect("name").to_string())
+        .collect();
+    let spec = c.get("constraint");
+    let matrix = || {
+        let shape = spec["shape"].as_array().expect("shape");
+        let (nr, nc) = (
+            shape[0].as_u64().expect("rows") as usize,
+            shape[1].as_u64().expect("cols") as usize,
+        );
+        let flat: Vec<f64> = spec["r"]
+            .as_array()
+            .expect("r")
+            .iter()
+            .flat_map(flatten)
+            .collect();
+        nalgebra::DMatrix::from_row_slice(nr, nc, &flat)
+    };
+    let constraint = match spec["kind"].as_str().expect("kind") {
+        "str" => Constraint::Str(spec["value"].as_str().expect("value").to_string()),
+        "strs" => Constraint::Strs(
+            spec["value"]
+                .as_array()
+                .expect("value")
+                .iter()
+                .map(|s| s.as_str().expect("string").to_string())
+                .collect(),
+        ),
+        "dict" => Constraint::Dict(
+            spec["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|kv| {
+                    let key = match kv[0].as_str() {
+                        Some(name) => ConstraintKey::Name(name.to_string()),
+                        None => ConstraintKey::Index(kv[0].as_i64().expect("index") as isize),
+                    };
+                    (key, parse_f64(&kv[1]))
+                })
+                .collect(),
+        ),
+        "tuple" => {
+            let q = spec["q"]
+                .as_array()
+                .expect("q")
+                .iter()
+                .map(parse_f64)
+                .collect::<Vec<_>>();
+            if spec["q_scalar"].as_bool().expect("q_scalar") {
+                Constraint::from((matrix(), q[0]))
+            } else {
+                Constraint::from((matrix(), nalgebra::DVector::from_vec(q)))
+            }
+        }
+        _ => Constraint::from(matrix()),
+    };
+    let mut o = Out::new();
+    match linear_constraint(&names, constraint) {
+        Ok(lc) => {
+            o.push_abs("ok", [1.0], 0.0, 0.0)
+                .matrix("r", &lc.coefs, TOL)
+                .push("q", lc.constants.iter().copied(), TOL);
+        }
+        Err(_) => {
+            o.push_abs("ok", [0.0], 0.0, 0.0);
+        }
+    }
     Ok(o)
 }

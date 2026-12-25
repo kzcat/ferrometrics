@@ -115,7 +115,7 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
   (mpmath); the t statistics of such parameters get the matching absolute floor.
 * A tolerance above 5% is not applied; the field is skipped and counted in the summary.
 
-## (d) Open: the end-to-end ARIMA/SARIMAX fit can end below statsmodels
+## (d) The end-to-end ARIMA/SARIMAX fit can end below statsmodels
 
 Layer 1 (everything evaluated at statsmodels' parameters) agrees. Layer 2 (our own `fit()`) reached
 a lower log-likelihood than statsmodels' fit in 2 of about 400 random cases: SARIMAX (0,2,2), n = 61
@@ -145,7 +145,36 @@ new failures. Our fit is above statsmodels' default fit by more than 1e-6 (relat
 1513 compared fits (474 before) and below it in 7 (8 before), but it still ends in other local
 maxima than statsmodels' and in a few cases in a worse one than before the change (seed 20261221 sarimax index 371, SARIMAX
 (2,2,2)x(1,0,0,3): -320.63 against statsmodels' -319.10, and -281.16 before; scipy with
-complex-step gradients ends at -322.30 there). A multi-start fit is what remains for #18.
+complex-step gradients ends at -322.30 there). A multi-start fit was what remained for #18.
+
+Multi-start, measured (issue #18, 2026-12-25), on 2,244 fits: the CI inputs of seeds 20261221 and
+20261224 and seed 20261222 generated locally, arima and sarimax. Our fit ends below statsmodels'
+default fit by more than 1e-6 (relative) in 9 of them. Only one of the 9 is compared (not gray and
+not `e2e_boundary`): seed 20261221 sarimax index 371, a converged fit with every root far from the
+unit circle (distances 0.33 and 0.049). There every extra start, including a refit from
+statsmodels' own optimum, ends near -280.7, 37 log-likelihood units above statsmodels. statsmodels
+itself ends at -302.8 from a zero ARMA start and between -318.4 and -311.7 from perturbed starts.
+The likelihood has many maxima, and statsmodels' single start lands on one of them. The numbers
+of statsmodels also depend on the machine: its default fit gives -317.72 on the CI runner and
+-319.10 on another Linux machine for index 371, and 46.48 and 47.06 for seed 20261221 arima index
+290.
+
+No trigger for extra starts separates the 9 from the fits that match statsmodels now:
+
+| Trigger | Fits it fires on | Of the 9 it catches | Effect |
+|---|---|---|---|
+| fit not converged | 102 | 6, all gray | keeping the best llf moves most of the other fits it fires on above statsmodels, by up to 73% (relative); misses index 371 |
+| a root within 1e-6 of the unit circle | 362 (seeds 20261221, 20261224) | 5 | 72 fits per caught one |
+| a root within 1e-2 | 506 (seeds 20261221, 20261224) | 5 | worse |
+| `fit()` returns `Err` | 0 | 0 | catches seed 20261225 arima index 213 (#104), where every start that succeeds ends at or above statsmodels' 482.74 |
+
+Extra starts cost +8% (a restart from the end point, which changed nothing) to +151% (a zero ARMA
+start and six perturbed starts on every non-converged fit) of the fitting time. Since multi-start
+does not bring the fit closer to statsmodels, the fit stays single-start, as statsmodels' is. The
+remaining gaps are either gray or a different local maximum of a multimodal likelihood, as for
+index 371, and `E2E_LLF` stays 2e-2. The fit that runs away to a degenerate point (seed 20261225
+arima index 213: `Err`, or with the double-double filter of #94 a non-converged fit at llf -103146
+against statsmodels' 482.74) is [issue #104](https://github.com/kzcat/ferrometrics/issues/104).
 
 ## (e) Found in the 0.1.1 review
 

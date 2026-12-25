@@ -11,9 +11,23 @@
 //!
 //! A restriction is a matrix `R` (one row per restriction, one column per parameter) and
 //! optionally a vector `q`; the null hypothesis is `R * params = q`, with `q = 0` when it
-//! is not given. This is the `r_matrix` and `(R, q)` form of statsmodels. Constraint
-//! strings such as `"x1 = x2"` are not supported yet
-//! ([#75](https://github.com/kzcat/ferrometrics/issues/75)).
+//! is not given. This is the `r_matrix` and `(R, q)` form of statsmodels.
+//!
+//! statsmodels also takes a constraint string such as `"x1 = x2, x3 = 0"`, a dictionary or a
+//! list of strings and turns it into `(R, q)` with `patsy.DesignInfo(names).linear_constraint`.
+//! [`linear_constraint`] is that function (a [`Constraint`] in, a [`LinearConstraint`] with
+//! `coefs` and `constants` out), and each results type has `t_test_constraint`,
+//! `f_test_constraint`, `wald_test_constraint` and `linear_constraint` methods that use the
+//! `exog_names` of the results as the names. They are new methods next to the matrix ones
+//! (the signatures of `t_test`, `f_test` and `wald_test` are unchanged), because a string,
+//! a dictionary and a matrix are different types in Rust where one Python argument takes them
+//! all; the `_with` variants take the options `cov_p`, `invcov` and `df_constraints`, and a
+//! constraint reaches them through `linear_constraint`:
+//! `res.t_test_with(&lc.coefs, Some(&lc.constants), None, Some(&cov_p))`.
+//!
+//! A restriction matrix with linearly dependent rows is accepted by `f_test` and
+//! `wald_test`, as in statsmodels: the number of restrictions (`df_num`) is then the rank of
+//! `R V R'` (see [`WaldTestResults::df_num`]).
 //!
 //! ```
 //! use ferrometrics::regression::Ols;
@@ -44,6 +58,8 @@ use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 
 use crate::error::{Error, Result};
+
+pub use super::constraint::{Constraint, ConstraintKey, LinearConstraint, linear_constraint};
 
 /// Result of a `t_test`: one row per restriction.
 ///
@@ -110,8 +126,11 @@ pub struct WaldTestResults {
     pub pvalue: f64,
     /// Distribution that gives `pvalue`.
     pub distribution: WaldDistribution,
-    /// Number of restrictions. If their covariance is singular this is its rank, as in
-    /// statsmodels (which warns). For the chi-squared test statsmodels calls it `df_denom`.
+    /// Number of restrictions. If their covariance `R V R'` is singular this is its rank, as
+    /// in statsmodels (which emits a `ValueWarning`; there is no warning channel here, so
+    /// compare `df_num` with the number of rows of `R`). That happens for a design that is
+    /// rank deficient and for a restriction matrix with linearly dependent rows. For the
+    /// chi-squared test statsmodels calls it `df_denom`.
     pub df_num: f64,
     /// Residual degrees of freedom of the model for the F test, `None` for chi-squared.
     pub df_denom: Option<f64>,
@@ -331,15 +350,10 @@ pub(crate) fn wald_test(
     if let Some(c) = &opts.cov_p {
         check_cov_p(m, "cov_p", c)?;
     }
-    // A restriction matrix with dependent rows (duplicated or redundant restrictions)
-    // is refused. statsmodels accepts it and lowers the degrees of freedom.
+    // No check of the rank of `R`: like statsmodels, a restriction matrix with dependent rows
+    // (a duplicated or redundant restriction) goes on, and the rank of `R V R'` below lowers
+    // the number of restrictions.
     let n_restrictions = r_matrix.nrows();
-    let rank_r = crate::tools::matrix_rank(r_matrix)?;
-    if rank_r < n_restrictions {
-        return Err(Error::InvalidInput(format!(
-            "r_matrix is rank deficient: {n_restrictions} restrictions but rank {rank_r}"
-        )));
-    }
     let rbq = r_matrix * m.params - &q;
     // The inverse covariance of the restrictions, and the number of restrictions J.
     let (inv, j) = if let Some(invcov) = &opts.invcov {
@@ -423,4 +437,33 @@ pub(crate) fn wald_test(
             df_denom: None,
         })
     }
+}
+
+/// `t_test` with a constraint string, dictionary or tuple: `DesignInfo(names).linear_constraint`
+/// first, then the matrix form.
+pub(crate) fn t_test_constraint(
+    m: &Inference<'_>,
+    names: &[String],
+    constraint: Constraint,
+    use_t: Option<bool>,
+) -> Result<TTestResults> {
+    let lc = linear_constraint(names, constraint)?;
+    t_test(m, &lc.coefs, Some(&lc.constants), use_t, None)
+}
+
+/// `wald_test` with a constraint string, dictionary or tuple.
+pub(crate) fn wald_test_constraint(
+    m: &Inference<'_>,
+    names: &[String],
+    constraint: Constraint,
+    use_f: Option<bool>,
+) -> Result<WaldTestResults> {
+    let lc = linear_constraint(names, constraint)?;
+    wald_test(
+        m,
+        &lc.coefs,
+        Some(&lc.constants),
+        use_f,
+        &WaldOptions::new(),
+    )
 }
