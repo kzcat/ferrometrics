@@ -149,4 +149,71 @@ def build_reuse(rng, index):
     return {"kind": "formula_reuse", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
 
 
-MODELS = {"formula": build, "formula_reuse": build_reuse}
+# Corrections whose corrected p-values are continuous in the raw ones. The two-stage methods
+# and fdr_gbs count rejections at `alpha`, so a p-value at rounding distance from a threshold
+# can move them by a step; the parity fixture covers them on fixed data.
+PAIRWISE_METHODS = ["bonferroni", "sidak", "hs", "holm", "sh", "hommel", "fdr_bh", "fdr_by"]
+
+
+def build_terms(rng, index):
+    """wald_test_terms and t_test_pairwise of an OLS fit through a random formula.
+
+    The term names and their column slices (`design_info.term_name_slices`) are compared
+    exactly on every formula patsy accepts; the tests themselves when the design has full
+    rank and the fit is not exact (otherwise standard errors are rounding noise, as in
+    `build`). The pairwise term is a random categorical main effect of the formula.
+    """
+    n = int(draw_n(rng, 3, lo_extra=2, hi=300))
+    df = make_frame(rng, n)
+    formula = random_formula(rng)
+    skip_single = bool(rng.random() < 0.3)
+    combine = [str(rng.choice(["g", "x", "C(", "k", "h", ":"]))] if rng.random() < 0.4 else []
+    method = str(rng.choice(PAIRWISE_METHODS))
+    inp = {"columns": frame_json(df), "formula": formula, "skip_single": skip_single,
+           "combine_terms": combine, "method": method}
+    holder = {}
+
+    def go():
+        model = smf.ols(formula, df)
+        di = model.data.design_info
+        holder["term_names"] = list(di.term_names)
+        cat_terms = [t.name() for t in di.terms if len(t.factors) == 1
+                     and di.factor_infos[t.factors[0]].type == "categorical"]
+        holder["pair_term"] = str(rng.choice(cat_terms)) if cat_terms else None
+        out = {"term_slices": np.asarray([[s.start, s.stop] for s in di.term_name_slices.values()],
+                                         float).ravel()}
+        X = model.exog
+        if X.shape[0] <= X.shape[1] + 1 or np.linalg.matrix_rank(X) < X.shape[1]:
+            return out
+        res = model.fit()
+        if res.rsquared > 1 - 1e-10:
+            return out
+        wt = res.wald_test_terms(skip_single=skip_single, combine_terms=combine or None,
+                                 scalar=True).table
+        holder["wald_names"] = [str(i) for i in wt.index]
+        out["wald_statistic"] = wt["statistic"].to_numpy(float)
+        out["wald_pvalue"] = wt["pvalue"].to_numpy(float)
+        out["wald_df_constraint"] = wt["df_constraint"].to_numpy(float)
+        out["cond"] = np.asarray(np.linalg.cond(X))
+        if holder["pair_term"] is not None:
+            f = res.t_test_pairwise(holder["pair_term"], method=method).result_frame
+            out["pair_coef"] = f["coef"].to_numpy(float)
+            out["pair_std_err"] = f["std err"].to_numpy(float)
+            out["pair_pvalue"] = f["P>|t|"].to_numpy(float)
+            out["pair_pvalue_corrected"] = f[f"pvalue-{method}"].to_numpy(float)
+        return out
+
+    expected, err = run_sm(go)
+    meta = {"n": n, "gray": False}
+    if expected is not None:
+        expected["names_match"] = np.asarray(1.0)
+        inp["term_names"] = holder["term_names"]
+        inp["pair_term"] = holder["pair_term"]
+        inp["wald_names"] = holder.get("wald_names")
+        cond = expected.pop("cond", None)
+        if cond is not None:
+            inp["cond"] = float(cond)
+    return {"kind": "formula_terms", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
+
+
+MODELS = {"formula": build, "formula_reuse": build_reuse, "formula_terms": build_terms}

@@ -101,6 +101,13 @@ impl Wls {
         &self.names
     }
 
+    /// Attach the fitted formula design; its columns must be those of the names.
+    pub(crate) fn with_design_info(mut self, info: crate::formula::DesignInfo) -> Self {
+        debug_assert_eq!(info.column_names(), self.names.exog.as_slice());
+        self.names.design_info = Some(info);
+        self
+    }
+
     /// Fit by least squares on the data scaled by `sqrt(weights)`.
     /// `resid` and `fittedvalues` are on the original scale, while `ssr`, `scale`
     /// and the log-likelihood use the weighted residuals, as in statsmodels.
@@ -135,6 +142,7 @@ impl Wls {
         })?;
         res.endog_name.clone_from(&self.names.endog);
         res.exog_names.clone_from(&self.names.exog);
+        res.design_info.clone_from(&self.names.design_info);
         Ok(res)
     }
 

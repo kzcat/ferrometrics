@@ -101,6 +101,13 @@ impl Ols {
         &self.names
     }
 
+    /// Attach the fitted formula design; its columns must be those of the names.
+    pub(crate) fn with_design_info(mut self, info: crate::formula::DesignInfo) -> Self {
+        debug_assert_eq!(info.column_names(), self.names.exog.as_slice());
+        self.names.design_info = Some(info);
+        self
+    }
+
     /// Fit with the Moore-Penrose pseudo-inverse, as statsmodels does by default
     /// (`method="pinv"`), so rank-deficient designs still return estimates.
     /// Standard errors assume homoskedastic errors (`cov_type="nonrobust"`).
@@ -122,6 +129,7 @@ impl Ols {
         })?;
         res.endog_name.clone_from(&self.names.endog);
         res.exog_names.clone_from(&self.names.exog);
+        res.design_info.clone_from(&self.names.design_info);
         Ok(res)
     }
 

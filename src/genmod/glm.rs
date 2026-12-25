@@ -8,7 +8,8 @@ use super::cov::CovType;
 use super::families::{Family, Link};
 use crate::error::{Error, Result};
 use crate::stats::contrast::{
-    self, Constraint, Inference, LinearConstraint, TTestResults, WaldOptions, WaldTestResults,
+    self, Constraint, Inference, LinearConstraint, MultiCompResult, TTestPairwiseOptions,
+    TTestResults, WaldOptions, WaldTestResults, WaldTestTermsOptions, WaldTestTermsResults,
     linear_constraint,
 };
 use crate::tools::ModelNames;
@@ -218,6 +219,13 @@ pub struct GlmResults {
     /// Names of the parameters, in the order of `params`: `const`, `x1`, ... by
     /// default, or the design matrix column names of a formula.
     pub exog_names: Vec<String>,
+    /// The fitted formula design, patsy's `model.data.design_info`: `Some` for a model built
+    /// by the [`formula`](crate::formula) functions, `None` for the array API. It gives the
+    /// terms of the formula and their columns
+    /// ([`DesignInfo::term_name_slices`](crate::formula::DesignInfo::term_name_slices)), which
+    /// `wald_test_terms` and `t_test_pairwise` use, and builds the design of new observations
+    /// ([`DesignInfo::build`](crate::formula::DesignInfo::build)).
+    pub design_info: Option<crate::formula::DesignInfo>,
 }
 
 impl Glm {
@@ -289,6 +297,13 @@ impl Glm {
     /// Names of the response and of the design matrix columns.
     pub fn names(&self) -> &ModelNames {
         &self.names
+    }
+
+    /// Attach the fitted formula design; its columns must be those of the names.
+    pub(crate) fn with_design_info(mut self, info: crate::formula::DesignInfo) -> Self {
+        debug_assert_eq!(info.column_names(), self.names.exog.as_slice());
+        self.names.design_info = Some(info);
+        self
     }
 
     /// Use a non-default link, validated against the family like statsmodels does.
@@ -597,6 +612,7 @@ impl Glm {
             cov_type: opts.cov_type,
             endog_name: self.names.endog.clone(),
             exog_names: self.names.exog.clone(),
+            design_info: self.names.design_info.clone(),
         };
         self.check_results(&results)?;
         Ok(results)
@@ -868,6 +884,114 @@ impl GlmResults {
             // statsmodels GLM results use the normal and chi-squared distributions.
             use_t: false,
         }
+    }
+
+    /// One Wald test per term of the formula, like statsmodels'
+    /// `res.wald_test_terms()`: for each term (all the columns of a categorical factor or an
+    /// interaction together) the joint test that its coefficients are zero, in the order of
+    /// the columns. The statistics are chi-squared, as statsmodels' GLM results use the normal distribution. The terms come from
+    /// [`design_info`](Self::design_info); without a formula design every parameter is its
+    /// own term, named by `exog_names`, as in statsmodels. See
+    /// [`wald_test_terms_with`](Self::wald_test_terms_with) for `skip_single`,
+    /// `combine_terms` and `extra_constraints`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::formula::{Column, DataFrame, glm};
+    /// use ferrometrics::genmod::Family;
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let df = DataFrame::from_columns([
+    ///     ("y", Column::float([1.0, 2.0, 1.0, 3.0, 4.0, 3.0, 6.0, 8.0, 9.0, 13.0, 2.0, 5.0])),
+    ///     ("x", Column::float((0..12).map(|i| 0.2 * f64::from(i)))),
+    ///     ("g", Column::categorical(["a", "b"].repeat(6))),
+    /// ])?;
+    /// // Python: smf.glm("y ~ C(g) * x", df, family=sm.families.Poisson()).fit().wald_test_terms()
+    /// let res = glm("y ~ C(g) * x", &df, Family::Poisson)?.fit()?;
+    /// let wt = res.wald_test_terms()?;
+    /// let names: Vec<&str> = wt.table.iter().map(|r| r.name.as_str()).collect();
+    /// assert_eq!(names, ["Intercept", "C(g)", "x", "C(g):x"]);
+    /// assert!((wt.table[2].statistic - 3.460_150_147).abs() < 1e-6);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn wald_test_terms(&self) -> Result<WaldTestTermsResults> {
+        self.wald_test_terms_with(&WaldTestTermsOptions::new())
+    }
+
+    /// [`wald_test_terms`](Self::wald_test_terms) with the options of statsmodels'
+    /// `wald_test_terms(skip_single, extra_constraints, combine_terms)`
+    /// ([`WaldTestTermsOptions`]). The table lists the terms (without the single-column
+    /// ones under `skip_single`), then one joint test per `combine_terms` string over every
+    /// term whose name contains it, then the `extra_constraints`. A `combine_terms` string
+    /// that matches no term, and an extra restriction matrix of the wrong width, are `Err`.
+    pub fn wald_test_terms_with(
+        &self,
+        opts: &WaldTestTermsOptions,
+    ) -> Result<WaldTestTermsResults> {
+        contrast::wald_test_terms(
+            &self.inference(),
+            self.design_info.as_ref(),
+            &self.exog_names,
+            opts,
+        )
+    }
+
+    /// t tests of all pairwise differences between the levels of a categorical term, with
+    /// p-values corrected for multiple testing, like statsmodels'
+    /// `res.t_test_pairwise(term_name)` (`method="hs"`, `alpha=0.05`). See
+    /// [`t_test_pairwise_with`](Self::t_test_pairwise_with).
+    ///
+    /// The differences are built from the contrast matrix of the factor in the design, so
+    /// every coding (`Treatment`, `Treatment('b')`, `Sum`, ..., or all levels without an
+    /// intercept) gives the differences between the level effects. The term must be one
+    /// categorical factor of [`design_info`](Self::design_info): a name that is not a term,
+    /// an interaction, a numeric term and results without a formula design are `Err`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::formula::{Column, DataFrame, glm};
+    /// use ferrometrics::genmod::Family;
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let df = DataFrame::from_columns([
+    ///     ("y", Column::float([1.0, 2.0, 1.0, 3.0, 4.0, 3.0, 6.0, 8.0, 9.0, 13.0, 2.0, 5.0])),
+    ///     ("x", Column::float((0..12).map(|i| 0.2 * f64::from(i)))),
+    ///     ("g", Column::categorical(["a", "b", "c"].repeat(4))),
+    /// ])?;
+    /// // Python: smf.glm("y ~ C(g) + x", df, family=sm.families.Poisson()).fit().t_test_pairwise("C(g)")
+    /// let res = glm("y ~ C(g) + x", &df, Family::Poisson)?.fit()?;
+    /// let pw = res.t_test_pairwise("C(g)")?;
+    /// assert_eq!(pw.contrast_labels, ["b-a", "c-a", "c-b"]);
+    /// // The difference c-b is the difference of the two coefficients.
+    /// assert!((pw.result_frame[2].coef - (res.params[2] - res.params[1])).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn t_test_pairwise(&self, term_name: &str) -> Result<MultiCompResult> {
+        self.t_test_pairwise_with(term_name, &TTestPairwiseOptions::new())
+    }
+
+    /// [`t_test_pairwise`](Self::t_test_pairwise) with the options of statsmodels'
+    /// `t_test_pairwise(term_name, method, alpha, factor_labels)`
+    /// ([`TTestPairwiseOptions`]): a list of corrections, the level of their reject
+    /// decisions and labels for the levels. The confidence interval is always 95%, as in
+    /// statsmodels. An `alpha` outside (0, 1) and `factor_labels` of the wrong length are
+    /// `Err`.
+    pub fn t_test_pairwise_with(
+        &self,
+        term_name: &str,
+        opts: &TTestPairwiseOptions,
+    ) -> Result<MultiCompResult> {
+        contrast::t_test_pairwise(
+            &self.inference(),
+            self.design_info.as_ref(),
+            &self.exog_names,
+            term_name,
+            opts,
+        )
     }
 
     /// z-tests of linear restrictions `r_matrix * params = q`, one per row, like

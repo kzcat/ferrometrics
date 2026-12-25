@@ -77,6 +77,11 @@
 //! # }
 //! ```
 //!
+//! The results of [`ols`], [`wls`], [`glm`], [`logit`] and [`probit`] keep the design too, in
+//! their `design_info` field (patsy's `model.data.design_info`): [`DesignInfo::term_names`] and
+//! [`DesignInfo::term_name_slices`] give the terms of the formula and their columns, which
+//! `wald_test_terms` and `t_test_pairwise` of the results use.
+//!
 //! # Polars data frames (feature `polars`)
 //!
 //! With the cargo feature enabled, a `polars::prelude::DataFrame` can be passed
@@ -218,7 +223,9 @@ fn two_sided<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<DesignMa
 /// ```
 pub fn ols<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Ols> {
     let d = two_sided(formula, data)?;
-    Ols::new(d.y, d.x)?.with_names(d.y_name, d.x_names)
+    Ok(Ols::new(d.y, d.x)?
+        .with_names(d.y_name, d.x_names)?
+        .with_design_info(d.x_design_info))
 }
 
 /// Weighted least squares from a formula, like
@@ -260,7 +267,9 @@ pub fn wls<D: DataSource + ?Sized>(formula: &str, data: &D, weights: &[f64]) -> 
         return Err(Error::Formula("the weights were not evaluated".into()));
     };
     let w = DVector::from_vec(w);
-    Wls::new(DVector::from_vec(y), b.x, w)?.with_names(y_name, b.names)
+    Ok(Wls::new(DVector::from_vec(y), b.x, w)?
+        .with_names(y_name, b.names)?
+        .with_design_info(b.info))
 }
 
 /// Generalized linear model from a formula, like `statsmodels.formula.api.glm`.
@@ -287,7 +296,9 @@ pub fn wls<D: DataSource + ?Sized>(formula: &str, data: &D, weights: &[f64]) -> 
 /// ```
 pub fn glm<D: DataSource + ?Sized>(formula: &str, data: &D, family: Family) -> Result<Glm> {
     let d = two_sided(formula, data)?;
-    Glm::new(d.y, d.x, family)?.with_names(d.y_name, d.x_names)
+    Ok(Glm::new(d.y, d.x, family)?
+        .with_names(d.y_name, d.x_names)?
+        .with_design_info(d.x_design_info))
 }
 
 /// Extra per-row inputs of a GLM formula, aligned with the rows of the data.
@@ -418,7 +429,9 @@ pub fn glm_with<D: DataSource + ?Sized>(
             "the formula has no left-hand side ('y ~ ...')".into(),
         ));
     };
-    let mut model = Glm::new(DVector::from_vec(y), b.x, family)?.with_names(y_name, b.names)?;
+    let mut model = Glm::new(DVector::from_vec(y), b.x, family)?
+        .with_names(y_name, b.names)?
+        .with_design_info(b.info);
     if let Some(off) = b.extra.into_iter().next() {
         model = model.offset(DVector::from_vec(off))?;
     }
@@ -448,7 +461,9 @@ pub fn glm_with<D: DataSource + ?Sized>(
 /// ```
 pub fn logit<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Logit> {
     let d = two_sided(formula, data)?;
-    Logit::new(d.y, d.x)?.with_names(d.y_name, d.x_names)
+    Ok(Logit::new(d.y, d.x)?
+        .with_names(d.y_name, d.x_names)?
+        .with_design_info(d.x_design_info))
 }
 
 /// Probit model from a formula, like `statsmodels.formula.api.probit`.
@@ -472,5 +487,7 @@ pub fn logit<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Logit> {
 /// ```
 pub fn probit<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Probit> {
     let d = two_sided(formula, data)?;
-    Probit::new(d.y, d.x)?.with_names(d.y_name, d.x_names)
+    Ok(Probit::new(d.y, d.x)?
+        .with_names(d.y_name, d.x_names)?
+        .with_design_info(d.x_design_info))
 }
