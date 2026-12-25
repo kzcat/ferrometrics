@@ -295,6 +295,19 @@ const E2E_LLF: f64 = 2e-2;
 const SCORE_REL_ERR: f64 = 2e-8;
 /// Against the tight fit: see `llf_gap_tight` in `ss_h`.
 const E2E_TIGHT: f64 = E2E_LLF;
+/// Near the stationarity or invertibility boundary (`e2e_boundary`) our fit may be below
+/// statsmodels' default fit by this much (relative) before the case fails: a bound on
+/// catastrophic gaps only, since local optimizers end at different points there.
+///
+/// Measured on the CI inputs of seeds 20261221, 20261224 and 20261225 (arima and sarimax,
+/// 2,400 cases): of the 467 boundary fits that are not gray, the largest gap is 7.7e-10 (seed
+/// 20261221, sarimax index 38). Gray boundary cases, where statsmodels' numbers are not a
+/// reference, reach 117 (statsmodels' llf is 0.0 at a point it cannot initialize). The largest
+/// boundary gap on record is 3.4e-2 (seed 20261219, arima index 311, before the line search of
+/// scipy was ported; findings (d)), so the bound is three times that. The fit this catches is
+/// seed 20261225, arima index 213 (issue #104): llf -103146 against statsmodels' 482.74, a gap
+/// of 214.
+const E2E_BOUNDARY_LLF: f64 = 0.1;
 
 fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
     let x = c.vec("x");
@@ -508,7 +521,7 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
     // them differ while the likelihood agrees.
     // Near the stationarity or invertibility boundary (`e2e_boundary`, see E2E_BOUNDARY in
     // tools/differential/models/tsa.py) local optimizers end at different points, so the gap is
-    // reported in the note but not compared.
+    // only compared against the loose E2E_BOUNDARY_LLF, which catches a fit that ran away.
     // Only the inputs in tests/differential/regressions set this: they check the strict layer,
     // and our own fit of a long seasonal model takes half a minute in a debug build.
     if c.meta_bool("skip_end_to_end") {
@@ -521,6 +534,13 @@ fn ss_h(c: &Case) -> Result<Out, Error> {
         if !c.meta_bool("sm_tight_inconsistent") {
             o.push_abs("llf_gap_tight", [gap(c.f64("sm_best_llf"))], 0.0, E2E_TIGHT);
         }
+    } else {
+        o.push_abs(
+            "llf_gap",
+            [gap(c.f64("sm_default_llf"))],
+            0.0,
+            E2E_BOUNDARY_LLF,
+        );
     }
     o.notes.push(format!(
         "rust fit llf {} converged {}; statsmodels default llf {} tight llf {}",

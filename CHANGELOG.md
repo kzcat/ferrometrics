@@ -22,6 +22,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::fit` / `Arima::fit`: the complex-step objective of the fit did not notice a
+  breakdown of the Kalman filter. Where the conventional filter gives a negative forecast error
+  variance (near a double AR unit root, where the doubling solution of the stationary
+  initialization is far too small), the real log-likelihood is `NaN` and the filter falls back
+  to double-double arithmetic, but the complex logarithm of a negative number is finite, so the
+  objective returned a finite, meaningless value, which can be huge. The line search took such
+  a point: on seed 20261225, arima index 213 of the differential harness the fit ended at llf
+  -103146 (statsmodels: 482.74) with a trend coefficient of -3.62. A forecast error variance
+  that is not positive now counts as a breakdown in complex arithmetic too, so the objective
+  falls back to the double-double filter (or reports a non-finite likelihood, from which the
+  line search steps back); that fit now ends at llf 502.57. `loglike` and `loglikeobs` are
+  unchanged; the complex-step scores of the OPG standard errors (`score_obs`) take the same
+  fallback (#104).
 - `stats::proportion::proportion_confint` with `beta` and `jeffreys`: a limit close to 0 for a
   `nobs` of 1e9 or more lost digits (a relative error of `1e-16 / limit`: 4e-7 at 2.5e-10, 5e-6
   at 1e-11) because the upper tail was computed from `1 - limit` rounded to a double. The

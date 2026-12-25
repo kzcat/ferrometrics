@@ -1323,10 +1323,7 @@ impl Sarimax {
     ) -> Result<FilterOutput<T>> {
         let ssm = self.ssm(params, &[])?;
         let out = kalman_filter(&ssm, &self.endog, steady_state);
-        let finite = |v: &T| v.re().is_finite() && v.im().is_finite();
-        let broken =
-            !self.finish_llf(&out).0.iter().all(finite) || !out.forecast.iter().all(finite);
-        if !broken || ssm.p0_wide.is_some() {
+        if !self.filter_broken(&out) || ssm.p0_wide.is_some() {
             return Ok(out);
         }
         let wide = self.ssm_init(params, &[], true)?;
@@ -1335,6 +1332,31 @@ impl Sarimax {
         } else {
             out
         })
+    }
+
+    /// Whether the filter broke down: a log-likelihood term after the burn-in or a
+    /// prediction is not finite, or a forecast error variance of an observed period after
+    /// the burn-in is not positive.
+    ///
+    /// The last test is what catches a breakdown of the complex-step objective of the fit:
+    /// in real arithmetic a negative variance makes its log-likelihood term `NaN`, but the
+    /// complex logarithm of a negative number is finite (`ln|F| + i pi`), so the term is a
+    /// finite, meaningless number, and a large one when `v^2 / F` is negative. Issue #104
+    /// (seed 20261225, arima index 213): at a trial point of the line search 2e-11 from a
+    /// double AR unit root, the doubling solution of the initialization was 1e4 times too
+    /// small, the real filter broke down (and fell back to double-double arithmetic: llf
+    /// -103146.46, as a 100-digit filter gives), but the complex one returned llf +1195043,
+    /// and the fit moved there.
+    fn filter_broken<T: Scalar>(&self, out: &FilterOutput<T>) -> bool {
+        let finite = |v: &T| v.re().is_finite() && v.im().is_finite();
+        let burn = self.loglikelihood_burn().min(out.forecast_error_cov.len());
+        let negative_variance = (burn..out.forecast_error_cov.len()).any(|t| {
+            let f = out.forecast_error_cov[t].re();
+            !out.forecast_error[t].re().is_nan() && (f.is_nan() || f <= 0.0)
+        });
+        negative_variance
+            || !self.finish_llf(out).0.iter().all(finite)
+            || !out.forecast.iter().all(finite)
     }
 
     /// Per-observation log-likelihood and the scale, from filter output with
@@ -1420,8 +1442,14 @@ impl Sarimax {
 
     /// Log-likelihood without the steady-state shortcut, used as the
     /// optimization objective (smooth in the parameters).
+    ///
+    /// Errors where the filter broke down ([`Sarimax::filter_broken`]) and the
+    /// double-double fallback could not run, as [`Sarimax::loglike`] does at a real point.
     fn loglike_complex(&self, params: &[Complex64]) -> Result<Complex64> {
         let out = self.filter_with_fallback(params, false)?;
+        if self.filter_broken(&out) {
+            return Err(non_finite_llf());
+        }
         Ok(self
             .finish_llf(&out)
             .0
@@ -1862,6 +1890,60 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ARIMA (2,0,2) with trend "t" at a trial point of the line search of the fit of seed
+    /// 20261225, arima index 213 (issue #104), 2e-11 from a double AR unit root. The doubling
+    /// solution of the initialization is 1e4 times too small there (largest variance 33 where
+    /// the exact one is 3.2e5, 5e10 times `sigma2`), so the conventional filter gives a
+    /// negative forecast error variance. In real arithmetic that makes the log-likelihood `NaN`
+    /// and the filter falls back to double-double arithmetic, but the complex-step objective of
+    /// the fit took the complex logarithm of the negative variance, which is finite, and
+    /// returned +1195043; the optimizer moved there. Reference: the 100-digit filter of
+    /// `tools/differential/kalman_mpref.py` with the observation intercept `fl(t * beta)`
+    /// subtracted in 100 digits, -103146.473595164 (with or without the steady-state shortcut).
+    #[test]
+    #[allow(clippy::excessive_precision)]
+    fn complex_objective_falls_back_where_the_variance_turns_negative() {
+        let path = format!(
+            "{}/tests/fixtures/tsa_diff_arima_double_unit_root.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        // The series parsed with `str::parse`: serde_json without `float_roundtrip` can round a
+        // decimal to a neighbouring double (tests/parity_tsa_diff_arima_double_unit_root.rs).
+        let text = std::fs::read_to_string(path).unwrap();
+        let start = text.find("\"x\": [").unwrap() + "\"x\": [".len();
+        let end = start + text[start..].find(']').unwrap();
+        let x: Vec<f64> = text[start..end]
+            .split(',')
+            .map(|v| v.trim().parse().unwrap())
+            .collect();
+        assert_eq!(x.len(), 94);
+        // `Arima`'s model: the trend is a regressor.
+        let m = Sarimax::build(&x, (2, 0, 2), (0, 0, 0, 0), Trend::N, Trend::T).unwrap();
+        let p = [
+            -3.6247336573157733,
+            1.9999999997662687,
+            -0.9999999999624208,
+            -4.204104534144548e-5,
+            -0.9999579589298784,
+            6.095677459262764e-6,
+        ];
+        // `loglike` rejects these parameters (its stationarity check); `fit` reaches them.
+        let real: f64 = m.finish_llf(&m.filter_generic(&p).unwrap()).0.iter().sum();
+        let (f, g) = objective_and_gradient(&m, &p);
+        assert!(g.iter().all(|v| v.is_finite()));
+        let err = ((f - real) / real).abs();
+        assert!(
+            err < 1e-12,
+            "objective {f} against loglike {real} ({err:e})"
+        );
+        // Measured: 1.05e-7 (relative); the double-double filter's error 2e-11 from a double
+        // root (findings (o) measured 3.9e-11 at 3e-11, with the double-double solve of the
+        // initialization as the limit).
+        let reference = -103146.473595164108;
+        let err = ((f - reference) / reference).abs();
+        assert!(err < 1e-6, "objective {f} against {reference} ({err:e})");
     }
 
     /// ARMA(2, 1) at the end point of the fit of seed 20261224, sarimax index 46: the AR
