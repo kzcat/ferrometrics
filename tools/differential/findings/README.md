@@ -997,7 +997,8 @@ in ferrometrics and 1.0008e15 in statsmodels. Every other field agrees, `llf` an
   pass the screen but fail to measure; 676 of the 1,046 reach the comparison of the fields, and 674
   of those are gray already (diverging or chaotic IRLS paths), two are not (seed 401 index 132, within the tolerance without any allowance, and
   seed 412 index 253 above). Before the change the two non-gray ones were: 1 failure (412/253);
-  after: none. The only other failures of the 16,000 cases (406/879, 407/383, 409/595) do not
+  after: none. A full local run of glm seed 7707 (1,000 cases, index 79 included): 759 pass,
+  241 gray, no failure. The only other failures of the 16,000 cases (406/879, 407/383, 409/595) do not
   involve `fittedvalues`, are the same on main, and are not changed by this rule.
 * Other fields built from `mu` at such a row (`pearson_chi2`, `deviance`, `llf`) agree to the
   usual tolerance in seed 7707 index 79 (the report lists no other field).
