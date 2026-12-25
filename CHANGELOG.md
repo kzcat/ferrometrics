@@ -8,6 +8,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wald_test_terms` (and `wald_test_terms_with`) and `t_test_pairwise` (and
+  `t_test_pairwise_with`) on `RegressionResults`, `GlmResults` and `BinaryResults`, as
+  statsmodels' `LikelihoodModelResults` has them (#77). `wald_test_terms` runs one Wald test per
+  term of the formula (all columns of a categorical factor or an interaction together), with
+  `skip_single`, `combine_terms` and `extra_constraints` (`WaldTestTermsOptions`), and returns a
+  table of rows with `statistic`, `pvalue`, `df_constraint` and `df_denom`
+  (`WaldTestTermsResults`); without a formula design every parameter is its own term, as in
+  statsmodels. `t_test_pairwise` tests all pairwise differences between the levels of a
+  categorical term from the contrast matrix of its coding, with every `multipletests` correction,
+  `alpha` and `factor_labels` (`TTestPairwiseOptions`), and returns statsmodels'
+  `MultiCompResult` with a `result_frame` of rows (effect, standard error, t or z, raw and
+  corrected p-values, reject flags, 95% interval). To get there, the models fitted by the
+  `formula` functions keep their design: the results have a new field `design_info`
+  (`Option<DesignInfo>`, patsy's `model.data.design_info`), and `DesignInfo` has `term_names`
+  and `term_name_slices`. The new field is on `#[non_exhaustive]` structs, so this is not a
+  breaking change.
 - `formula::build_design_matrices` (and `DesignInfo::build`) builds the design matrix of new
   observations from a fitted right-hand-side design, as patsy's `build_design_matrices` does.
   `dmatrix` returns the fitted design in the new field `DesignMatrix::design_info`, and
