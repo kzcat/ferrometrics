@@ -106,7 +106,7 @@ println!("{} {}", res.params, res.pvalues);
 
 | statsmodels | ferrometrics |
 |---|---|
-| `regression` | OLS, WLS, GLS; robust covariance HC0-HC3 and HAC; `summary()`; `t_test`, `f_test`, `wald_test` (matrix form, with `cov_p`, `invcov` and `df_constraints`; also on GLM, Logit and Probit results) |
+| `regression` | OLS, WLS, GLS; robust covariance HC0-HC3 and HAC; `summary()`; `t_test`, `f_test`, `wald_test` (matrix form, constraint strings such as `"x1 = x2, x3 = 0"`, dictionaries and lists as patsy parses them, dependent restriction rows; with `cov_p`, `invcov` and `df_constraints`; also on GLM, Logit and Probit results) |
 | `genmod` | GLM by IRLS: Gaussian, Binomial, Poisson, Gamma, InverseGaussian, NegativeBinomial, Tweedie; 13 links; offset, exposure, frequency and variance weights; scale options; HC/HAC covariance |
 | `discrete` | Logit, Probit (Newton), with perfect-separation flag; `t_test`, `f_test`, `wald_test` on the results |
 | `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF, `ttest_ind`, `ztest`, `multipletests` (Bonferroni, Sidak, Holm, Holm-Sidak, Simes-Hochberg, Hommel, FDR BH and BY, two-stage FDR BH and BKY (with `maxiter`), `fdr_gbs`), `proportion_confint` (normal, Agresti-Coull, Clopper-Pearson, Wilson, Jeffreys, `binom_test`), `proportions_ztest`, ANOVA types I-III (also robust) and nested-model comparison |

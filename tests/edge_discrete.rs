@@ -212,10 +212,11 @@ fn hypothesis_tests_reject_invalid_restrictions() {
             assert!(res.f_test(&ok, Some(&q)).is_err());
             assert!(res.wald_test(&ok, Some(&q), None).is_err());
         }
-        // Linearly dependent restrictions are an error for the joint tests (#76).
+        // Linearly dependent restrictions are accepted, with the rank as the number of
+        // restrictions (#76; tests/parity_stats_contrast_dependent.rs).
         let dup = rows(&[&[0.0, 1.0], &[0.0, 2.0]]);
-        assert!(res.f_test(&dup, None).is_err());
-        assert!(res.wald_test(&dup, None, None).is_err());
+        assert_eq!(res.f_test(&dup, None).unwrap().df_num, 1.0);
+        assert_eq!(res.wald_test(&dup, None, None).unwrap().df_num, 1.0);
         assert!(res.t_test(&dup, None, None).is_ok());
     }
 }
