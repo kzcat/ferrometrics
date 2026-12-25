@@ -927,3 +927,65 @@ fn hpfilter_never_returns_non_finite_values() {
         assert_finite("hpfilter big", &trend);
     }
 }
+
+/// Issue #89: the terms of the log-likelihood are finite but their sum overflows. statsmodels
+/// returns `-inf` (and `inf` information criteria); an `Ok` here must be finite.
+#[test]
+fn sarimax_rejects_an_overflowing_total_log_likelihood() {
+    // Each of the six terms is about -5e307, the sum is -3e308 < -f64::MAX.
+    let y = [1e154, -1e154, 1e154, -1e154, 1e154, -1e154];
+    let m = Sarimax::new(&y, (0, 0, 0), (0, 0, 0, 0), Trend::N).unwrap();
+    let obs = m.loglikeobs(&[1.0]).unwrap();
+    assert!(obs.iter().all(|v| v.is_finite() && *v < -1e307));
+    assert!(m.loglike(&[1.0]).is_err());
+    assert!(m.results_at(&[1.0]).is_err());
+    assert!(m.fit().is_err());
+    // The same through ARIMA, which wraps the model.
+    let a = Arima::new(&y, (0, 0, 0), (0, 0, 0, 0), Some(Trend::N)).unwrap();
+    assert!(a.model().loglike(&[1.0]).is_err());
+    assert!(a.results_at(&[1.0]).is_err());
+    assert!(a.fit().is_err());
+}
+
+/// Issue #89: `llf` is finite but `-2 llf + 2 k` overflows, so `aic`, `bic` and `hqic` would be
+/// infinite (`|llf|` above `f64::MAX / 2`).
+#[test]
+fn sarimax_rejects_overflowing_information_criteria() {
+    // Two terms of about -5e307: llf = -1e308 is finite, aic = 2e308 is not.
+    let y = [1e154, -1e154];
+    let m = Sarimax::new(&y, (0, 0, 0), (0, 0, 0, 0), Trend::N).unwrap();
+    let llf = m.loglike(&[1.0]).unwrap();
+    assert!(llf.is_finite() && llf.abs() > f64::MAX / 2.0);
+    assert!(m.results_at(&[1.0]).is_err());
+    let a = Arima::new(&y, (0, 0, 0), (0, 0, 0, 0), Some(Trend::N)).unwrap();
+    assert!(a.results_at(&[1.0]).is_err());
+}
+
+/// `fit_from` at a start where the search cannot move (the gradient overflows) ends at the start;
+/// its result must be checked like `results_at`.
+#[test]
+fn sarimax_fit_from_never_returns_infinite_criteria() {
+    for y in [
+        vec![1e154, -1e154],
+        vec![0.9e154, 0.9e154, -0.9e154, 0.9e154],
+    ] {
+        let m = Sarimax::new(&y, (0, 0, 0), (0, 0, 0, 0), Trend::N).unwrap();
+        // Finite llf of about -1e308 / -1.6e308 here.
+        assert!(m.loglike(&[1.0]).is_ok());
+        assert!(m.fit_from(&[1.0]).is_err());
+    }
+}
+
+/// A fit on data of a huge scale, whose likelihood is finite at the optimum, still succeeds
+/// with finite criteria (trial points of the search may overflow; they are stepped back from).
+#[test]
+fn sarimax_fit_on_huge_scale_data_stays_finite() {
+    let y: Vec<f64> = series(40).iter().map(|v| v * 1e150).collect();
+    for order in [(0, 0, 0), (1, 0, 0), (0, 0, 1)] {
+        let r = Sarimax::new(&y, order, (0, 0, 0, 0), Trend::C)
+            .unwrap()
+            .fit()
+            .unwrap_or_else(|e| panic!("{order:?}: {e}"));
+        assert!(r.llf.is_finite() && r.aic.is_finite() && r.bic.is_finite() && r.hqic.is_finite());
+    }
+}
