@@ -20,6 +20,18 @@ All notable changes to this project are documented here. The format follows
   rows with a missing value are dropped (`DesignMatrix::rows`). Works with Polars frames too
   (#90). Both new fields are on `#[non_exhaustive]` structs, so this is not a breaking change.
 
+### Changed
+
+- The SVD behind every regression (OLS, WLS, GLS, GLM, Logit/Probit, AutoReg, SARIMAX start
+  values, Wald tests) is much faster on large designs: OLS with n = 100,000 and p = 100 took
+  6.5 s and now takes well under a second (#20). A design with `n >= 2 p` and `n p^2 >= 1e6`
+  now uses a preconditioned Jacobi SVD: a cache-blocked QR finds the right singular vectors,
+  and block Jacobi steps on `X V` make the columns orthogonal. The singular values are still
+  the column norms of `X V`, computed from `X` itself, so exactly rank-deficient designs keep
+  singular values at rounding level and the rank decisions of statsmodels (QR noise of
+  `sqrt(n) * eps` never reaches them). Smaller designs use the same algorithm as before,
+  bit for bit.
+
 ### Fixed
 
 - `Sarimax` / `Arima`: the Kalman filter lost the forecast error variance when the stationary
