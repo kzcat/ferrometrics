@@ -27,6 +27,25 @@ with the singular values of an exactly rank-deficient matrix at rounding level o
 Tests: `tests/parity_regression_diff_linalg.rs` (fixtures `diff_wls_svd_accuracy`,
 `diff_ols_const_collinear`), both fail on the old code.
 
+Follow-up (#20, speed): Jacobi on the full `X` took 6.5 s for n = 100,000, p = 100. Designs with
+`n >= 2 p` and `n p^2 >= 1e6` now use preconditioned Jacobi: `V0` from the Jacobi SVD of the QR
+factor `R`, then block Jacobi steps on the Gram matrix of `W = X V0` (`src/linalg.rs`). Only `V`
+comes from the QR; the singular values are the column norms of `X V`, formed from `X`, so the QR's
+`sqrt(n) * eps` noise is rotated out of the zero columns instead of being reported (at n = 100,000
+the zero singular value of `[1, c]` from `R` alone is 6.7e-14 relative; after the first block step
+it is below 1e-25). Checks: the rank under both cut-offs (`1e-15 * smax` and `smax * p * eps`)
+equals the old kernel's and the exact rank on 73 exactly rank-deficient designs from n = 7 to
+100,000 (`linalg::tests::rank_survey`; constant pairs, dummy traps with up to 30 levels,
+duplicated columns among up to 40, exact integer combinations, scaled duplicates), with the
+smallest relative singular value at most 4.4e-17 (old kernel: 1.2e-16); on ill-conditioned full
+rank designs (condition up to 3e19) both kernels are within 1e-6 of a 60-digit mpmath solution,
+neither consistently closer; and a local differential run of seed 11 (ols, wls, gls, glm, logit,
+probit, vif, anova, het_white, het_breuschpagan, autoreg, adfuller, constraint, formula; 5,600
+cases) with the preconditioned path forced for every tall design gives the same summary as the old
+kernel (two gls cases swap places in the gray list, no failure). Smaller designs keep the old
+kernel bit for bit: with the preconditioned path forced, the HAC variance of the regression case
+seed 311 index 617 (exactly 0, (k)) rounds to a negative number and the case fails.
+
 ### 2. Robust F test of a rank-deficient design returned garbage
 
 `RegressionResults::robust_f_test` inverted the covariance of the slopes with `try_inverse`.
