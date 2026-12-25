@@ -589,13 +589,16 @@ fn layout(desc: &ModelDesc, is_numeric: &dyn Fn(usize) -> bool) -> Result<Layout
     Ok((subterms, term_ranges))
 }
 
+/// The names and columns of a design, and the number of columns of each subterm.
+type Assembled = (Vec<String>, Vec<Vec<f64>>, Vec<usize>);
+
 /// Names and columns of the design for the kept `rows`, from the values of the factors.
 fn assemble(
     factors: &[Option<FactorInfo>],
     subterms: &[Vec<Block>],
     data: &[Option<Data>],
     rows: &[usize],
-) -> Result<(Vec<String>, Vec<Vec<f64>>, Vec<usize>)> {
+) -> Result<Assembled> {
     let nk = rows.len();
     let mut widths = Vec::with_capacity(subterms.len());
     let mut names = Vec::new();
