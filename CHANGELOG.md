@@ -38,6 +38,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::fit` / `Arima::fit`: the complex-step objective of the fit did not notice a
+  breakdown of the Kalman filter. Where the conventional filter gives a negative forecast error
+  variance (near a double AR unit root, where the doubling solution of the stationary
+  initialization is far too small), the real log-likelihood is `NaN` and the filter falls back
+  to double-double arithmetic, but the complex logarithm of a negative number is finite, so the
+  objective returned a finite, meaningless value, which can be huge. The line search took such
+  a point: on seed 20261225, arima index 213 of the differential harness the fit ended at llf
+  -103146 (statsmodels: 482.74) with a trend coefficient of -3.62. A forecast error variance
+  that is not positive now counts as a breakdown in complex arithmetic too, so the objective
+  falls back to the double-double filter (or reports a non-finite likelihood, from which the
+  line search steps back); that fit now ends at llf 502.57. `loglike` and `loglikeobs` are
+  unchanged; the complex-step scores of the OPG standard errors (`score_obs`) take the same
+  fallback (#104).
+- `stats::proportion::proportion_confint` with `beta` and `jeffreys`: a limit close to 0 for a
+  `nobs` of 1e9 or more lost digits (a relative error of `1e-16 / limit`: 4e-7 at 2.5e-10, 5e-6
+  at 1e-11) because the upper tail was computed from `1 - limit` rounded to a double. The
+  continued fraction of the tail now carries the digits of `1 - limit` in double-double
+  arithmetic where a double has lost them (`x < 0.25` and the tail much smaller than the
+  density), and a quantile target within 1e-4 of 1 (`jeffreys` with `alpha` below 2e-4) is
+  solved on the complementary tail. For `nobs` of 1e9 to 1e12 and counts of 0 to 5 the limits
+  are within 1.1e-14 of mpmath at 100 digits and within 9.2e-9 of statsmodels, whose scipy
+  quantile is itself off by up to 9e-9 for the `beta` upper limit at `nobs` 1e9. The same
+  change makes the binomial `cdf` in the deep tail exact (#70).
 - `Sarimax` / `Arima`: the Kalman filter lost the forecast error variance when the stationary
   initial covariance is huge relative to `sigma2` (a root of the AR polynomial within about 1e-9
   of the unit circle, or a nearly defective transition matrix as in #79): the covariance update

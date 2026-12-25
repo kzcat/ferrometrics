@@ -534,7 +534,8 @@ STATIONARY_ILL_CONDITIONED = 1e-4
 # Estimates this close to the stationarity or invertibility boundary sit on a
 # likelihood boundary or ridge, where local optimizers from the same start end at
 # different points (seed 20261219, arima index 311: MA root 1.0029, statsmodels
-# llf -99.01, ferrometrics -102.36). The end-to-end fit is not compared there;
+# llf -99.01, ferrometrics -102.36). The end-to-end fit is compared there only against
+# the loose E2E_BOUNDARY_LLF of tests/differential/tsa.rs (a fit that ran away, #104);
 # tools/differential/findings/README.md (d) tracks it.
 E2E_BOUNDARY = 1e-2
 
@@ -633,10 +634,11 @@ def build_sarimax(rng, index, cls):
         names = holder["names"]
         sigma2 = float(holder["params"][names.index("sigma2")]) if "sigma2" in names else 1.0
         if integ > 0 and sigma2 < 1e-3:
-            # approximate diffuse prior: variance 1e6 against an innovation variance this small
-            # costs eps * 1e6 / sigma2 > 1e-7 of relative accuracy in the first filter steps, in any
-            # float64 implementation (see DIFFUSE_OBS_ABS in tests/parity_tsa_arima.rs)
-            meta["gray"] = True
+            # Not gray any more (issue #98): the approximate diffuse prior (variance 1e6) against an
+            # innovation variance this small costs eps * 1e6 / sigma2 > 1e-7 of relative accuracy in
+            # the first filter steps, in any float64 implementation, but `diffuse_init_error` below
+            # measures exactly that per case and the harness compares no tighter than ten times it
+            # (findings (n)). The key stays as a note for the report.
             meta["diffuse_ill_conditioned"] = True
         meta["opg_corr_cond"] = holder["opg_corr_cond"]
         spread, why = holder["opg_step_spread"]

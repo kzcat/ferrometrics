@@ -89,7 +89,10 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
   -747; the true maximum, -215.4, is what ferrometrics returns).
 * ARIMA/SARIMAX: with an integrated model and an innovation variance below 1e-3 the approximate
   diffuse prior (variance 1e6) costs `eps * 1e6 / sigma2` relative accuracy in the first filter
-  steps in any float64 implementation; non-converged statsmodels fits are gray.
+  steps in any float64 implementation. These cases used to be gray (`diffuse_ill_conditioned`);
+  since issue #98 they are compared, against a tolerance of ten times the generator's own
+  measurement of that loss (`diffuse_init_error`, section (n)), and the meta key stays as a note.
+  Non-converged statsmodels fits are gray.
 * Documented rejections the generator marks as `divergence` or `err_ok`: constant series in
   acf/pacf/kpss/Ljung-Box/AutoReg, `durbin_watson` with fewer than 2 residuals, `ztest` with a
   `ddof` that leaves no degrees of freedom, `adfuller` with a perfect fit, GLM response outside the
@@ -175,6 +178,54 @@ remaining gaps are either gray or a different local maximum of a multimodal like
 index 371, and `E2E_LLF` stays 2e-2. The fit that runs away to a degenerate point (seed 20261225
 arima index 213: `Err`, or with the double-double filter of #94 a non-converged fit at llf -103146
 against statsmodels' 482.74) is [issue #104](https://github.com/kzcat/ferrometrics/issues/104).
+
+Issue #104, measured (2026-12-25). ARIMA (2,0,2) with `trend="t"`, n = 94, on a constant plus
+noise. The start parameters (identical in both libraries) already have a double AR root 3.7e-4
+outside the unit circle. Our L-BFGS path follows statsmodels' L-BFGS-B iterates (read with
+`fit(method_kwargs={"callback": ...})`) closely up to iteration 34, where statsmodels stops with
+`converged` false at llf 482.735 and ours is at 482.738; ours continues (tighter stopping rules) and the
+likelihood keeps rising towards the boundary: 485.37 at iteration 80, 495.74 at iteration 107
+(AR root 1.3e-7 from the circle). A 100-digit Kalman filter (`kalman_mpref.py`, with the
+observation intercept `fl(t * beta)` subtracted in 100 digits, without the steady-state shortcut)
+agrees with our objective along that path to 3e-7 (relative) or better, so the rise is real: on this series
+the likelihood has no interior maximum near statsmodels' point. The defect was one trial point of
+the line search at iteration 108, 2e-11 from a double unit root (largest initial variance 5.3e10
+times `sigma2`). The doubling solution of the initialization is 1e4 times too small there, the
+conventional filter gives a negative forecast error variance, and in real arithmetic the
+log-likelihood is `NaN`, so `filter_with_fallback` reruns it in double-double arithmetic (llf
+-103146.463; 100-digit reference -103146.474). The complex-step objective of the fit takes the
+complex logarithm of the negative variance instead, which is finite (`ln|F| + i pi`): it returned
+llf +1195043, the line search accepted that point as a huge decrease of the objective, and the fit
+was stuck there. A forecast error variance that is not positive now counts as a breakdown in any
+arithmetic (`Sarimax::filter_broken`), which changes nothing in real arithmetic, where such a
+variance already made a term `NaN`. The fit now ends at llf 502.57 (not converged; AR and MA
+factors both near `(1 - L)^2`, trend 2e-5), above both of statsmodels' fits, pinned in
+`tests/parity_tsa_diff_arima_double_unit_root.rs`. (At that end point `results_at`, with the
+steady-state shortcut, gives 502.5655 and the 100-digit filter without it 502.5720, 1.3e-5 apart,
+with the initial variance 9.6e5 times `sigma2`; not investigated further; statsmodels' `loglike`
+returns 0.0 there.) No retry from other starts was needed.
+
+On the CI inputs of seeds 20261221, 20261224 and 20261225 (arima and sarimax, 2,400 cases, 2,296
+of them fitted), the change moves 8 fits, and the strict layer (llf and bse at statsmodels'
+parameters) is identical in every case. All 8 are `e2e_boundary` or gray: 20261225 arima 213
+(-103146 to 502.57), 20261221 arima 178 (926.11 to 1125.49) and sarimax 158 (-376.14 to -52.50),
+20261224 arima 198 (-286.21 to -283.76), sarimax 369 (27.73 to 29.62) and 46 (-200.82 to
+-199.41), and two at rounding level (20261221 sarimax 256: -1.7e-10 relative, the largest loss;
+20261225 arima 352: +3e-12). No fit that succeeded fails now, and the harness reports the same
+cases as before (arima 352 and sarimax 383 of 20261221, sarimax 259 of 20261224, all unrelated).
+
+The end-to-end layer of `e2e_boundary` cases is now compared against a loose bound,
+`E2E_BOUNDARY_LLF = 0.1` in `tests/differential/tsa.rs`: a fit below statsmodels' default fit by
+more than 10% (relative) fails. On the same 2,400 cases, the largest gap of the 467 boundary fits
+that are not gray is 7.7e-10 (seed 20261221, sarimax index 38). The largest boundary gap on record
+is 3.4e-2 (seed 20261219, arima index 311, before the line search of scipy was ported), a third of
+the bound. Three gray boundary cases exceed it and are reported as gray (non-failing): 20261224
+arima 331 (a gap of 117; statsmodels' llf is 0.0 at a point it cannot initialize), 20261221
+sarimax 87 (2.4, the case of (m)) and 20261224 arima 63 (1.37: ours -978.16, statsmodels -413.52
+from a fit that did not converge, with `stationary_init_error` 1.0, so its llf is not a
+reference). Only the last had no gray field before. Without the fix, the bound fails 20261225 arima
+213 (a gap of 214) and no other case; with it, the harness reports the same failures as without the
+bound.
 
 ## (e) Found in the 0.1.1 review
 
@@ -741,7 +792,7 @@ between the filters before the combination):
   with: seed 20261220 1 and 0, 20261221 11 and 0, 20261222 11 and 0, 20261223 5 and 0, 20261224 9
   and 0; 37 and 0 in all. Of the 37, 36 are integrated models of the `diffuse_ill_conditioned`
   gray rule (103 such cases in the five seeds, all measured, none failed), so the measurement
-  covers what that rule hides; the rule itself stays as it is. 1 is index 259. Cases that stay gray
+  covers what that rule hid; the rule was removed afterwards (issue #98, below). 1 is index 259. Cases that stay gray
   for other reasons showed 50 mismatches without the measurements and 3 with them. A full local
   run on the CI inputs of seed 20261224 (all 28 models, the new meta added to arima and sarimax):
   no failure.
@@ -771,6 +822,40 @@ between the filters before the combination):
 `tests/differential/regressions/sarimax.jsonl` keeps the CI line of index 259 with the new meta
 (`skip_end_to_end`, `source`); `differential_regressions` now expects 2 sarimax cases and fails
 without the rule (1 mismatch).
+
+### The `diffuse_ill_conditioned` gray rule is removed (issue #98)
+
+The generator no longer sets `meta.gray` for an integrated model with `sigma2 < 1e-3`; the key
+`diffuse_ill_conditioned` stays in the meta as a note. Those cases are compared on every field:
+the strict layer with the tolerance of ten times `diffuse_init_error` (and the matching residual
+and forecast floors), `bse` with its own rules, and the end-to-end layer. An integrated model with
+`sigma2 < 1e-3` always has approximate diffuse states and a scale that is not concentrated, so it
+is always inside the measured range (`sigma2 <= 3e-3`).
+
+Check: the whole harness (all 28 models, 400 cases each) on GitHub, one run of the branch per seed,
+nothing gray for this reason and no mismatch:
+
+| seed | arima: pass / mismatch / gray | sarimax: pass / mismatch / gray | all other models |
+|---|---|---|---|
+| 20261220 | 400 / 0 / 0 | 398 / 0 / 2 | no failure |
+| 20261221 | 400 / 0 / 0 | 399 / 0 / 1 | no failure |
+| 20261222 | 400 / 0 / 0 | 400 / 0 / 0 | no failure |
+| 20261223 | 400 / 0 / 0 | 400 / 0 / 0 | no failure |
+| 20261224 | 399 / 0 / 1 | 400 / 0 / 0 | no failure |
+| 20261225 | 399 / 0 / 1 | 399 / 0 / 1 | no failure |
+
+All six runs ended `success` (mismatches 0, panics 0 in every model). The six gray arima and sarimax
+cases are gray for other reasons: statsmodels' own fit did not converge (`sm_converged` false:
+sarimax 76 and 190 of seed 20261220, sarimax 87 of 20261221, sarimax 70 of 20261225) or the draw
+is near the stationarity boundary (`e2e_boundary`: arima 331 of 20261224, arima 133 of 20261225).
+Only sarimax 76 is integrated; regenerated, its meta has no `diffuse_ill_conditioned` (its
+`sigma2` is not below 1e-3) and `diffuse_init_error` is not measured.
+Seeds 20261220 to 20261224 are the five of the validation above, where the 103 cases of the old
+rule passed the strict layer; this run adds `bse` and the end-to-end layer for them, and a sixth
+seed. A run that passes reports only its gray cases, so the number of cases that the rule used to
+hide is not in these artifacts (103 in the five seeds, from (b) above, not counted for 20261225).
+Where a measurement fails (`diffuse_init_error_failed`), the comparison is as strict as it was
+for any other case, and the case would show as a mismatch; none did.
 
 ## (o) The Kalman filter at a huge stationary initial covariance: double-double above 1e9 sigma2
 
