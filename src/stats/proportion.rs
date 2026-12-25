@@ -69,12 +69,14 @@ fn check_counts(count: f64, nobs: f64) -> Result<()> {
 /// # Precision
 ///
 /// `normal`, `agresti_coull` and `wilson` are closed forms and agree with statsmodels to about
-/// 1e-13. `beta` and `jeffreys` (beta quantiles) and `binom_test` (a root finder with the
-/// tolerances of scipy) agree to 5e-10 or better for `nobs` up to 2.5e7. A limit that is
-/// close to 0 for a very large `nobs` (an upper limit of about 1e-9 for a count of 0 to a few
-/// at `nobs` of 1e9 or more) has a relative error of about `1e-16 / limit` in `beta` and
-/// `jeffreys`, because the tail is computed from `1 - limit`, which is rounded to a double (4e-7
-/// at a limit of 2.5e-10). `binom_test` limits below 1e-4 are only determined to `brentq`'s
+/// 1e-13. `beta` and `jeffreys` (beta quantiles) agree with statsmodels to 5e-10 or better in the
+/// fixtures, and to 1e-14 where scipy is exact. scipy is not: its `beta.isf` is off by up to 9e-9
+/// for the `beta` upper limit at `nobs` of 1e9 and a count of 1 to 5, where ferrometrics is within
+/// 1e-14 of mpmath at 100 digits. `binom_test` (a root finder with the tolerances of scipy) agrees
+/// to 5e-10 or better for `nobs` up to 2.5e7. A limit close to 0 for a very large `nobs` (an
+/// upper limit of 1e-12 to 1e-8 at `nobs` of 1e9 to 1e12) is computed in double-double
+/// arithmetic where the tail needs more digits than `1 - limit` holds in a double, so it keeps
+/// full precision. `binom_test` limits below 1e-4 are only determined to `brentq`'s
 /// absolute tolerance of 2e-12, in statsmodels as well, and can differ from it by more than 1e-7.
 ///
 /// # Errors
