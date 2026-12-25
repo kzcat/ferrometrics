@@ -108,7 +108,10 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
   -747; the true maximum, -215.4, is what ferrometrics returns).
 * ARIMA/SARIMAX: with an integrated model and an innovation variance below 1e-3 the approximate
   diffuse prior (variance 1e6) costs `eps * 1e6 / sigma2` relative accuracy in the first filter
-  steps in any float64 implementation; non-converged statsmodels fits are gray.
+  steps in any float64 implementation. These cases used to be gray (`diffuse_ill_conditioned`);
+  since issue #98 they are compared, against a tolerance of ten times the generator's own
+  measurement of that loss (`diffuse_init_error`, section (n)), and the meta key stays as a note.
+  Non-converged statsmodels fits are gray.
 * Documented rejections the generator marks as `divergence` or `err_ok`: constant series in
   acf/pacf/kpss/Ljung-Box/AutoReg, `durbin_watson` with fewer than 2 residuals, `ztest` with a
   `ddof` that leaves no degrees of freedom, `adfuller` with a perfect fit, GLM response outside the
@@ -760,7 +763,7 @@ between the filters before the combination):
   with: seed 20261220 1 and 0, 20261221 11 and 0, 20261222 11 and 0, 20261223 5 and 0, 20261224 9
   and 0; 37 and 0 in all. Of the 37, 36 are integrated models of the `diffuse_ill_conditioned`
   gray rule (103 such cases in the five seeds, all measured, none failed), so the measurement
-  covers what that rule hides; the rule itself stays as it is. 1 is index 259. Cases that stay gray
+  covers what that rule hid; the rule was removed afterwards (issue #98, below). 1 is index 259. Cases that stay gray
   for other reasons showed 50 mismatches without the measurements and 3 with them. A full local
   run on the CI inputs of seed 20261224 (all 28 models, the new meta added to arima and sarimax):
   no failure.
@@ -790,6 +793,40 @@ between the filters before the combination):
 `tests/differential/regressions/sarimax.jsonl` keeps the CI line of index 259 with the new meta
 (`skip_end_to_end`, `source`); `differential_regressions` now expects 2 sarimax cases and fails
 without the rule (1 mismatch).
+
+### The `diffuse_ill_conditioned` gray rule is removed (issue #98)
+
+The generator no longer sets `meta.gray` for an integrated model with `sigma2 < 1e-3`; the key
+`diffuse_ill_conditioned` stays in the meta as a note. Those cases are compared on every field:
+the strict layer with the tolerance of ten times `diffuse_init_error` (and the matching residual
+and forecast floors), `bse` with its own rules, and the end-to-end layer. An integrated model with
+`sigma2 < 1e-3` always has approximate diffuse states and a scale that is not concentrated, so it
+is always inside the measured range (`sigma2 <= 3e-3`).
+
+Check: the whole harness (all 28 models, 400 cases each) on GitHub, one run of the branch per seed,
+nothing gray for this reason and no mismatch:
+
+| seed | arima: pass / mismatch / gray | sarimax: pass / mismatch / gray | all other models |
+|---|---|---|---|
+| 20261220 | 400 / 0 / 0 | 398 / 0 / 2 | no failure |
+| 20261221 | 400 / 0 / 0 | 399 / 0 / 1 | no failure |
+| 20261222 | 400 / 0 / 0 | 400 / 0 / 0 | no failure |
+| 20261223 | 400 / 0 / 0 | 400 / 0 / 0 | no failure |
+| 20261224 | 399 / 0 / 1 | 400 / 0 / 0 | no failure |
+| 20261225 | 399 / 0 / 1 | 399 / 0 / 1 | no failure |
+
+All six runs ended `success` (mismatches 0, panics 0 in every model). The six gray arima and sarimax
+cases are gray for other reasons: statsmodels' own fit did not converge (`sm_converged` false:
+sarimax 76 and 190 of seed 20261220, sarimax 87 of 20261221, sarimax 70 of 20261225) or the draw
+is near the stationarity boundary (`e2e_boundary`: arima 331 of 20261224, arima 133 of 20261225).
+Only sarimax 76 is integrated; regenerated, its meta has no `diffuse_ill_conditioned` (its
+`sigma2` is not below 1e-3) and `diffuse_init_error` is not measured.
+Seeds 20261220 to 20261224 are the five of the validation above, where the 103 cases of the old
+rule passed the strict layer; this run adds `bse` and the end-to-end layer for them, and a sixth
+seed. A run that passes reports only its gray cases, so the number of cases that the rule used to
+hide is not in these artifacts (103 in the five seeds, from (b) above, not counted for 20261225).
+Where a measurement fails (`diffuse_init_error_failed`), the comparison is as strict as it was
+for any other case, and the case would show as a mismatch; none did.
 
 ## (o) The Kalman filter at a huge stationary initial covariance: double-double above 1e9 sigma2
 
