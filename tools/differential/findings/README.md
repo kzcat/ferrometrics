@@ -176,6 +176,54 @@ index 371, and `E2E_LLF` stays 2e-2. The fit that runs away to a degenerate poin
 arima index 213: `Err`, or with the double-double filter of #94 a non-converged fit at llf -103146
 against statsmodels' 482.74) is [issue #104](https://github.com/kzcat/ferrometrics/issues/104).
 
+Issue #104, measured (2026-12-25). ARIMA (2,0,2) with `trend="t"`, n = 94, on a constant plus
+noise. The start parameters (identical in both libraries) already have a double AR root 3.7e-4
+outside the unit circle. Our L-BFGS path follows statsmodels' L-BFGS-B iterates (read with
+`fit(method_kwargs={"callback": ...})`) closely up to iteration 34, where statsmodels stops with
+`converged` false at llf 482.735 and ours is at 482.738; ours continues (tighter stopping rules) and the
+likelihood keeps rising towards the boundary: 485.37 at iteration 80, 495.74 at iteration 107
+(AR root 1.3e-7 from the circle). A 100-digit Kalman filter (`kalman_mpref.py`, with the
+observation intercept `fl(t * beta)` subtracted in 100 digits, without the steady-state shortcut)
+agrees with our objective along that path to 3e-7 (relative) or better, so the rise is real: on this series
+the likelihood has no interior maximum near statsmodels' point. The defect was one trial point of
+the line search at iteration 108, 2e-11 from a double unit root (largest initial variance 5.3e10
+times `sigma2`). The doubling solution of the initialization is 1e4 times too small there, the
+conventional filter gives a negative forecast error variance, and in real arithmetic the
+log-likelihood is `NaN`, so `filter_with_fallback` reruns it in double-double arithmetic (llf
+-103146.463; 100-digit reference -103146.474). The complex-step objective of the fit takes the
+complex logarithm of the negative variance instead, which is finite (`ln|F| + i pi`): it returned
+llf +1195043, the line search accepted that point as a huge decrease of the objective, and the fit
+was stuck there. A forecast error variance that is not positive now counts as a breakdown in any
+arithmetic (`Sarimax::filter_broken`), which changes nothing in real arithmetic, where such a
+variance already made a term `NaN`. The fit now ends at llf 502.57 (not converged; AR and MA
+factors both near `(1 - L)^2`, trend 2e-5), above both of statsmodels' fits, pinned in
+`tests/parity_tsa_diff_arima_double_unit_root.rs`. (At that end point `results_at`, with the
+steady-state shortcut, gives 502.5655 and the 100-digit filter without it 502.5720, 1.3e-5 apart,
+with the initial variance 9.6e5 times `sigma2`; not investigated further; statsmodels' `loglike`
+returns 0.0 there.) No retry from other starts was needed.
+
+On the CI inputs of seeds 20261221, 20261224 and 20261225 (arima and sarimax, 2,400 cases, 2,296
+of them fitted), the change moves 8 fits, and the strict layer (llf and bse at statsmodels'
+parameters) is identical in every case. All 8 are `e2e_boundary` or gray: 20261225 arima 213
+(-103146 to 502.57), 20261221 arima 178 (926.11 to 1125.49) and sarimax 158 (-376.14 to -52.50),
+20261224 arima 198 (-286.21 to -283.76), sarimax 369 (27.73 to 29.62) and 46 (-200.82 to
+-199.41), and two at rounding level (20261221 sarimax 256: -1.7e-10 relative, the largest loss;
+20261225 arima 352: +3e-12). No fit that succeeded fails now, and the harness reports the same
+cases as before (arima 352 and sarimax 383 of 20261221, sarimax 259 of 20261224, all unrelated).
+
+The end-to-end layer of `e2e_boundary` cases is now compared against a loose bound,
+`E2E_BOUNDARY_LLF = 0.1` in `tests/differential/tsa.rs`: a fit below statsmodels' default fit by
+more than 10% (relative) fails. On the same 2,400 cases, the largest gap of the 467 boundary fits
+that are not gray is 7.7e-10 (seed 20261221, sarimax index 38). The largest boundary gap on record
+is 3.4e-2 (seed 20261219, arima index 311, before the line search of scipy was ported), a third of
+the bound. Three gray boundary cases exceed it and are reported as gray (non-failing): 20261224
+arima 331 (a gap of 117; statsmodels' llf is 0.0 at a point it cannot initialize), 20261221
+sarimax 87 (2.4, the case of (m)) and 20261224 arima 63 (1.37: ours -978.16, statsmodels -413.52
+from a fit that did not converge, with `stationary_init_error` 1.0, so its llf is not a
+reference). Only the last had no gray field before. Without the fix, the bound fails 20261225 arima
+213 (a gap of 214) and no other case; with it, the harness reports the same failures as without the
+bound.
+
 ## (e) Found in the 0.1.1 review
 
 * **Unpinned reference environment.** The generators pinned only `statsmodels==0.14.*`. A review

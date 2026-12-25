@@ -534,7 +534,8 @@ STATIONARY_ILL_CONDITIONED = 1e-4
 # Estimates this close to the stationarity or invertibility boundary sit on a
 # likelihood boundary or ridge, where local optimizers from the same start end at
 # different points (seed 20261219, arima index 311: MA root 1.0029, statsmodels
-# llf -99.01, ferrometrics -102.36). The end-to-end fit is not compared there;
+# llf -99.01, ferrometrics -102.36). The end-to-end fit is compared there only against
+# the loose E2E_BOUNDARY_LLF of tests/differential/tsa.rs (a fit that ran away, #104);
 # tools/differential/findings/README.md (d) tracks it.
 E2E_BOUNDARY = 1e-2
 
