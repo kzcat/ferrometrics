@@ -304,7 +304,10 @@ pub struct Sarimax {
 /// `cov_type="opg"` (outer product of complex-step scores).
 ///
 /// `llf`, the information criteria, `params`, `sigma2`, `scale`,
-/// `fittedvalues` and `llf_obs` are finite. Three kinds of `NaN` remain:
+/// `fittedvalues` and `llf_obs` are finite. Where statsmodels returns an
+/// infinite `llf` or criteria (finite terms whose sum overflows, or `-2 llf`
+/// above `f64::MAX`), the constructors of this struct return an error
+/// instead. Three kinds of `NaN` remain:
 ///
 /// * `resid` at missing observations, as in statsmodels;
 /// * `bse`, `zvalues` and `pvalues` of a parameter whose OPG covariance
@@ -1313,9 +1316,15 @@ impl Sarimax {
     }
 
     /// Log-likelihood at the given (constrained) parameters (`model.loglike(params)`).
-    /// Errors as [`Sarimax::loglikeobs`].
+    /// Errors as [`Sarimax::loglikeobs`], and also when the terms are finite
+    /// but their sum overflows (statsmodels returns `-inf` there; this crate
+    /// returns an error, so an `Ok` value is always finite).
     pub fn loglike(&self, params: &[f64]) -> Result<f64> {
-        Ok(self.loglikeobs(params)?.iter().sum())
+        let llf: f64 = self.loglikeobs(params)?.iter().sum();
+        if !llf.is_finite() {
+            return Err(non_finite_llf());
+        }
+        Ok(llf)
     }
 
     /// Log-likelihood without the steady-state shortcut, used as the
@@ -1344,9 +1353,12 @@ impl Sarimax {
     ///
     /// Errors when the sample is too short for the burn-in
     /// ([`Sarimax::loglikelihood_burn`], which is the whole state vector
-    /// when `enforce_stationarity` is off) or when the likelihood is not
-    /// finite at the optimum. An optimum with a root on the unit circle is
-    /// returned, with `NaN` standard errors (see [`SarimaxResults`]).
+    /// when `enforce_stationarity` is off) or when the likelihood, or an
+    /// information criterion derived from it, is not finite at the optimum.
+    /// A trial point of the search where the likelihood overflows is not an
+    /// error: the line search steps back from it. An optimum with a root on
+    /// the unit circle is returned, with `NaN` standard errors (see
+    /// [`SarimaxResults`]).
     pub fn fit(&self) -> Result<SarimaxResults> {
         self.check_estimable(2)?;
         self.fit_from(&self.start_params()?)
@@ -1429,7 +1441,10 @@ impl Sarimax {
     ///
     /// Errors as [`Sarimax::loglikeobs`], and additionally when fewer than
     /// two periods remain after the burn-in (`nobs_effective < 2`, where
-    /// `hqic` would be `-inf`). It does not fail where only the OPG
+    /// `hqic` would be `-inf`), and when the total log-likelihood or one of
+    /// `aic`, `bic` and `hqic` is not finite although every term of
+    /// `llf_obs` is (the sum, or `-2 llf + ...`, overflows; statsmodels
+    /// returns the infinity there). It does not fail where only the OPG
     /// covariance cannot be computed (a root of a lag polynomial on the unit
     /// circle): the covariance, `bse`, `zvalues` and `pvalues` are `NaN`
     /// there, see [`SarimaxResults`].
@@ -1503,7 +1518,11 @@ impl Sarimax {
         let k = params.len();
         let (llf_obs, scale) = self.finish_llf(&out);
         let llf: f64 = llf_obs.iter().sum();
-        if llf_obs.iter().any(|v| !v.is_finite()) || out.forecast.iter().any(|v| !v.is_finite()) {
+        // The sum of finite terms can still overflow, and so can `-2 llf` below.
+        if !llf.is_finite()
+            || llf_obs.iter().any(|v| !v.is_finite())
+            || out.forecast.iter().any(|v| !v.is_finite())
+        {
             return Err(non_finite_llf());
         }
 
@@ -1519,6 +1538,12 @@ impl Sarimax {
         let fittedvalues = out.forecast.clone();
         // The filter ran with unit scale; covariances scale linearly.
         let final_cov: Vec<f64> = out.p.iter().map(|v| v * scale).collect();
+        let aic = -2.0 * llf + 2.0 * kf;
+        let bic = -2.0 * llf + kf * ne.ln();
+        let hqic = -2.0 * llf + 2.0 * kf * ne.ln().ln();
+        if !(aic.is_finite() && bic.is_finite() && hqic.is_finite()) {
+            return Err(non_finite_llf());
+        }
         Ok(SarimaxResults {
             params: pvec,
             param_names: self.param_names(),
@@ -1528,9 +1553,9 @@ impl Sarimax {
             pvalues,
             llf,
             llf_obs,
-            aic: -2.0 * llf + 2.0 * kf,
-            bic: -2.0 * llf + kf * ne.ln(),
-            hqic: -2.0 * llf + 2.0 * kf * ne.ln().ln(),
+            aic,
+            bic,
+            hqic,
             sigma2: if self.concentrate_scale {
                 scale
             } else {

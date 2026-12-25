@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::loglike`, `results_at`, `fit` and `fit_from` (and the `Arima` wrappers) returned `Ok`
+  with an infinite total log-likelihood when every `loglikeobs` term was finite but their sum
+  overflowed (for example six terms of about `-5e307`), and `results_at`, `fit` and `fit_from`
+  returned `Ok` with infinite `aic`, `bic` and `hqic` when `-2 llf` overflowed (`|llf|` above
+  `f64::MAX / 2`). statsmodels returns the infinities there; this crate documents finite results
+  and now returns its non-finite-likelihood error. The search of `fit` is unchanged: a trial point
+  where the likelihood overflows is still stepped back from (#89).
 - `wald_test` with `use_f = false` returned a `NaN` statistic when the covariance of the
   restrictions `R V R'` is zero (a restriction with zero variance). statsmodels takes the
   pseudo-inverse, which is zero, so the statistic is `0` with zero degrees of freedom and a `NaN`
