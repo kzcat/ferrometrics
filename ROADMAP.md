@@ -45,7 +45,7 @@ function.
 | `AutoReg` | `tsa::AutoReg` |
 | `ARIMA` | `tsa::Arima` |
 | `SARIMAX` | `tsa::Sarimax` |
-| `statsmodels.formula.api` formulas (patsy) | `formula` |
+| `statsmodels.formula.api` formulas (patsy), `patsy.build_design_matrices` for new observations | `formula`, `formula::build_design_matrices` |
 | `t_test`, `f_test`, `wald_test` (matrix form `R`, `(R, q)`; `cov_p`, `invcov`, `df_constraints`) on OLS, WLS, GLS, GLM, Logit and Probit results | `RegressionResults`, `GlmResults` and `BinaryResults` methods, `stats::contrast` |
 | `multipletests`: bonferroni, sidak, holm-sidak, holm, simes-hochberg, hommel, fdr_bh, fdr_by, fdr_tsbh and fdr_tsbky (with `maxiter`), fdr_gbs | `stats::multitest::multipletests` |
 

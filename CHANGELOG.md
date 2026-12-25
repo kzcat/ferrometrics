@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `formula::build_design_matrices` (and `DesignInfo::build`) builds the design matrix of new
+  observations from a fitted right-hand-side design, as patsy's `build_design_matrices` does.
+  `dmatrix` returns the fitted design in the new field `DesignMatrix::design_info`, and
+  `dmatrices` in `DesignMatrices::x_design_info`. The levels, the contrasts (and the reference
+  level) of categorical factors and the mean and standard deviation of `center(x)` and
+  `standardize(x)` come from the fitted data, so a new batch that omits a level, or has other
+  moments, or a single row, gets the columns and numbers of the fitted design; a level that
+  the fitted design has not seen is an error, as is a categorical-dtype column with other
+  categories. Functions without state (`np.log`, `I(...)`) are evaluated on the new data and
+  rows with a missing value are dropped (`DesignMatrix::rows`). Works with Polars frames too
+  (#90). Both new fields are on `#[non_exhaustive]` structs, so this is not a breaking change.
+
 ### Fixed
 
 - `wald_test` with `use_f = false` returned a `NaN` statistic when the covariance of the

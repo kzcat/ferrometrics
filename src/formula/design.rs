@@ -13,14 +13,15 @@
 //! The size of what is built is bounded, see [`MAX_CATEGORICAL_FACTORS_IN_TERM`],
 //! [`MAX_DESIGN_CELLS`] and [`MAX_DESIGN_COLUMNS`].
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use nalgebra::{DMatrix, DVector};
 
-use super::contrast::{Contrast, Levels};
+use super::contrast::{Contrast, Levels, Num};
 use super::data::DataSource;
 use super::parse::{ModelDesc, Term, parse_formula};
-use super::pyexpr::Value;
+use super::pyexpr::{Expr, Memo, Stateful, Value};
 use crate::error::{Error, Result};
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
@@ -205,6 +206,94 @@ fn expand_subterm(blocks: &[FactorColumns], n: usize) -> (Vec<String>, Vec<Vec<f
     (names, cols)
 }
 
+/// How a factor enters a design: as one numeric column, or as a categorical factor with
+/// the levels and the contrast it was fitted with.
+#[derive(Debug, Clone, PartialEq)]
+enum FactorKind {
+    Numeric,
+    Categorical {
+        levels: Vec<String>,
+        level_nums: Option<Vec<Num>>,
+        contrast: Contrast,
+    },
+}
+
+/// What a fitted design remembers of one factor of the formula (patsy's `FactorInfo`).
+#[derive(Debug, Clone, PartialEq)]
+struct FactorInfo {
+    code: String,
+    expr: Expr,
+    kind: FactorKind,
+    /// The states of the stateful transforms in the factor, in evaluation order.
+    states: Vec<Stateful>,
+}
+
+/// One factor of a subterm: numeric (`full` is `None`) or categorical, coded with all its
+/// levels (`Some(true)`) or with its contrast matrix (`Some(false)`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Block {
+    factor: usize,
+    full: Option<bool>,
+}
+
+/// A fitted right-hand-side design, the counterpart of patsy's `DesignInfo`.
+///
+/// It is what a design has learned from the data it was fitted on: the levels and the
+/// contrast of every categorical factor, the mean (and standard deviation) of
+/// `center(x)` and `standardize(x)`, and the layout of the columns. It comes with the
+/// matrix from [`dmatrix`] (`design_info`) and [`dmatrices`] (`x_design_info`), and
+/// [`build_design_matrices`] applies it to new observations.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, build_design_matrices, dmatrix};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: design = patsy.dmatrix("C(g) + center(x)", train)
+/// //         patsy.build_design_matrices([design.design_info], new)[0]
+/// let train = DataFrame::from_columns([
+///     ("g", Column::categorical(["A", "B"])),
+///     ("x", Column::float([10.0, 20.0])),
+/// ])?;
+/// let design = dmatrix("C(g) + center(x)", &train)?;
+/// assert_eq!(design.design_info.column_names(), ["Intercept", "C(g)[T.B]", "center(x)"]);
+///
+/// // One new observation: the level "A" is absent, but the column for "B" is kept, and
+/// // x is centred on the mean of the fitted data (15), not on the new batch.
+/// let new = DataFrame::from_columns([
+///     ("g", Column::categorical(["B"])),
+///     ("x", Column::float([20.0])),
+/// ])?;
+/// let row = build_design_matrices(&design.design_info, &new)?;
+/// assert_eq!(row.names, ["Intercept", "C(g)[T.B]", "center(x)"]);
+/// assert_eq!(row.x.row(0).iter().copied().collect::<Vec<_>>(), [1.0, 1.0, 5.0]);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignInfo {
+    /// One entry per factor of the formula; `None` for a factor that only the left-hand
+    /// side uses.
+    factors: Vec<Option<FactorInfo>>,
+    /// The column groups in output order.
+    subterms: Vec<Vec<Block>>,
+    column_names: Vec<String>,
+}
+
+impl DesignInfo {
+    /// The column names of every matrix built from this design, identical to patsy's
+    /// `design_info.column_names`.
+    pub fn column_names(&self) -> &[String] {
+        &self.column_names
+    }
+
+    /// Build the design matrix of new observations, see [`build_design_matrices`].
+    pub fn build<D: DataSource + ?Sized>(&self, data: &D) -> Result<DesignMatrix> {
+        build_design_matrices(self, data)
+    }
+}
+
 /// Design matrix of a formula's right-hand side.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -216,6 +305,10 @@ pub struct DesignMatrix {
     /// Indices of the input rows that were kept. Rows with missing values are
     /// dropped, like `missing='drop'` in statsmodels.
     pub rows: Vec<usize>,
+    /// The fitted design, patsy's `design_matrix.design_info`: pass it to
+    /// [`build_design_matrices`] to build the rows of new observations with the same
+    /// levels, contrasts and transforms. A matrix built that way carries the same design.
+    pub design_info: DesignInfo,
 }
 
 /// Response vector and design matrix of a two-sided formula
@@ -233,6 +326,10 @@ pub struct DesignMatrices {
     pub x_names: Vec<String>,
     /// Indices of the input rows that were kept.
     pub rows: Vec<usize>,
+    /// The fitted design of `x` (patsy's `X.design_info`), see
+    /// [`DesignMatrix::design_info`]. It covers the right-hand side only, so the data of
+    /// new observations needs no response column.
+    pub x_design_info: DesignInfo,
 }
 
 pub(crate) struct Built {
@@ -242,43 +339,183 @@ pub(crate) struct Built {
     pub rows: Vec<usize>,
     /// The extra per-row arrays passed to `build`, restricted to `rows`.
     pub extra: Vec<Vec<f64>>,
+    pub info: DesignInfo,
 }
 
-fn evaluate<D: DataSource + ?Sized>(
-    desc: &ModelDesc,
+/// The evaluated values of a factor, before the rows with a missing value are dropped.
+enum Data<'a> {
+    Numeric(Cow<'a, [f64]>),
+    /// Index into the levels of the fitted design, `None` for a missing value.
+    Categorical(Cow<'a, [Option<usize>]>),
+}
+
+fn eval_factor<D: DataSource + ?Sized>(
+    code: &str,
+    expr: &Expr,
     data: &D,
     n: usize,
-) -> Result<Vec<Option<Value>>> {
-    let mut used = vec![false; desc.factors.len()];
-    for t in desc.lhs.iter().flatten().chain(&desc.rhs) {
-        for &f in &t.0 {
-            used[f] = true;
+    memo: &mut Memo,
+) -> Result<Value> {
+    let v = expr.eval(data, memo).map_err(|e| match e {
+        Error::Formula(m) => Error::Formula(format!("evaluating {code}: {m}")),
+        other => other,
+    })?;
+    let len = match &v {
+        Value::Numeric { data, .. } => data.len(),
+        Value::Categorical { codes, .. } => codes.len(),
+    };
+    if len != n {
+        return err(format!(
+            "factor {code} has {len} values but the data has {n} rows"
+        ));
+    }
+    Ok(v)
+}
+
+/// Which of `n` rows have no missing value in any factor.
+fn complete_rows(data: &[Option<Data>], n: usize) -> Vec<bool> {
+    let mut keep = vec![true; n];
+    for d in data.iter().flatten() {
+        match d {
+            Data::Numeric(v) => {
+                for (k, x) in keep.iter_mut().zip(v.iter()) {
+                    *k &= !x.is_nan();
+                }
+            }
+            Data::Categorical(codes) => {
+                for (k, c) in keep.iter_mut().zip(codes.iter()) {
+                    *k &= c.is_some();
+                }
+            }
         }
     }
-    desc.factors
-        .iter()
-        .zip(&used)
-        .map(|(factor, &used)| {
-            if !used {
-                return Ok(None);
+    keep
+}
+
+/// The column groups of a design in patsy's order: terms bucketed by their numeric
+/// factors, sorted by order inside a bucket, each split into the subterms that
+/// `pick_contrasts_for_term` codes.
+fn layout(desc: &ModelDesc, is_numeric: &dyn Fn(usize) -> bool) -> Result<Vec<Vec<Block>>> {
+    let mut termlist: Vec<Term> = Vec::new();
+    if desc.intercept {
+        termlist.push(Term(vec![]));
+    }
+    termlist.extend(desc.rhs.iter().cloned());
+
+    // Bucket terms by the set of numeric factors they contain.
+    let mut buckets: Vec<(Vec<usize>, Vec<&Term>)> = Vec::new();
+    for term in &termlist {
+        let mut key: Vec<usize> = term.0.iter().copied().filter(|&f| is_numeric(f)).collect();
+        key.sort_unstable();
+        match buckets.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, terms)) => terms.push(term),
+            None => buckets.push((key, vec![term])),
+        }
+    }
+    if let Some(p) = buckets.iter().position(|(k, _)| k.is_empty()) {
+        let b = buckets.remove(p);
+        buckets.insert(0, b);
+    }
+
+    let mut subterms = Vec::new();
+    for (_, mut terms) in buckets {
+        terms.sort_by_key(|t| t.0.len());
+        let mut used = HashSet::new();
+        for term in terms {
+            for coding in pick_contrasts_for_term(term, is_numeric, &mut used)? {
+                let mut blocks = Vec::new();
+                for &f in &term.0 {
+                    if is_numeric(f) {
+                        blocks.push(Block {
+                            factor: f,
+                            full: None,
+                        });
+                    } else if let Some(&(_, full)) = coding.iter().find(|(g, _)| *g == f) {
+                        blocks.push(Block {
+                            factor: f,
+                            full: Some(full),
+                        });
+                    }
+                }
+                subterms.push(blocks);
             }
-            let v = factor.expr.eval(data).map_err(|e| match e {
-                Error::Formula(m) => Error::Formula(format!("evaluating {}: {m}", factor.code)),
-                other => other,
-            })?;
-            let len = match &v {
-                Value::Numeric { data, .. } => data.len(),
-                Value::Categorical { codes, .. } => codes.len(),
+        }
+    }
+    Ok(subterms)
+}
+
+/// Names and columns of the design for the kept `rows`, from the values of the factors.
+fn assemble(
+    factors: &[Option<FactorInfo>],
+    subterms: &[Vec<Block>],
+    data: &[Option<Data>],
+    rows: &[usize],
+) -> Result<(Vec<String>, Vec<Vec<f64>>)> {
+    let nk = rows.len();
+    let mut names = Vec::new();
+    let mut columns: Vec<Vec<f64>> = Vec::new();
+    for subterm in subterms {
+        let mut blocks = Vec::new();
+        for b in subterm {
+            let (Some(Some(info)), Some(Some(d))) = (factors.get(b.factor), data.get(b.factor))
+            else {
+                return err("internal error: a factor of the formula was not evaluated");
             };
-            if len != n {
-                return err(format!(
-                    "factor {} has {len} values but the data has {n} rows",
-                    factor.code
-                ));
+            match (&info.kind, d, b.full) {
+                (FactorKind::Numeric, Data::Numeric(v), None) => blocks.push(FactorColumns {
+                    names: vec![info.code.clone()],
+                    columns: vec![rows.iter().map(|&r| v[r]).collect()],
+                }),
+                (
+                    FactorKind::Categorical {
+                        levels,
+                        level_nums,
+                        contrast,
+                    },
+                    Data::Categorical(codes),
+                    Some(full),
+                ) => {
+                    let lv = Levels {
+                        labels: levels,
+                        nums: level_nums.as_deref(),
+                    };
+                    blocks.push(categorical_columns(
+                        &info.code, codes, &lv, contrast, rows, full,
+                    )?);
+                }
+                _ => return err("internal error: a factor does not match its coding"),
             }
-            Ok(Some(v))
-        })
-        .collect()
+        }
+        let width = subterm_width(&blocks);
+        check_design_size(nk, columns.len() as u128 + width)?;
+        let (n_, c_) = expand_subterm(&blocks, nk);
+        names.extend(n_);
+        columns.extend(c_);
+    }
+    if columns.is_empty() {
+        return err("the design matrix has no columns");
+    }
+    Ok((names, columns))
+}
+
+/// The matrix of the columns, after checking that nothing in it is infinite.
+fn finish_matrix(names: &[String], columns: &[Vec<f64>], rows: &[usize]) -> Result<DMatrix<f64>> {
+    if let Some(j) = columns
+        .iter()
+        .position(|c| c.iter().any(|a| !a.is_finite()))
+    {
+        let i = columns[j].iter().position(|a| !a.is_finite()).unwrap_or(0);
+        return err(format!(
+            "the design column {} is not finite ({}) in row {}; patsy would pass this on, but \
+             no model can use it",
+            names[j],
+            columns[j][i],
+            rows.get(i).copied().unwrap_or(i)
+        ));
+    }
+    Ok(DMatrix::from_fn(rows.len(), columns.len(), |i, j| {
+        columns[j][i]
+    }))
 }
 
 pub(crate) fn build<D: DataSource + ?Sized>(
@@ -302,37 +539,61 @@ pub(crate) fn build<D: DataSource + ?Sized>(
         (Some(_), false) => return err("expected a one-sided formula ('~ x')"),
         _ => {}
     }
-    let values = evaluate(&desc, data, n)?;
+    let mut in_rhs = vec![false; desc.factors.len()];
+    for t in &desc.rhs {
+        for &f in &t.0 {
+            in_rhs[f] = true;
+        }
+    }
+    let mut used = in_rhs.clone();
+    for t in desc.lhs.iter().flatten() {
+        for &f in &t.0 {
+            used[f] = true;
+        }
+    }
+    // Evaluate the factors, which also fits the stateful transforms in them.
+    let mut values: Vec<Option<Value>> = Vec::with_capacity(desc.factors.len());
+    let mut states: Vec<Vec<Stateful>> = Vec::with_capacity(desc.factors.len());
+    for (factor, &used) in desc.factors.iter().zip(&used) {
+        if !used {
+            values.push(None);
+            states.push(Vec::new());
+            continue;
+        }
+        let mut memo = Memo::fit();
+        values.push(Some(eval_factor(
+            &factor.code,
+            &factor.expr,
+            data,
+            n,
+            &mut memo,
+        )?));
+        states.push(memo.into_states());
+    }
     let value = |f: usize| -> Result<&Value> {
         match values.get(f) {
             Some(Some(v)) => Ok(v),
             _ => err("internal error: a factor of the formula was not evaluated"),
         }
     };
+    let factor_data: Vec<Option<Data>> = values
+        .iter()
+        .map(|v| {
+            v.as_ref().map(|v| match v {
+                Value::Numeric { data, .. } => Data::Numeric(Cow::Borrowed(data)),
+                Value::Categorical { codes, .. } => Data::Categorical(Cow::Borrowed(codes)),
+            })
+        })
+        .collect();
 
     // Rows with a missing value in any factor (or extra array) are dropped.
-    let mut keep = vec![true; n];
-    for v in values.iter().flatten() {
-        match v {
-            Value::Numeric { data, .. } => {
-                for (k, x) in keep.iter_mut().zip(data) {
-                    *k &= !x.is_nan();
-                }
-            }
-            Value::Categorical { codes, .. } => {
-                for (k, c) in keep.iter_mut().zip(codes) {
-                    *k &= c.is_some();
-                }
-            }
-        }
-    }
+    let mut keep = complete_rows(&factor_data, n);
     for e in extra {
         for (k, x) in keep.iter_mut().zip(*e) {
             *k &= !x.is_nan();
         }
     }
     let rows: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
-    let nk = rows.len();
 
     let y: Option<(String, Vec<f64>)> = match &desc.lhs {
         None => None,
@@ -362,71 +623,37 @@ pub(crate) fn build<D: DataSource + ?Sized>(
     };
 
     let is_numeric = |f: usize| matches!(value(f), Ok(Value::Numeric { .. }));
-    let mut termlist: Vec<Term> = Vec::new();
-    if desc.intercept {
-        termlist.push(Term(vec![]));
-    }
-    termlist.extend(desc.rhs.iter().cloned());
-
-    // Bucket terms by the set of numeric factors they contain.
-    let mut buckets: Vec<(Vec<usize>, Vec<&Term>)> = Vec::new();
-    for term in &termlist {
-        let mut key: Vec<usize> = term.0.iter().copied().filter(|&f| is_numeric(f)).collect();
-        key.sort_unstable();
-        match buckets.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, terms)) => terms.push(term),
-            None => buckets.push((key, vec![term])),
-        }
-    }
-    if let Some(p) = buckets.iter().position(|(k, _)| k.is_empty()) {
-        let b = buckets.remove(p);
-        buckets.insert(0, b);
-    }
-
-    let mut names = Vec::new();
-    let mut columns: Vec<Vec<f64>> = Vec::new();
-    for (_, mut terms) in buckets {
-        terms.sort_by_key(|t| t.0.len());
-        let mut used = HashSet::new();
-        for term in terms {
-            for coding in pick_contrasts_for_term(term, &is_numeric, &mut used)? {
-                let mut blocks = Vec::new();
-                for &f in &term.0 {
-                    let code = desc.factors[f].code.as_str();
-                    match value(f)? {
-                        Value::Numeric { data, .. } => blocks.push(FactorColumns {
-                            names: vec![code.to_string()],
-                            columns: vec![rows.iter().map(|&r| data[r]).collect()],
-                        }),
-                        Value::Categorical {
-                            codes,
-                            levels,
-                            level_nums,
-                            contrast,
-                        } => {
-                            if let Some(&(_, full)) = coding.iter().find(|(g, _)| *g == f) {
-                                let lv = Levels {
-                                    labels: levels,
-                                    nums: level_nums.as_deref(),
-                                };
-                                blocks.push(categorical_columns(
-                                    code, codes, &lv, contrast, &rows, full,
-                                )?);
-                            }
-                        }
-                    }
-                }
-                let width = subterm_width(&blocks);
-                check_design_size(nk, columns.len() as u128 + width)?;
-                let (n_, c_) = expand_subterm(&blocks, nk);
-                names.extend(n_);
-                columns.extend(c_);
-            }
-        }
-    }
-    if columns.is_empty() {
-        return err("the design matrix has no columns");
-    }
+    let subterms = layout(&desc, &is_numeric)?;
+    let factors: Vec<Option<FactorInfo>> = desc
+        .factors
+        .iter()
+        .zip(&values)
+        .zip(states)
+        .zip(&in_rhs)
+        .map(|(((factor, v), states), &in_rhs)| {
+            let kind = match v {
+                _ if !in_rhs => return None,
+                Some(Value::Categorical {
+                    levels,
+                    level_nums,
+                    contrast,
+                    ..
+                }) => FactorKind::Categorical {
+                    levels: levels.clone(),
+                    level_nums: level_nums.clone(),
+                    contrast: contrast.clone(),
+                },
+                _ => FactorKind::Numeric,
+            };
+            Some(FactorInfo {
+                code: factor.code.clone(),
+                expr: factor.expr.clone(),
+                kind,
+                states,
+            })
+        })
+        .collect();
+    let (names, columns) = assemble(&factors, &subterms, &factor_data, &rows)?;
     let response = y.as_ref().map(|(name, v)| (name.as_str(), v.as_slice()));
     if let Some((name, v)) = response
         && let Some(i) = v.iter().position(|a| !a.is_finite())
@@ -436,35 +663,252 @@ pub(crate) fn build<D: DataSource + ?Sized>(
             v[i], rows[i]
         ));
     }
-    if let Some(j) = columns
-        .iter()
-        .position(|c| c.iter().any(|a| !a.is_finite()))
-    {
-        let i = columns[j].iter().position(|a| !a.is_finite()).unwrap_or(0);
-        return err(format!(
-            "the design column {} is not finite ({}) in row {}; patsy would pass this on, but \
-             no model can use it",
-            names[j],
-            columns[j][i],
-            rows.get(i).copied().unwrap_or(i)
-        ));
-    }
-    let x = DMatrix::from_fn(nk, columns.len(), |i, j| columns[j][i]);
+    let x = finish_matrix(&names, &columns, &rows)?;
     let extra = extra
         .iter()
         .map(|e| rows.iter().map(|&r| e[r]).collect())
         .collect();
+    let info = DesignInfo {
+        factors,
+        subterms,
+        column_names: names.clone(),
+    };
     Ok(Built {
         y,
         x,
         names,
         rows,
         extra,
+        info,
+    })
+}
+
+/// The key under which Python's `==` treats two numbers as the same level: an integer
+/// and a float that has that integer value are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum NumKey {
+    Int(i64),
+    Float(u64),
+}
+
+fn num_key(n: Num) -> Option<NumKey> {
+    match n {
+        Num::Int(i) => Some(NumKey::Int(i)),
+        Num::Float(f) if f.is_nan() => None,
+        // 2^63 is the first float above `i64::MAX`.
+        Num::Float(f) if f.fract() == 0.0 && (-(2f64.powi(63))..2f64.powi(63)).contains(&f) => {
+            Some(NumKey::Int(f as i64))
+        }
+        Num::Float(f) => Some(NumKey::Float(f.to_bits())),
+    }
+}
+
+/// patsy's `repr` of a few levels for an error message (`SHOW_LEVELS = 4`).
+fn show_levels(levels: &[String], numeric: bool) -> String {
+    let repr = |l: &String| if numeric { l.clone() } else { format!("'{l}'") };
+    let shown: Vec<String> = if levels.len() <= 4 {
+        levels.iter().map(repr).collect()
+    } else {
+        let mut v: Vec<String> = levels[..2].iter().map(repr).collect();
+        v.push("...".into());
+        v.extend(levels[levels.len() - 2..].iter().map(repr));
+        v
+    };
+    format!("[{}]", shown.join(", "))
+}
+
+/// Map the values of a categorical factor in new data onto the levels of the fitted
+/// design (patsy's `categorical_to_int`). A value that is not one of the fitted levels
+/// is an error; a level that is missing from the new data is not.
+fn recode(
+    code: &str,
+    fitted: (&[String], Option<&[Num]>),
+    value: Value,
+) -> Result<Vec<Option<usize>>> {
+    let (levels, level_nums) = fitted;
+    let Value::Categorical {
+        codes,
+        levels: data_levels,
+        level_nums: data_nums,
+        bare,
+        ..
+    } = value
+    else {
+        return err(format!(
+            "{code} is categorical in the fitted design but numeric in the new data"
+        ));
+    };
+    // A data frame column that is a categorical dtype must have the fitted categories,
+    // in the fitted order. Values wrapped in `C()` are matched one by one instead.
+    if let Some(cats) = bare
+        && cats != levels
+    {
+        return err(format!(
+            "{code}: mismatching levels: expected {}, got {}",
+            show_levels(levels, false),
+            show_levels(&cats, false)
+        ));
+    }
+    let mut seen = vec![false; data_levels.len()];
+    for c in codes.iter().flatten() {
+        seen[*c] = true;
+    }
+    let target: Vec<Option<usize>> = match (data_nums.as_deref(), level_nums) {
+        (Some(dn), Some(fnum)) => {
+            let index: HashMap<NumKey, usize> = fnum
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &n)| num_key(n).map(|k| (k, i)))
+                .collect();
+            dn.iter()
+                .map(|&n| num_key(n).and_then(|k| index.get(&k).copied()))
+                .collect()
+        }
+        (None, None) => {
+            let index: HashMap<&str, usize> = levels
+                .iter()
+                .enumerate()
+                .map(|(i, l)| (l.as_str(), i))
+                .collect();
+            data_levels
+                .iter()
+                .map(|l| index.get(l.as_str()).copied())
+                .collect()
+        }
+        // Numbers against strings never match, as in Python.
+        _ => vec![None; data_levels.len()],
+    };
+    codes
+        .into_iter()
+        .map(|c| match c {
+            None => Ok(None),
+            Some(i) => match target[i] {
+                Some(t) => Ok(Some(t)),
+                None => err(format!(
+                    "{code}: Error converting data to categorical: observation with value {} \
+                     does not match any of the expected levels (expected: {})",
+                    if data_nums.is_some() {
+                        data_levels[i].clone()
+                    } else {
+                        format!("'{}'", data_levels[i])
+                    },
+                    show_levels(levels, level_nums.is_some())
+                )),
+            },
+        })
+        .collect()
+}
+
+/// Build the design matrix of new observations from a fitted design, as
+/// `patsy.build_design_matrices([design_info], data)` does.
+///
+/// The fitted design decides everything that depends on the data it was fitted on:
+///
+/// * `center(x)` subtracts, and `standardize(x)` (and `scale(x)`) subtract and divide
+///   by, the mean and standard deviation of the fitted data, not of `data`;
+/// * a categorical factor has the levels of the fitted data, in that order, and its
+///   contrast: a level that is missing from `data` still has its column (all zero), and
+///   the reference level of a Treatment coding stays the one of the fitted data;
+/// * a value of `data` that is not one of the fitted levels is an `Err`
+///   (patsy raises "observation with value ... does not match any of the expected
+///   levels"). So is a data frame column of a categorical dtype
+///   (`Column::Categorical` with explicit `levels`) whose levels differ from the fitted
+///   ones, as in patsy; a string column may contain any subset of them;
+/// * functions without state (`np.log`, `I(...)`, products) are evaluated on `data`.
+///
+/// Rows with a missing value (`NaN`, `None`) in any factor of the design are dropped, and
+/// [`DesignMatrix::rows`] says which rows of `data` were kept, as for [`dmatrix`]. As
+/// there, an infinite value in the result is an `Err`. `data` needs the columns of the
+/// right-hand side only, not the response.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, build_design_matrices, dmatrix};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: d = patsy.dmatrix("C(g) + standardize(x)", train)
+/// //         patsy.build_design_matrices([d.design_info], new)
+/// let train = DataFrame::from_columns([
+///     ("g", Column::categorical(["a", "b", "c", "a"])),
+///     ("x", Column::float([1.0, 2.0, 3.0, 6.0])),
+/// ])?;
+/// let d = dmatrix("C(g) + standardize(x)", &train)?;
+///
+/// // A batch without the level "b" and with a missing x: the second row is dropped.
+/// let new = DataFrame::from_columns([
+///     ("g", Column::categorical(["c", "a", "a"])),
+///     ("x", Column::float([3.0, f64::NAN, 4.0])),
+/// ])?;
+/// let m = build_design_matrices(&d.design_info, &new)?;
+/// assert_eq!(m.names, d.names);
+/// assert_eq!(m.rows, [0, 2]);
+/// // x = 3 is standardized with the mean 3 and standard deviation sqrt(3.5) of `train`.
+/// assert_eq!(m.x[(0, 3)], 0.0);
+///
+/// // A level the fitted design has not seen is an error.
+/// let unseen = DataFrame::from_columns([
+///     ("g", Column::categorical(["z"])),
+///     ("x", Column::float([1.0])),
+/// ])?;
+/// assert!(build_design_matrices(&d.design_info, &unseen).is_err());
+/// # Ok(())
+/// # }
+/// ```
+pub fn build_design_matrices<D: DataSource + ?Sized>(
+    info: &DesignInfo,
+    data: &D,
+) -> Result<DesignMatrix> {
+    let n = data.height();
+    let mut factor_data: Vec<Option<Data>> = Vec::with_capacity(info.factors.len());
+    for factor in &info.factors {
+        let Some(f) = factor else {
+            factor_data.push(None);
+            continue;
+        };
+        let mut memo = Memo::apply(&f.states);
+        let value = eval_factor(&f.code, &f.expr, data, n, &mut memo)?;
+        memo.finish()?;
+        factor_data.push(Some(match (&f.kind, value) {
+            (FactorKind::Numeric, Value::Numeric { data, .. }) => Data::Numeric(Cow::Owned(data)),
+            (FactorKind::Numeric, Value::Categorical { .. }) => {
+                return err(format!(
+                    "{} is numeric in the fitted design but categorical in the new data",
+                    f.code
+                ));
+            }
+            (
+                FactorKind::Categorical {
+                    levels, level_nums, ..
+                },
+                value,
+            ) => Data::Categorical(Cow::Owned(recode(
+                &f.code,
+                (levels, level_nums.as_deref()),
+                value,
+            )?)),
+        }));
+    }
+    let keep = complete_rows(&factor_data, n);
+    let rows: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
+    let (names, columns) = assemble(&info.factors, &info.subterms, &factor_data, &rows)?;
+    if names != info.column_names {
+        return err("internal error: the columns differ from those of the fitted design");
+    }
+    let x = finish_matrix(&names, &columns, &rows)?;
+    Ok(DesignMatrix {
+        x,
+        names,
+        rows,
+        design_info: info.clone(),
     })
 }
 
 /// Build the design matrix of a one-sided formula (`patsy.dmatrix`), for
 /// example `"~ x1 + C(g)"` or `"x1 + C(g)"`.
+///
+/// The result carries its fitted design in [`DesignMatrix::design_info`], which
+/// [`build_design_matrices`] applies to new observations.
 ///
 /// # Examples
 ///
@@ -491,11 +935,15 @@ pub fn dmatrix<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Design
         x: b.x,
         names: b.names,
         rows: b.rows,
+        design_info: b.info,
     })
 }
 
 /// Build the response and design matrix of a two-sided formula
 /// (`patsy.dmatrices`), dropping rows with missing values.
+///
+/// The fitted design of the right-hand side is in
+/// [`DesignMatrices::x_design_info`], for [`build_design_matrices`].
 ///
 /// # Examples
 ///
@@ -534,5 +982,6 @@ pub fn dmatrices<D: DataSource + ?Sized>(formula: &str, data: &D) -> Result<Desi
         x: b.x,
         x_names: b.names,
         rows: b.rows,
+        x_design_info: b.info,
     })
 }
