@@ -119,4 +119,34 @@ def build(rng, index):
     return {"kind": "invalid" if invalid else "formula", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
 
 
-MODELS = {"formula": build}
+def build_reuse(rng, index):
+    """A design fitted on one random frame, applied to another (patsy.build_design_matrices).
+
+    The second frame is drawn like the first, so it has other numeric moments, a different
+    number of rows, often fewer (or more) levels of `g` and other values of `k`: an omitted level
+    must keep its column, an unseen level is an error in patsy (and then Rust must not return
+    non-finite numbers).
+    """
+    n = int(draw_n(rng, 3, lo_extra=2, hi=300))
+    train = make_frame(rng, n)
+    new = make_frame(rng, int(draw_n(rng, 1, lo_extra=2, hi=100)))
+    formula = "~ " + random_formula(rng).split("~", 1)[1]
+    inp = {"columns": frame_json(train), "new_columns": frame_json(new), "formula": formula}
+    holder = {}
+
+    def go():
+        d = patsy.dmatrix(formula, train, return_type="dataframe", NA_action="drop")
+        r = patsy.build_design_matrices([d.design_info], new, return_type="dataframe", NA_action="drop")[0]
+        holder["names"] = list(r.design_info.column_names)
+        return {"x": r.to_numpy(), "rows": np.asarray([int(new.index.get_loc(i)) for i in r.index], float),
+                "ncols": np.asarray(float(r.shape[1]))}
+
+    expected, err = run_sm(go)
+    meta = {"n": n, "gray": False}
+    if expected is not None:
+        expected["names_match"] = np.asarray(1.0)
+        inp["names"] = holder["names"]
+    return {"kind": "formula_reuse", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
+
+
+MODELS = {"formula": build, "formula_reuse": build_reuse}

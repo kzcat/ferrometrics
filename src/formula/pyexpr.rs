@@ -484,6 +484,11 @@ pub(crate) enum Value {
         level_nums: Option<Vec<Num>>,
         /// How the factor is coded: Treatment unless `C(x, contrast)` says otherwise.
         contrast: Contrast,
+        /// The categories of the data frame column when the factor is that column as it is,
+        /// a pandas `Categorical` in patsy's terms (an explicit level order); `None` once
+        /// `C()` has wrapped it, or when the levels were found from the values. patsy
+        /// compares the categories of such a column with the levels of a fitted design.
+        bare: Option<Vec<String>>,
     },
 }
 
@@ -505,6 +510,7 @@ impl Value {
                 exact: Some(v.clone()),
             },
             Column::Categorical { values, levels } => {
+                let explicit = levels.is_some();
                 let levels = match levels {
                     Some(l) => l.clone(),
                     None => {
@@ -530,6 +536,7 @@ impl Value {
                     .collect::<Result<_>>()?;
                 Value::Categorical {
                     codes,
+                    bare: explicit.then(|| levels.clone()),
                     levels,
                     level_nums: None,
                     contrast: Contrast::default(),
@@ -597,6 +604,7 @@ impl Value {
                 levels,
                 level_nums,
                 contrast,
+                ..
             } => (codes, levels, level_nums, contrast),
         };
         let contrast = contrast.unwrap_or(old_contrast);
@@ -606,6 +614,7 @@ impl Value {
                 levels: old_labels,
                 level_nums: old_nums,
                 contrast,
+                bare: None,
             });
         };
         if lits.iter().any(|l| matches!(l, Lit::None)) {
@@ -644,6 +653,7 @@ impl Value {
             levels: lits.iter().map(Lit::label).collect(),
             level_nums: new_nums,
             contrast,
+            bare: None,
         })
     }
 
@@ -805,28 +815,146 @@ fn contrast_from(e: &Expr) -> Result<Option<Contrast>> {
     }))
 }
 
+/// What a stateful transform (`center`, `standardize`) learned from the data it was
+/// fitted on, which patsy keeps in its `memorize_*` state and applies again to new data.
+#[derive(Debug, Clone)]
+pub(crate) enum Stateful {
+    /// `patsy.state.Center`: the mean of the whole column.
+    Center { mean: f64 },
+    /// `patsy.state.Standardize`: the count, the mean and the sum of squared deviations
+    /// of Welford's online update. The standard deviation is taken from them when the
+    /// transform is applied, because it depends on the call's `ddof`.
+    Standardize { n: f64, mean: f64, m2: f64 },
+}
+
+/// Two states are equal when their numbers are the same bit for bit, so that a state
+/// learned from a column with a missing value (a `NaN` mean) equals itself and a design
+/// equals its own copy.
+impl PartialEq for Stateful {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Stateful::Center { mean: a }, Stateful::Center { mean: b }) => {
+                a.to_bits() == b.to_bits()
+            }
+            (
+                Stateful::Standardize { n, mean, m2 },
+                Stateful::Standardize {
+                    n: n2,
+                    mean: mean2,
+                    m2: m22,
+                },
+            ) => {
+                n.to_bits() == n2.to_bits()
+                    && mean.to_bits() == mean2.to_bits()
+                    && m2.to_bits() == m22.to_bits()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The states of the stateful transforms of one factor, in the order the expression
+/// evaluates them (an argument before the call that uses it).
+///
+/// The same expression is evaluated twice in the life of a design. While the design is
+/// fitted, every `center(...)` and `standardize(...)` call learns its state from its
+/// argument; when new rows are built from the fitted design, the call reads the state
+/// that was learned.
+pub(crate) enum Memo<'a> {
+    /// Learn states and record them.
+    Fit(Vec<Stateful>),
+    /// Use the recorded states, and the position of the next one.
+    Apply(&'a [Stateful], usize),
+}
+
+impl<'a> Memo<'a> {
+    pub(crate) fn fit() -> Self {
+        Memo::Fit(Vec::new())
+    }
+
+    pub(crate) fn apply(states: &'a [Stateful]) -> Self {
+        Memo::Apply(states, 0)
+    }
+
+    /// The learned states of a fit.
+    pub(crate) fn into_states(self) -> Vec<Stateful> {
+        match self {
+            Memo::Fit(states) => states,
+            Memo::Apply(..) => Vec::new(),
+        }
+    }
+
+    /// Fail unless an application used every recorded state.
+    pub(crate) fn finish(&self) -> Result<()> {
+        match self {
+            Memo::Apply(states, used) if *used != states.len() => {
+                err("internal error: a stateful transform was not evaluated")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The state of the call being evaluated: learn it with `learn` in a fit, read the
+    /// next recorded one when applying.
+    fn state(&mut self, learn: impl FnOnce() -> Stateful) -> Result<Stateful> {
+        match self {
+            Memo::Fit(states) => {
+                let s = learn();
+                states.push(s.clone());
+                Ok(s)
+            }
+            Memo::Apply(states, next) => {
+                let s = states.get(*next).cloned();
+                *next += 1;
+                s.map_or_else(
+                    || err("internal error: a stateful transform has no recorded state"),
+                    Ok,
+                )
+            }
+        }
+    }
+}
+
 /// `patsy.builtins.center`: subtract the mean of the whole column.
 ///
 /// Like patsy, the mean is taken over every row of the data, including rows that
 /// are dropped later for a missing value elsewhere; a `NaN` in the column makes
-/// every row `NaN`.
-fn center(x: &[f64]) -> Vec<f64> {
-    let mean = x.iter().sum::<f64>() / x.len() as f64;
-    x.iter().map(|v| v - mean).collect()
+/// every row `NaN`. Applied to new data, the mean is the one of the fitted data.
+fn center(x: &[f64], memo: &mut Memo) -> Result<Vec<f64>> {
+    let state = memo.state(|| Stateful::Center {
+        mean: x.iter().sum::<f64>() / x.len() as f64,
+    })?;
+    let Stateful::Center { mean } = state else {
+        return err("internal error: the recorded state is not that of center()");
+    };
+    Ok(x.iter().map(|v| v - mean).collect())
 }
 
 /// `patsy.builtins.standardize(x, center=True, rescale=True, ddof=0)`, with
-/// patsy's online (Welford) update for the mean and sum of squares.
-fn standardize(x: &[f64], center: bool, rescale: bool, ddof: f64) -> Vec<f64> {
-    let (mut n, mut mean, mut m2) = (0.0f64, 0.0f64, 0.0f64);
-    for &v in x {
-        n += 1.0;
-        let delta = v - mean;
-        mean += delta / n;
-        m2 += delta * (v - mean);
-    }
+/// patsy's online (Welford) update for the mean and sum of squares. Applied to new
+/// data, the mean and the standard deviation are those of the fitted data.
+fn standardize(
+    x: &[f64],
+    center: bool,
+    rescale: bool,
+    ddof: f64,
+    memo: &mut Memo,
+) -> Result<Vec<f64>> {
+    let state = memo.state(|| {
+        let (mut n, mut mean, mut m2) = (0.0f64, 0.0f64, 0.0f64);
+        for &v in x {
+            n += 1.0;
+            let delta = v - mean;
+            mean += delta / n;
+            m2 += delta * (v - mean);
+        }
+        Stateful::Standardize { n, mean, m2 }
+    })?;
+    let Stateful::Standardize { n, mean, m2 } = state else {
+        return err("internal error: the recorded state is not that of standardize()");
+    };
     let sd = (m2 / (n - ddof)).sqrt();
-    x.iter()
+    Ok(x.iter()
         .map(|&v| {
             let mut v = v;
             if center {
@@ -837,7 +965,7 @@ fn standardize(x: &[f64], center: bool, rescale: bool, ddof: f64) -> Vec<f64> {
             }
             v
         })
-        .collect()
+        .collect())
 }
 
 fn flag(e: Option<&Expr>, default: bool, name: &str) -> Result<bool> {
@@ -1121,11 +1249,16 @@ fn array_op(op: BinOp, a: Evaluated, b: Evaluated) -> Result<Value> {
 
 impl Expr {
     /// Evaluate against `data`. A numeric literal has length 1 until it meets a column.
-    pub(crate) fn eval<D: DataSource + ?Sized>(&self, data: &D) -> Result<Value> {
-        self.eval_scalar_or_value(data).map(Evaluated::into_value)
+    pub(crate) fn eval<D: DataSource + ?Sized>(&self, data: &D, memo: &mut Memo) -> Result<Value> {
+        self.eval_scalar_or_value(data, memo)
+            .map(Evaluated::into_value)
     }
 
-    fn eval_scalar_or_value<D: DataSource + ?Sized>(&self, data: &D) -> Result<Evaluated> {
+    fn eval_scalar_or_value<D: DataSource + ?Sized>(
+        &self,
+        data: &D,
+        memo: &mut Memo,
+    ) -> Result<Evaluated> {
         match self {
             Expr::Number {
                 value,
@@ -1145,8 +1278,8 @@ impl Expr {
             Expr::Str(_) | Expr::List(_) => {
                 err("a string or list cannot be used as a factor on its own")
             }
-            Expr::Pos(e) => e.eval_scalar_or_value(data),
-            Expr::Neg(e) => match e.eval_scalar_or_value(data)? {
+            Expr::Pos(e) => e.eval_scalar_or_value(data, memo),
+            Expr::Neg(e) => match e.eval_scalar_or_value(data, memo)? {
                 Evaluated::Scalar(Scalar::Int(v)) => match v.checked_neg() {
                     Some(v) => Ok(Evaluated::Scalar(Scalar::Int(v))),
                     None => int_overflow(),
@@ -1173,7 +1306,8 @@ impl Expr {
                 }
             },
             Expr::Bin(op, a, b) => {
-                let (va, vb) = (a.eval_scalar_or_value(data)?, b.eval_scalar_or_value(data)?);
+                let va = a.eval_scalar_or_value(data, memo)?;
+                let vb = b.eval_scalar_or_value(data, memo)?;
                 match (va, vb) {
                     (Evaluated::Scalar(x), Evaluated::Scalar(y)) => {
                         scalar_op(*op, x, y).map(Evaluated::Scalar)
@@ -1181,7 +1315,7 @@ impl Expr {
                     (va, vb) => array_op(*op, va, vb).map(Evaluated::Value),
                 }
             }
-            Expr::Call(func, args, kwargs) => eval_call(func, args, kwargs, data),
+            Expr::Call(func, args, kwargs) => eval_call(func, args, kwargs, data, memo),
         }
     }
 }
@@ -1191,6 +1325,7 @@ fn eval_call<D: DataSource + ?Sized>(
     args: &[Expr],
     kwargs: &[(String, Expr)],
     data: &D,
+    memo: &mut Memo,
 ) -> Result<Evaluated> {
     let value = |v: Result<Value>| v.map(Evaluated::Value);
     match func {
@@ -1205,7 +1340,7 @@ fn eval_call<D: DataSource + ?Sized>(
                 Some(Expr::Name(n)) if n == "None" => None,
                 Some(e) => Some(literal_list(e)?),
             };
-            value(inner.eval(data)?.into_categorical(contrast, levels))
+            value(inner.eval(data, memo)?.into_categorical(contrast, levels))
         }
         "Q" => {
             let slots = bind(func, args, kwargs, &["name"])?;
@@ -1222,15 +1357,15 @@ fn eval_call<D: DataSource + ?Sized>(
             let Some(x) = slots[0] else {
                 return err("center() needs data");
             };
-            let (x, _) = x.eval(data)?.into_numeric("center()")?;
-            Ok(Evaluated::Value(Value::numeric(center(&x))))
+            let (x, _) = x.eval(data, memo)?.into_numeric("center()")?;
+            Ok(Evaluated::Value(Value::numeric(center(&x, memo)?)))
         }
         "standardize" | "scale" => {
             let slots = bind(func, args, kwargs, &["x", "center", "rescale", "ddof"])?;
             let Some(x) = slots[0] else {
                 return err(format!("{func}() needs data"));
             };
-            let (x, _) = x.eval(data)?.into_numeric(func)?;
+            let (x, _) = x.eval(data, memo)?.into_numeric(func)?;
             let ddof = match slots[3].map(literal).transpose()? {
                 None => 0.0,
                 Some(l) => l
@@ -1242,7 +1377,8 @@ fn eval_call<D: DataSource + ?Sized>(
                 flag(slots[1], true, "center")?,
                 flag(slots[2], true, "rescale")?,
                 ddof,
-            ))))
+                memo,
+            )?)))
         }
         "np.log" | "np.exp" | "np.sqrt" | "I" => {
             if !kwargs.is_empty() {
@@ -1256,9 +1392,9 @@ fn eval_call<D: DataSource + ?Sized>(
             };
             if func == "I" {
                 // `I(x)` hands back what it is given, a Python number included.
-                return arg.eval_scalar_or_value(data);
+                return arg.eval_scalar_or_value(data, memo);
             }
-            let v = arg.eval(data)?;
+            let v = arg.eval(data, memo)?;
             let math = |name: &str, f: fn(f64) -> f64, v: Value| -> Result<Value> {
                 let (d, _) = v.into_numeric(name)?;
                 Ok(Value::numeric(d.into_iter().map(f).collect()))
