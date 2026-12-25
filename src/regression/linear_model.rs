@@ -486,13 +486,17 @@ impl RegressionResults {
     /// lowered to its rank, as statsmodels does; with rank 0 the F statistic is NaN (0 / 0)
     /// and the chi-squared statistic is 0, both with a NaN p-value.
     ///
-    /// Differences from statsmodels: an `r_matrix` whose rows are linearly dependent
-    /// returns an error (statsmodels accepts it and lowers the degrees of freedom), and
-    /// so does a covariance that is NaN or infinite
-    /// ([#76](https://github.com/kzcat/ferrometrics/issues/76)). `cov_p`, `invcov` and
-    /// `df_constraints` are in [`wald_test_with`](Self::wald_test_with); constraint strings
-    /// are not supported yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)). Invalid
-    /// shapes are errors as in [`t_test`](Self::t_test).
+    /// Rows of `r_matrix` that are linearly dependent (a restriction given twice, or `x1 = 0`,
+    /// `x2 = 0` and `x1 + x2 = 0`) are accepted, as in statsmodels, which emits a
+    /// `ValueWarning` and uses the rank of `R V R'` as the number of restrictions: the F
+    /// statistic is divided by it, and it is `df_num` and the degrees of freedom of the
+    /// chi-squared distribution. Compare `df_num` with `r_matrix.nrows()` to detect it.
+    /// `q` that contradicts dependent rows is not an error either: the statistic uses the
+    /// pseudo-inverse. A covariance of the restrictions that is NaN or infinite is an
+    /// error. `cov_p`, `invcov` and `df_constraints` are in
+    /// [`wald_test_with`](Self::wald_test_with); constraint strings and dictionaries are in
+    /// [`wald_test_constraint`](Self::wald_test_constraint). Invalid shapes are errors as in
+    /// [`t_test`](Self::t_test).
     ///
     /// # Examples
     ///

@@ -110,8 +110,11 @@ pub struct WaldTestResults {
     pub pvalue: f64,
     /// Distribution that gives `pvalue`.
     pub distribution: WaldDistribution,
-    /// Number of restrictions. If their covariance is singular this is its rank, as in
-    /// statsmodels (which warns). For the chi-squared test statsmodels calls it `df_denom`.
+    /// Number of restrictions. If their covariance `R V R'` is singular this is its rank, as
+    /// in statsmodels (which emits a `ValueWarning`; there is no warning channel here, so
+    /// compare `df_num` with the number of rows of `R`). That happens for a design that is
+    /// rank deficient and for a restriction matrix with linearly dependent rows. For the
+    /// chi-squared test statsmodels calls it `df_denom`.
     pub df_num: f64,
     /// Residual degrees of freedom of the model for the F test, `None` for chi-squared.
     pub df_denom: Option<f64>,
@@ -331,15 +334,10 @@ pub(crate) fn wald_test(
     if let Some(c) = &opts.cov_p {
         check_cov_p(m, "cov_p", c)?;
     }
-    // A restriction matrix with dependent rows (duplicated or redundant restrictions)
-    // is refused. statsmodels accepts it and lowers the degrees of freedom.
+    // No check of the rank of `R`: like statsmodels, a restriction matrix with dependent rows
+    // (a duplicated or redundant restriction) goes on, and the rank of `R V R'` below lowers
+    // the number of restrictions.
     let n_restrictions = r_matrix.nrows();
-    let rank_r = crate::tools::matrix_rank(r_matrix)?;
-    if rank_r < n_restrictions {
-        return Err(Error::InvalidInput(format!(
-            "r_matrix is rank deficient: {n_restrictions} restrictions but rank {rank_r}"
-        )));
-    }
     let rbq = r_matrix * m.params - &q;
     // The inverse covariance of the restrictions, and the number of restrictions J.
     let (inv, j) = if let Some(invcov) = &opts.invcov {
