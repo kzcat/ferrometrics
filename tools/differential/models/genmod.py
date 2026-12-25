@@ -24,6 +24,14 @@ LINK_CLASSES = {
 # findings/README.md (j)
 CLOGLOG_NEAR_ONE = 1e-10
 
+# A fitted value is `g^-1(eta)` with `eta = sum_j x_ij b_j + offset`, and the sum is only exact to
+# `eps * sum_j |x_ij b_j|`, whichever order it is summed in. When it cancels (`eta` far below the
+# terms of the sum, which an inverse link turns into a huge or sign-flipped mean) the fitted value is
+# determined by that rounding, and the two sides need not agree on it. A first screen,
+# `eps * sum_j |x_ij b_j| * |d g^-1 / d eta| / |mu_i|` above `FV_NOISE_MIN` for some row, decides
+# which cases get the measurement `fv_ref_spread`. findings/README.md (p)
+FV_NOISE_MIN = 1e-9
+
 # statsmodels' IRLS rejects a non-finite weight or working response in its weighted least-squares
 # step (`_MinimalWLS(check_endog=True, check_weights=True)`, statsmodels/regression/_tools.py), with
 # these two messages, whichever row it comes from. A row with a zero weight takes no part in the fit,
@@ -235,6 +243,56 @@ def params_ref_spread(fit, n, params):
         return v.max(axis=0) - v.min(axis=0), None
     except Exception as e:  # noqa: BLE001 - a failed measurement leaves the comparison strict
         return None, f"{type(e).__name__}: {str(e)[:200]}"
+
+
+def fitted_value_screen(X, inp, link, params, fitted):
+    """The largest `eps * sum_j |x_ij b_j| * |d g^-1 / d eta| / |mu_i|` over the rows (`FV_NOISE_MIN`):
+    the relative rounding noise of the most exposed fitted value. 0.0 when it is not finite."""
+    off = np.asarray(inp.get("offset", 0.0), float) + (np.log(inp["exposure"]) if "exposure" in inp else 0.0)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        eta = X @ params + off
+        terms = np.abs(X) @ np.abs(params) + np.abs(off)
+        noise = np.finfo(float).eps * terms * np.abs(link.inverse_deriv(eta)) / np.maximum(np.abs(fitted), 1e-300)
+    return float(np.max(noise)) if np.all(np.isfinite(noise)) else 0.0
+
+
+def fitted_ref_spread(fit, n, k, fitted):
+    """How far statsmodels' own fitted values move when the same input is presented differently:
+    the rows reversed and in six fixed random orders (the presentations of `params_ref_spread`), the
+    columns reversed (the linear predictor is summed in the other order), and the design multiplied
+    by 3 and by 0.7 (the scaled products round differently); the fit is the same in exact
+    arithmetic. A presentation that raises or gives a non-finite value (statsmodels' IRLS rejects a
+    non-finite weight, and a fitted mean at the boundary of the family makes one) is left out and
+    counted. Returns `(spread, failed)` with the absolute range `max - min` of each fitted value over
+    the remaining runs and the case's own, and the number of presentations left out of the ten; or
+    `(None, reason)` when fewer than two runs remain (the key is then left out of `meta`, and the
+    harness compares as strictly as before)."""
+    rng = np.random.default_rng(12345)
+    perms = [np.arange(n)[::-1]] + [rng.permutation(n) for _ in range(6)]
+    rev = np.arange(k)[::-1]
+    presentations = [(dict(rows=p), p) for p in perms] + [(dict(cols=rev), None)]
+    presentations += [(dict(mult=m), None) for m in (3.0, 0.7)]
+    runs, failed = [np.asarray(fitted, float)], 0
+    for kw, p in presentations:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with np.errstate(all="ignore"):
+                    f = np.asarray(fit(**kw).fittedvalues, float)
+        except Exception:  # noqa: BLE001 - this presentation is left out
+            f = None
+        if f is None or f.shape != (n,) or not np.all(np.isfinite(f)):
+            failed += 1
+            continue
+        if p is not None:
+            f, g = np.empty(n), f
+            f[p] = g
+        runs.append(f)
+    if len(runs) < 2:
+        return None, "fewer than two usable presentations"
+    v = np.array(runs)
+    return v.max(axis=0) - v.min(axis=0), failed
 
 
 def build_glm(rng, index):
@@ -457,6 +515,15 @@ def build_glm(rng, index):
                 meta["params_ref_spread"] = spread
             else:
                 meta["params_ref_spread_failed"] = why
+    if expected is not None and refit_rows is None:
+        mu_sm = np.asarray(expected["fittedvalues"], float)
+        if fitted_value_screen(X, inp, make_link(lspec), np.asarray(expected["params"], float), mu_sm) > FV_NOISE_MIN:
+            spread, failed = fitted_ref_spread(fit_used, n_used, X.shape[1], mu_sm)
+            if spread is not None:
+                meta["fv_ref_spread"] = spread
+                meta["fv_ref_spread_runs_failed"] = failed
+            else:
+                meta["fv_ref_spread_failed"] = failed
     if info["rank"] < X.shape[1]:
         # IRLS on a rank-deficient design: the pinv / lstsq cut-offs (statsmodels uses
         # lstsq(rcond=-1) for the step and pinv(X'X) for the covariance) decide on rounding noise
