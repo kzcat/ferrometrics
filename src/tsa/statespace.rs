@@ -44,6 +44,13 @@ pub(crate) trait Scalar:
     fn is_zero(self) -> bool;
     /// Modulus (absolute value for reals).
     fn modulus(self) -> f64;
+    /// The same kind of number with about twice the precision (double-double), used by
+    /// the filter when the initial state covariance is huge (see [`Ssm::p0_wide`]).
+    type Wide: Scalar<Wide = Self::Wide>;
+    /// Exact conversion to [`Scalar::Wide`].
+    fn widen(self) -> Self::Wide;
+    /// Rounding back from [`Scalar::Wide`].
+    fn narrow(w: Self::Wide) -> Self;
 }
 
 impl Scalar for f64 {
@@ -70,6 +77,13 @@ impl Scalar for f64 {
     }
     fn modulus(self) -> f64 {
         self.abs()
+    }
+    type Wide = Dd;
+    fn widen(self) -> Dd {
+        Dd::new(self)
+    }
+    fn narrow(w: Dd) -> f64 {
+        w.hi + w.lo
     }
 }
 
@@ -98,11 +112,21 @@ impl Scalar for Complex64 {
     fn modulus(self) -> f64 {
         self.norm()
     }
+    type Wide = Cdd;
+    fn widen(self) -> Cdd {
+        Cdd {
+            re: Dd::new(self.re),
+            im: Dd::new(self.im),
+        }
+    }
+    fn narrow(w: Cdd) -> Complex64 {
+        Complex64::new(w.re.hi + w.re.lo, w.im.hi + w.im.lo)
+    }
 }
 
 /// State-space matrices for one parameter vector.
 #[derive(Debug, Clone)]
-pub(crate) struct Ssm<T> {
+pub(crate) struct Ssm<T: Scalar> {
     /// Number of states.
     pub m: usize,
     /// Positions where the design row `Z` equals one (all other entries are zero).
@@ -125,6 +149,13 @@ pub(crate) struct Ssm<T> {
     pub a0: Vec<T>,
     /// Initial state covariance, row-major `m x m`.
     pub p0: Vec<T>,
+    /// The initial state covariance in double-double arithmetic, set when it is huge
+    /// relative to the scale (see `HUGE_INIT_RATIO` in `sarimax.rs`). The filter then
+    /// runs in double-double arithmetic from it: the covariance of a nearly defective
+    /// transition matrix has entries of 1e17 or more whose Schur complements (the
+    /// forecast error variances after the first observations) are of the size of
+    /// `sigma2`, so the rounding of `p0` to `f64` alone already destroys them.
+    pub p0_wide: Option<Vec<T::Wide>>,
 }
 
 /// Output of [`kalman_filter`].
@@ -146,6 +177,30 @@ pub(crate) struct FilterOutput<T> {
 }
 
 impl<T: Scalar> Ssm<T> {
+    /// The same model in [`Scalar::Wide`] arithmetic (every entry converted exactly),
+    /// starting from the covariance `p0`.
+    fn widen(&self, p0: &[T::Wide]) -> Ssm<T::Wide> {
+        let w = |v: &[T]| v.iter().map(|x| x.widen()).collect::<Vec<_>>();
+        Ssm {
+            m: self.m,
+            design: self.design.clone(),
+            obs_intercept: w(&self.obs_intercept),
+            intercept_state: self.intercept_state,
+            state_intercept: w(&self.state_intercept),
+            transition: self
+                .transition
+                .iter()
+                .map(|&(i, j, v)| (i, j, v.widen()))
+                .collect(),
+            selection: w(&self.selection),
+            sigma2: self.sigma2.widen(),
+            obs_cov: self.obs_cov.widen(),
+            a0: w(&self.a0),
+            p0: p0.to_vec(),
+            p0_wide: None,
+        }
+    }
+
     fn intercept_at(v: &[T], t: usize) -> T {
         v.get(t).copied().unwrap_or(T::from_f64(0.0))
     }
@@ -241,11 +296,26 @@ const CONVERGENCE_TOLERANCE: f64 = 1e-19;
 /// the observed recursion.
 /// `steady_state = false` disables this shortcut, which keeps the
 /// likelihood a smooth function of the parameters (used while optimizing).
+///
+/// When the model carries a double-double initial covariance ([`Ssm::p0_wide`]),
+/// the whole filter runs in double-double arithmetic and its output is rounded back.
 pub(crate) fn kalman_filter<T: Scalar>(
     ssm: &Ssm<T>,
     y: &[f64],
     steady_state: bool,
 ) -> FilterOutput<T> {
+    if let Some(p0) = &ssm.p0_wide {
+        let out = kalman_filter(&ssm.widen(p0), y, steady_state);
+        let n = |v: Vec<T::Wide>| v.into_iter().map(T::narrow).collect::<Vec<T>>();
+        return FilterOutput {
+            llf_obs: n(out.llf_obs),
+            forecast_error: n(out.forecast_error),
+            forecast: n(out.forecast),
+            forecast_error_cov: n(out.forecast_error_cov),
+            a: n(out.a),
+            p: n(out.p),
+        };
+    }
     let m = ssm.m;
     let n = y.len();
     let ln2pi = T::from_f64((2.0 * std::f64::consts::PI).ln());
@@ -495,8 +565,8 @@ fn doubling_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
 }
 
 /// Double-double number: an unevaluated sum `hi + lo` with about 32 digits.
-#[derive(Clone, Copy)]
-struct Dd {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Dd {
     hi: f64,
     lo: f64,
 }
@@ -516,7 +586,10 @@ impl Dd {
             lo: (a - (s - bb)) + (b - bb),
         }
     }
+}
 
+impl Add for Dd {
+    type Output = Dd;
     fn add(self, o: Dd) -> Dd {
         let s = Dd::two_sum(self.hi, o.hi);
         let t = Dd::two_sum(self.lo, o.lo);
@@ -524,81 +597,223 @@ impl Dd {
         let d = Dd::two_sum(c.hi, c.lo + t.lo);
         Dd { hi: d.hi, lo: d.lo }
     }
+}
 
+impl Neg for Dd {
+    type Output = Dd;
     fn neg(self) -> Dd {
         Dd {
             hi: -self.hi,
             lo: -self.lo,
         }
     }
+}
 
+impl Sub for Dd {
+    type Output = Dd;
+    #[allow(clippy::suspicious_arithmetic_impl)]
     fn sub(self, o: Dd) -> Dd {
-        self.add(o.neg())
+        self + (-o)
     }
+}
 
+impl Mul for Dd {
+    type Output = Dd;
     fn mul(self, o: Dd) -> Dd {
         let p = self.hi * o.hi;
         let e = self.hi.mul_add(o.hi, -p);
         let lo = e + (self.hi * o.lo + self.lo * o.hi);
         Dd::two_sum(p, lo)
     }
+}
 
+impl Div for Dd {
+    type Output = Dd;
+    #[allow(clippy::suspicious_arithmetic_impl)]
     fn div(self, o: Dd) -> Dd {
         let q1 = self.hi / o.hi;
-        let r = self.sub(o.mul(Dd::new(q1)));
+        let r = self - o * Dd::new(q1);
         let q2 = r.hi / o.hi;
-        let r = r.sub(o.mul(Dd::new(q2)));
+        let r = r - o * Dd::new(q2);
         let q3 = r.hi / o.hi;
-        Dd::two_sum(q1, q2).add(Dd::new(q3))
+        Dd::two_sum(q1, q2) + Dd::new(q3)
     }
 }
 
-/// Solve the dense row-major system `a x = b` in double-double arithmetic by
-/// Gaussian elimination with partial pivoting (`None` if singular).
-fn solve_dd(mut a: Vec<Dd>, mut b: Vec<Dd>) -> Option<Vec<Dd>> {
-    let n = b.len();
-    for col in 0..n {
-        let piv = (col..n).max_by(|&i, &j| {
-            a[i * n + col]
-                .hi
-                .abs()
-                .partial_cmp(&a[j * n + col].hi.abs())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })?;
-        if a[piv * n + col].hi == 0.0 {
-            return None;
+impl AddAssign for Dd {
+    fn add_assign(&mut self, o: Dd) {
+        *self = *self + o;
+    }
+}
+
+impl SubAssign for Dd {
+    fn sub_assign(&mut self, o: Dd) {
+        *self = *self - o;
+    }
+}
+
+impl Scalar for Dd {
+    fn from_f64(v: f64) -> Self {
+        Dd::new(v)
+    }
+    fn re(self) -> f64 {
+        self.hi + self.lo
+    }
+    fn im(self) -> f64 {
+        0.0
+    }
+    fn mag(self) -> f64 {
+        self.hi.abs()
+    }
+    /// Logarithm to `f64` accuracy (the filter rounds every log-likelihood term to
+    /// `f64`): `ln(hi) + lo / hi`.
+    fn ln(self) -> Self {
+        Dd::new(self.hi.ln() + self.lo / self.hi)
+    }
+    /// Square root with one Newton step from the `f64` root.
+    fn sqrt(self) -> Self {
+        let s = self.hi.sqrt();
+        if s == 0.0 || !s.is_finite() {
+            return Dd::new(s);
         }
-        if piv != col {
-            for k in 0..n {
-                a.swap(piv * n + k, col * n + k);
-            }
-            b.swap(piv, col);
-        }
-        let d = a[col * n + col];
-        for r in col + 1..n {
-            if a[r * n + col].hi == 0.0 {
-                continue;
-            }
-            let factor = a[r * n + col].div(d);
-            for k in col..n {
-                let v = a[col * n + k];
-                a[r * n + k] = a[r * n + k].sub(factor.mul(v));
-            }
-            b[r] = b[r].sub(factor.mul(b[col]));
+        let sd = Dd::new(s);
+        sd + (self - sd * sd) / Dd::new(2.0 * s)
+    }
+    fn is_zero(self) -> bool {
+        self.hi == 0.0 && self.lo == 0.0
+    }
+    fn modulus(self) -> f64 {
+        self.re().abs()
+    }
+    type Wide = Dd;
+    fn widen(self) -> Dd {
+        self
+    }
+    fn narrow(w: Dd) -> Dd {
+        w
+    }
+}
+
+/// Complex double-double number (real and imaginary part each a [`Dd`]), the wide
+/// counterpart of `Complex64` for complex-step derivatives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Cdd {
+    re: Dd,
+    im: Dd,
+}
+
+impl Add for Cdd {
+    type Output = Cdd;
+    fn add(self, o: Cdd) -> Cdd {
+        Cdd {
+            re: self.re + o.re,
+            im: self.im + o.im,
         }
     }
-    for col in (0..n).rev() {
-        let mut s = b[col];
-        for k in col + 1..n {
-            s = s.sub(a[col * n + k].mul(b[k]));
+}
+
+impl Sub for Cdd {
+    type Output = Cdd;
+    fn sub(self, o: Cdd) -> Cdd {
+        Cdd {
+            re: self.re - o.re,
+            im: self.im - o.im,
         }
-        b[col] = s.div(a[col * n + col]);
     }
-    Some(b)
+}
+
+impl Neg for Cdd {
+    type Output = Cdd;
+    fn neg(self) -> Cdd {
+        Cdd {
+            re: -self.re,
+            im: -self.im,
+        }
+    }
+}
+
+impl Mul for Cdd {
+    type Output = Cdd;
+    fn mul(self, o: Cdd) -> Cdd {
+        Cdd {
+            re: self.re * o.re - self.im * o.im,
+            im: self.re * o.im + self.im * o.re,
+        }
+    }
+}
+
+impl Div for Cdd {
+    type Output = Cdd;
+    fn div(self, o: Cdd) -> Cdd {
+        let d = o.re * o.re + o.im * o.im;
+        Cdd {
+            re: (self.re * o.re + self.im * o.im) / d,
+            im: (self.im * o.re - self.re * o.im) / d,
+        }
+    }
+}
+
+impl AddAssign for Cdd {
+    fn add_assign(&mut self, o: Cdd) {
+        *self = *self + o;
+    }
+}
+
+impl SubAssign for Cdd {
+    fn sub_assign(&mut self, o: Cdd) {
+        *self = *self - o;
+    }
+}
+
+impl Scalar for Cdd {
+    fn from_f64(v: f64) -> Self {
+        Cdd {
+            re: Dd::new(v),
+            im: Dd::ZERO,
+        }
+    }
+    fn re(self) -> f64 {
+        self.re.re()
+    }
+    fn im(self) -> f64 {
+        self.im.re()
+    }
+    fn mag(self) -> f64 {
+        self.re.mag().max(self.im.mag())
+    }
+    /// Logarithm to `f64` accuracy, as [`Dd::ln`].
+    fn ln(self) -> Self {
+        let z = Complex64::new(self.re.re(), self.im.re()).ln();
+        Cdd {
+            re: Dd::new(z.re),
+            im: Dd::new(z.im),
+        }
+    }
+    /// Square root to `f64` accuracy (not used by the filter).
+    fn sqrt(self) -> Self {
+        let z = Complex64::new(self.re.re(), self.im.re()).sqrt();
+        Cdd {
+            re: Dd::new(z.re),
+            im: Dd::new(z.im),
+        }
+    }
+    fn is_zero(self) -> bool {
+        self.re.is_zero() && self.im.is_zero()
+    }
+    fn modulus(self) -> f64 {
+        self.re.re().hypot(self.im.re())
+    }
+    type Wide = Cdd;
+    fn widen(self) -> Cdd {
+        self
+    }
+    fn narrow(w: Cdd) -> Cdd {
+        w
+    }
 }
 
 /// Largest system that [`kron_lyapunov`] solves; the cost grows with its cube.
-const KRON_MAX_ORDER: usize = 400;
+pub(crate) const KRON_MAX_ORDER: usize = 400;
 
 /// Solve `(I - A (x) A) vec(X) = vec(Q)` in double-double arithmetic. `None`
 /// when the system is larger than [`KRON_MAX_ORDER`] unknowns or singular.
@@ -610,32 +825,51 @@ const KRON_MAX_ORDER: usize = 400;
 /// it, so the scores (and with them the covariance) are reported as `NaN`
 /// there (#69).
 fn kron_lyapunov<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T>> {
+    if a.iter().chain(q).any(|v| v.im() != 0.0) {
+        return None;
+    }
+    let re = |v: &[T]| v.iter().map(|x| x.re()).collect::<Vec<f64>>();
+    let x = kron_lyapunov_wide(&re(a), &re(q), n)?;
+    Some(x.into_iter().map(|v| T::from_f64(f64::narrow(v))).collect())
+}
+
+/// Solve `(I - A (x) A) vec(X) = vec(Q)` in [`Scalar::Wide`] arithmetic (the products
+/// `A_ik A_jl` are exact) by Gaussian elimination with partial pivoting, and return the
+/// solution unrounded. `None` when the system is larger than [`KRON_MAX_ORDER`]
+/// unknowns, singular, or an input is not finite. Complex inputs are solved too: this
+/// is what the complex-step derivatives use where the initial covariance is huge
+/// (`HUGE_INIT_RATIO` in `sarimax.rs`), at points where the doubling algorithm has
+/// already converged.
+pub(crate) fn kron_lyapunov_wide<T: Scalar>(a: &[T], q: &[T], n: usize) -> Option<Vec<T::Wide>> {
     let nn = n * n;
     if n == 0
         || nn > KRON_MAX_ORDER
         || a.iter()
             .chain(q)
-            .any(|v| v.im() != 0.0 || !v.re().is_finite())
+            .any(|v| !v.re().is_finite() || !v.im().is_finite())
     {
         return None;
     }
+    let zero = T::Wide::from_f64(0.0);
     // K = I - A (x) A with row-major vec: K[(i,j),(k,l)] = delta - A[i,k] A[j,l].
-    let mut mat = vec![Dd::ZERO; nn * nn];
+    let mut mat = vec![zero; nn * nn];
     for i in 0..n {
         for j in 0..n {
             let row = i * n + j;
             for k in 0..n {
                 for l in 0..n {
-                    let prod = Dd::new(a[i * n + k].re()).mul(Dd::new(a[j * n + l].re()));
-                    mat[row * nn + k * n + l] = prod.neg();
+                    let prod = a[i * n + k].widen() * a[j * n + l].widen();
+                    mat[row * nn + k * n + l] = -prod;
                 }
             }
-            mat[row * nn + row] = mat[row * nn + row].add(Dd::new(1.0));
+            mat[row * nn + row] += T::Wide::from_f64(1.0);
         }
     }
-    let rhs: Vec<Dd> = q.iter().map(|v| Dd::new(v.re())).collect();
-    let x = solve_dd(mat, rhs)?;
-    Some(x.iter().map(|v| T::from_f64(v.hi + v.lo)).collect())
+    let rhs: Vec<T::Wide> = q.iter().map(|v| v.widen()).collect();
+    let x = solve(mat, rhs)?;
+    x.iter()
+        .all(|v| v.re().is_finite() && v.im().is_finite())
+        .then_some(x)
 }
 
 #[cfg(test)]

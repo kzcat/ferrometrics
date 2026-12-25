@@ -591,12 +591,12 @@ is nearly defective. `Sarimax::fit` returned an error.
   forecast variances are negative (-1.5e5 to -1.8e5). The issue's acceptance criterion "log-likelihood
   at least as high as statsmodels'" is therefore not meaningful here; the test asserts a result, finite
   numbers and positive forecast variances instead (`tests/parity_tsa_diff_sarimax_near_defective.rs`).
-* Open. The initialization is extremely sensitive to the last bit of a parameter (a relative change of
-  1e-16 moves a first-state variance of 7.6e17 by 1e-16 * 4e21), and the real-arithmetic Kalman
-  filter loses all digits of the forecast error variance after the first states have 1e18 variance:
-  at one ulp from the case's parameters `F_4 = -14.0` where the true value is positive, and the
-  log-likelihood is NaN. Those points still return the error "the log-likelihood is not finite".
-  The case stays gray in the harness (`stationary_ill_conditioned`).
+* Open at the time (fixed by (o)). The initialization is extremely sensitive to the last bit of a
+  parameter (a relative change of 1e-16 moves a first-state variance of 7.6e17 by 1e-16 * 4e21), and
+  the real-arithmetic Kalman filter loses all digits of the forecast error variance after the first
+  states have 1e18 variance: at one ulp from the case's parameters `F_4 = -14.0` where the true value
+  is positive, and the log-likelihood is NaN. The case stays gray in the harness
+  (`stationary_ill_conditioned`).
 
 ## (n) Nightly seed 20261224: statsmodels' approximate diffuse filter loses sigma2 to one rounding unit of the prior
 
@@ -771,6 +771,90 @@ between the filters before the combination):
 `tests/differential/regressions/sarimax.jsonl` keeps the CI line of index 259 with the new meta
 (`skip_end_to_end`, `source`); `differential_regressions` now expects 2 sarimax cases and fails
 without the rule (1 mismatch).
+
+## (o) The Kalman filter at a huge stationary initial covariance: double-double above 1e9 sigma2
+
+[Issue #94](https://github.com/kzcat/ferrometrics/issues/94), the open point of (m). Reference:
+`tools/differential/kalman_mpref.py`, a 100-digit Kalman filter of SARIMAX (p,0,q)x(P,0,Q,s)
+without trend, with the float64 transition entries, the exact stationary initialization (Kronecker
+system solved in mpmath) and the steady-state shortcut. (Read the data as doubles: a decimal string
+such as `"3413.938..."` taken as an exact decimal moves the log-likelihood by about 1e-10 here.)
+
+* Cause. Near a unit root, or at the nearly defective matrix of (m), the initial covariance has
+  entries of `r = max P0_ii / sigma2` times `sigma2` whose Schur complements (the forecast error
+  variances after the first observations) are of the size of `sigma2`. The update `P - K F K'`
+  subtracts the large entries, so an `f64` filter loses `eps * r` of them. The arithmetic of the
+  filter is not the only problem: rounding the *exact* initialization of the point of (m) at one ulp
+  (`ar.L2 = -0.2617187620922224`, `sigma2` of #79) to `f64` and running the 100-digit filter from it
+  gives `F_4 = -9.0` (exact: 0.0179) and a complex log-likelihood.
+* Candidates at that point, against the reference llf -131.5209829639700 (float64 filters in a
+  numpy script and mpmath, not committed; the formulations are standard):
+
+  | formulation | llf | F_4 |
+  |---|---|---|
+  | conventional filter (statsmodels', ferrometrics' before), from the exact P0 rounded to f64 | NaN | -13.2 |
+  | Joseph form of the update, same P0 | -133.98 | 3.70 |
+  | square-root (QR array) filter in f64, from the exact Cholesky factor rounded to f64 | -131.520982963971 | 0.017920 |
+  | conventional filter in 100 digits from P0 solved in 32-digit arithmetic | -131.5209829 | 0.017920 |
+  | ferrometrics now: P0 solved and filter run in double-double | -131.520982963970 | 0.017920 |
+
+  The Joseph form keeps `P` symmetric positive but cannot recover digits lost in `P0`. A square-root
+  filter is as accurate, but needs the Cholesky factor of an exactly solved `P0` (so double-double
+  arithmetic anyway) and a new QR recursion that also works with complex steps; the double-double
+  filter is the existing generic filter (`kalman_filter` over a `Scalar`) on a double-double scalar.
+* Fix. When `r` exceeds `HUGE_INIT_RATIO = 1e9` (src/tsa/sarimax.rs; `r` over the stationary block,
+  not the approximate diffuse states of (n)), and the block has at most 20 states, the stationary
+  initialization is solved again in double-double arithmetic (`kron_lyapunov_wide`, exact products
+  of the f64 entries) and the whole filter runs in double-double arithmetic (`Dd`, and `Cdd` for the
+  complex-step derivatives of the fit). Below the threshold the conventional filter runs; only when
+  it breaks down (a log-likelihood term after the burn-in or a prediction that is not finite, which
+  was an error before) does the double-double filter run instead (`filter_with_fallback`). The
+  fallback is needed because the size test reads the f64 doubling solution, which can be far too
+  small at a nearly defective matrix: at the end point of the fit of sarimax 46 of seed 20261224 (a
+  double AR root 3e-11 inside the unit circle) doubling gives a largest variance of 4.5e8 where the
+  exact one is 4.7e11, and the conventional filter has `F_2 < 0`; the double-double filter is 3.9e-11
+  (relative) from the reference there (`broken_conventional_filter_falls_back_to_double_double`).
+* The threshold. AR(2) with one root at `1 - 1e-k` (k = 4 to 15) and the other at 0.5 or 0.9,
+  `sigma2 = 0.01`, on the series of (m) (level 3413) and on a random walk around 5 (n = 129): the
+  relative error of the f64 log-likelihood is up to 7e-18 r (1.8e-9 at most for r < 1e9, largest
+  term error 1.5e-7; 8.5e-9 at r = 5e9, 1e-3 at 5e14, not finite at 4.5e16), the double-double
+  filter's at most 7e-16 over the whole range. Below 1e9 the f64 error stays two orders below the
+  parity tolerance 1e-7.
+* Measured accuracy. The point of (m) and its neighbours (ar.L2 from four ulps below to four above,
+  both values of `sigma2`, 18 points): before, 11 errors and 1.7e-2 to 2.3e-2 (relative) off; now
+  1.9e-14 at most, terms within 1.9e-12 (`loglikeobs_matches_a_100_digit_filter` in
+  tests/parity_tsa_diff_sarimax_near_defective.rs). The objective of the fit and its complex-step
+  gradient (step 1e-20) at r = 5e13 and 4.5e16: objective 2.5e-13, gradient 2e-13 and 2.7e-9
+  (against central differences of the 100-digit filter; before: 8e-6 off and not finite).
+* Not changed. `score_obs` (the OPG covariance) takes a complex step of `sqrt(eps) max(|x|, 0.1)`,
+  1.5e-8 here, which crosses the unit circle when a root is closer than that: the stationary
+  initialization of the stepped parameters fails and the covariance is `NaN`, as at a unit root
+  (#69). At the point of (m) the complex-step Lyapunov solve fails for the same reason (doubling
+  overflows, and the fallback serves real inputs only). Where the step stays inside, `score_obs` now
+  goes through the double-double filter too (sigma2 score at r = 5e13: 3631.8920001671 against
+  3631.8920001673, before 3630.28).
+* Harness. The CI inputs of seeds 20261221 and 20261224 (arima and sarimax, 1,600 cases): `loglikeobs`,
+  `results_at` (llf, bse, residuals), the forecasts and `score_obs` at statsmodels' parameters are bit
+  for bit as before in 1,597 cases. The three that change are above the threshold and gray
+  (`stationary_ill_conditioned`): sarimax 87 of 20261221 (the case of (m); llf -134.81 before,
+  -131.522484863888 now, reference -131.522484863887), sarimax 46 of 20261224 (ARMA(2,1) with a root
+  2e-8 from the unit circle, r = 1.5e11: -203.5214 before, now within 1e-15 of the reference
+  -203.531966878332, statsmodels -203.531966875276) and arima 331 of 20261224 (AR(2) with a trend,
+  root 2.6e-11 from the circle; statsmodels cannot initialize it). The fit changes in 18 cases whose
+  optimizer path passes through points above the threshold or where the conventional filter breaks
+  down. 20261221: arima 178 (llf 870.77 to 926.11), sarimax 87 (-134.01 to -131.52), 371 (-320.63
+  to -281.03), 16, 296 and 344 (within 4e-10, relative), 110 (-3.5e-7). 20261224: arima 198 (-307.42
+  to -286.21), 141 (-5.1e-7), 331 (1.2e-11); sarimax 46 (-203.89 to -200.82), 208 (-161.77 to
+  -143.66), 219 (1042.30 to 1067.08), 369 (23.77 to 27.73), 312 (an error before, now -523.93), 130
+  (-3.0e-5), 260 and 335 (below 1e-12). No fit that succeeded fails now. No new failure in the
+  harness: its three failures (arima 352 and sarimax 383 of 20261221, sarimax 259 of 20261224) are
+  cases whose Rust output is identical before and after, so they fail without the change as well
+  (259 is (n), whose measurement these older inputs do not carry). The case of (m)
+  stays gray: statsmodels' numbers there are not a reference, and no rule is needed.
+* Cost. On 368 ordinary arima cases, `loglikeobs` x5 took 625-865 ms before and 612-780 ms after,
+  and 40 fits 4.5-5.1 s and 4.6-4.7 s (three alternating runs on a loaded machine, within the
+  noise): the added work is one comparison and one pass over the log-likelihood terms per
+  evaluation.
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
