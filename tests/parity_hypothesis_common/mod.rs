@@ -72,7 +72,7 @@ impl_tests!(ferrometrics::regression::RegressionResults);
 impl_tests!(ferrometrics::genmod::GlmResults);
 impl_tests!(ferrometrics::discrete::BinaryResults);
 
-fn check_wald(name: &str, got: &WaldTestResults, t: &Value) {
+pub fn check_wald(name: &str, got: &WaldTestResults, t: &Value) {
     let dist = match t["dist"].as_str().unwrap() {
         "F" => WaldDistribution::F,
         _ => WaldDistribution::ChiSquared,
@@ -94,7 +94,7 @@ fn check_wald(name: &str, got: &WaldTestResults, t: &Value) {
     assert_eq!(got.df_denom, t["df_denom"].as_f64(), "{name}: df_denom");
 }
 
-fn check_t(name: &str, got: &TTestResults, t: &Value) {
+pub fn check_t(name: &str, got: &TTestResults, t: &Value) {
     assert_eq!(
         got.use_t,
         t["use_t"].as_bool().unwrap(),

@@ -239,20 +239,29 @@ fn hypothesis_tests_reject_invalid_restrictions() {
 }
 
 #[test]
-fn hypothesis_tests_reject_rank_deficient_restrictions() {
+fn hypothesis_tests_lower_df_for_dependent_restrictions() {
     let res = fitted();
-    // The second restriction repeats the first.
+    // The second restriction repeats the first: statsmodels warns and uses the rank of
+    // R V R' (1) as the number of restrictions (#76; the numbers are in
+    // tests/parity_stats_contrast_dependent.rs).
     let r = rows(&[&[0.0, 1.0], &[0.0, 2.0]]);
-    assert!(res.f_test(&r, None).is_err());
-    assert!(res.wald_test(&r, None, None).is_err());
-    assert!(res.wald_test(&r, None, Some(false)).is_err());
+    let f = res.f_test(&r, None).unwrap();
+    assert_eq!(f.df_num, 1.0);
+    assert_eq!(f.distribution, WaldDistribution::F);
+    assert_eq!(res.wald_test(&r, None, None).unwrap().df_num, 1.0);
+    let chi2 = res.wald_test(&r, None, Some(false)).unwrap();
+    assert_eq!((chi2.df_num, chi2.df_denom), (1.0, None));
     // A zero row too.
     let r = rows(&[&[0.0, 1.0], &[0.0, 0.0]]);
-    assert!(res.f_test(&r, None).is_err());
+    assert_eq!(res.f_test(&r, None).unwrap().df_num, 1.0);
     // t_test looks at one restriction at a time, as in statsmodels.
     let t = res.t_test(&r, None, None).unwrap();
     assert_eq!(t.tvalue[1], 0.0);
     assert_eq!(t.pvalue[1], 1.0);
+    // df_constraints still overrides the rank.
+    let opts = ferrometrics::stats::contrast::WaldOptions::new().df_constraints(2);
+    let w = res.wald_test_with(&r, None, Some(false), &opts).unwrap();
+    assert_eq!(w.df_num, 2.0);
 }
 
 #[test]
