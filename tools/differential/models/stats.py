@@ -1,6 +1,7 @@
 """Statistical tests: heteroskedasticity, Durbin-Watson, normality, VIF, t/z tests, ANOVA."""
 import numpy as np
 import pandas as pd
+import patsy
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from statsmodels.stats import diagnostic as dg
@@ -506,6 +507,129 @@ def build_multipletests(rng, index):
             "meta": {"n": n, "pvals": pkind, "maxiter": maxiter}, "divergence": divergence}
 
 
+# ---------------------------------------------------------------- constraints (patsy)
+CONSTRAINT_NAMES = ["x1", "x2", "x3", "x10", "a", "b", "aa", "const", "Intercept", "C(g)[T.b]", "C(g)[T.c]",
+                    "C(h, Sum)[S.B]", "I(x ** 2)", "np.log(x)", "x1:x2", "x1 + x2", "a[1,1]", "2x", "1", "+a",
+                    "-b", "a b", "(a)", "e", "\u00e9"]
+CONSTRAINT_NUMBERS = ["0", "1", "2", "3", "10", "0.5", ".25", "1e-2", "3.", "1E3", "2.5e+1", "007", "1e400", "0.1"]
+CONSTRAINT_JUNK = list("(),=+-*/ @.e1x'\"$;[]\t") + ["\u00e9", "\n", "**", "==", "= =", ",,"]
+
+
+def random_expr(rng, names, depth=0):
+    r = rng.random()
+    if depth >= 3 or r < 0.35:
+        return str(rng.choice(names)) if rng.random() < 0.75 else str(rng.choice(CONSTRAINT_NUMBERS))
+    if r < 0.45:
+        return str(rng.choice(["-", "+"])) + random_expr(rng, names, depth + 1)
+    if r < 0.6:
+        return "(" + random_expr(rng, names, depth + 1) + ")"
+    op = str(rng.choice(["+", "-", "*", "/", "+", "-", "*"]))
+    sp = " " if rng.random() < 0.7 else ""
+    return f"{random_expr(rng, names, depth + 1)}{sp}{op}{sp}{random_expr(rng, names, depth + 1)}"
+
+
+def random_linear(rng, names):
+    """A linear expression that mentions at least one parameter: `2 * x1 - x2 / 4 + 3`, sometimes in parentheses."""
+    terms = []
+    for _ in range(int(rng.integers(1, 4))):
+        t = str(rng.choice(names))
+        r = rng.random()
+        if r < 0.3:
+            t = f"{rng.choice(CONSTRAINT_NUMBERS)} * {t}"
+        elif r < 0.4:
+            t = f"{t} / {rng.choice(['2', '4', '0.5'])}"
+        elif r < 0.5:
+            t = "-" + t
+        terms.append(t)
+    s = ""
+    for i, t in enumerate(terms):
+        s += t if i == 0 else f" {rng.choice(['+', '-'])} {t}"
+    if rng.random() < 0.15:
+        s += f" + {rng.choice(CONSTRAINT_NUMBERS)}"
+    if rng.random() < 0.2:
+        s = f"({s})"
+    return s
+
+
+def random_constraint_string(rng, names):
+    parts = []
+    for _ in range(int(rng.integers(1, 4))):
+        if rng.random() < 0.15:  # anything the grammar allows, including the evaluation errors
+            n_eq = int(rng.choice([0, 1, 1, 1, 2]))
+            parts.append(" = ".join(random_expr(rng, names) for _ in range(n_eq + 1)))
+            continue
+        lhs = random_linear(rng, names)
+        r = rng.random()
+        if r < 0.15:
+            parts.append(lhs)
+        elif r < 0.65:
+            parts.append(f"{lhs} = {rng.choice(CONSTRAINT_NUMBERS)}")
+        elif r < 0.9:
+            parts.append(f"{lhs} = {random_linear(rng, names)}")
+        else:
+            parts.append(f"{lhs} = {random_linear(rng, names)} = {rng.choice(CONSTRAINT_NUMBERS)}")
+    s = str(rng.choice([", ", ",", " , "])).join(parts)
+    if rng.random() < 0.08:
+        s = "(" + s + ")"
+    if rng.random() < 0.2:  # damage it
+        for _ in range(int(rng.integers(1, 3))):
+            i = int(rng.integers(0, len(s) + 1))
+            what = int(rng.integers(0, 3))
+            if what == 0 and s:
+                s = s[:i] + s[i + 1:]
+            elif what == 1:
+                s = s[:i] + str(rng.choice(CONSTRAINT_JUNK)) + s[i:]
+            elif s:
+                s = s[:i] + str(rng.choice(CONSTRAINT_JUNK)) + s[i + 1:]
+    return s
+
+
+def build_constraint(rng, index):
+    """`DesignInfo(names).linear_constraint(obj)`: random strings, lists, dictionaries and tuples."""
+    k = int(rng.integers(1, 7))
+    pool = CONSTRAINT_NAMES[:12] if rng.random() < 0.7 else CONSTRAINT_NAMES
+    names = [str(n) for n in rng.choice(pool, size=min(k, len(pool)), replace=False)]
+    k = len(names)
+    r = rng.random()
+    if r < 0.78:
+        obj = random_constraint_string(rng, names)
+        spec = {"kind": "str", "value": obj}
+    elif r < 0.86:
+        obj = [random_constraint_string(rng, names) for _ in range(int(rng.integers(1, 4)))]
+        spec = {"kind": "strs", "value": obj}
+    elif r < 0.94:
+        obj, items = {}, []
+        for _ in range(int(rng.integers(0, 4))):
+            key = str(rng.choice(names)) if rng.random() < 0.6 else int(rng.integers(-k - 1, k + 1))
+            if key in obj:
+                continue
+            obj[key] = float(rng.choice([0.0, 1.0, -2.5, 1e-3, 7.0]))
+            items.append([key, obj[key]])
+        spec = {"kind": "dict", "items": items}
+    else:
+        rows = int(rng.integers(0, 4))
+        cols = max(0, k + int(rng.choice([0, 0, 0, 0, 1, -1])))
+        R = rng.integers(-2, 3, size=(rows, cols)).astype(float)
+        q = rng.normal(size=int(rng.choice([rows, rows, 1]))).round(3)
+        scalar = len(q) == 1 and rng.random() < 0.5
+        if rng.random() < 0.4:
+            obj, spec = R, {"kind": "matrix", "shape": [rows, cols], "r": R.tolist()}
+        else:
+            obj = (R, float(q[0]) if scalar else q)
+            spec = {"kind": "tuple", "shape": [rows, cols], "r": R.tolist(), "q": q.tolist(), "q_scalar": scalar}
+    inp = {"names": names, "constraint": spec}
+
+    def go():
+        lc = patsy.DesignInfo(names).linear_constraint(obj)
+        return {"ok": np.asarray(1.0), "r": lc.coefs, "q": lc.constants.ravel()}
+
+    expected, err = run_sm(go)
+    if expected is None:  # patsy raised: Rust must return an error too
+        expected = {"ok": np.asarray(0.0)}
+    return {"kind": spec["kind"], "input": inp, "expected": expected, "sm_error": None,
+            "meta": {"patsy_error": err, "k": k}}
+
+
 MODELS = {
     "durbin_watson": lambda rng, i: build_simple(rng, i, "durbin_watson"),
     "jarque_bera": lambda rng, i: build_simple(rng, i, "jarque_bera"),
@@ -519,4 +643,5 @@ MODELS = {
     "vif": build_vif,
     "anova": build_anova,
     "multipletests": build_multipletests,
+    "constraint": build_constraint,
 }

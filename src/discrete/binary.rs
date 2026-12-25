@@ -4,7 +4,10 @@ use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ChiSquared, Continuous, ContinuousCDF, Normal};
 
 use crate::error::{Error, Result};
-use crate::stats::contrast::{self, Inference, TTestResults, WaldOptions, WaldTestResults};
+use crate::stats::contrast::{
+    self, Constraint, Inference, LinearConstraint, TTestResults, WaldOptions, WaldTestResults,
+    linear_constraint,
+};
 use crate::tools::ModelNames;
 
 /// Maximum number of Newton iterations (`maxiter=35` in statsmodels).
@@ -666,6 +669,153 @@ impl BinaryResults {
         options: &WaldOptions,
     ) -> Result<WaldTestResults> {
         contrast::wald_test(&self.inference(), r_matrix, q, use_f, options)
+    }
+
+    /// `DesignInfo(exog_names).linear_constraint(constraint)` of patsy, the first step of
+    /// `t_test`, `f_test` and `wald_test` in statsmodels: a constraint string, dictionary or
+    /// `(R, q)` tuple turned into the matrix form for the parameter names of these results
+    /// (`exog_names`). See [`linear_constraint`](crate::stats::contrast::linear_constraint)
+    /// for the language and the errors.
+    ///
+    /// Use it to combine a string with the options of the `_with` methods:
+    /// `res.t_test_with(&lc.coefs, Some(&lc.constants), None, Some(&cov_p))`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::Probit;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Probit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: DesignInfo(res.model.exog_names).linear_constraint("x1 = 2, const + x1 = 0")
+    /// let lc = res.linear_constraint("x1 = 2, const + x1 = 0")?;
+    /// assert_eq!(lc.coefs, DMatrix::from_row_slice(2, 2, &[0.0, 1.0, 1.0, 1.0]));
+    /// assert_eq!(lc.constants.as_slice(), &[2.0, 0.0]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn linear_constraint(&self, constraint: impl Into<Constraint>) -> Result<LinearConstraint> {
+        linear_constraint(&self.exog_names, constraint)
+    }
+
+    /// [`t_test`](Self::t_test) with a constraint string, dictionary or `(R, q)` tuple, like
+    /// `res.t_test("x1 = 2")` in statsmodels. The parameter names are `exog_names`; see
+    /// [`linear_constraint`](crate::stats::contrast::linear_constraint). `use_t` as in
+    /// [`t_test`](Self::t_test).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::Probit;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Probit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.t_test("x1 = 2")
+    /// let t = res.t_test_constraint("x1 = 2", None)?;
+    /// let r = DMatrix::from_row_slice(1, 2, &[0.0, 1.0]);
+    /// let by_matrix = res.t_test(&r, Some(&DVector::from_vec(vec![2.0])), None)?;
+    /// assert_eq!(t, by_matrix);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn t_test_constraint(
+        &self,
+        constraint: impl Into<Constraint>,
+        use_t: Option<bool>,
+    ) -> Result<TTestResults> {
+        contrast::t_test_constraint(
+            &self.inference(),
+            &self.exog_names,
+            constraint.into(),
+            use_t,
+        )
+    }
+
+    /// [`f_test`](Self::f_test) with a constraint string, dictionary or `(R, q)` tuple, like
+    /// `res.f_test("(const = 0), (x1 = 2)")` in statsmodels. See
+    /// [`linear_constraint`](crate::stats::contrast::linear_constraint).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::Probit;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Probit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.f_test("const = 0, x1 = 2")
+    /// let f = res.f_test_constraint("const = 0, x1 = 2")?;
+    /// assert_eq!(f.df_num, 2.0);
+    /// let by_matrix = res.f_test(
+    ///     &DMatrix::identity(2, 2),
+    ///     Some(&DVector::from_vec(vec![0.0, 2.0])),
+    /// )?;
+    /// assert_eq!(f, by_matrix);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn f_test_constraint(&self, constraint: impl Into<Constraint>) -> Result<WaldTestResults> {
+        self.wald_test_constraint(constraint, Some(true))
+    }
+
+    /// [`wald_test`](Self::wald_test) with a constraint string, dictionary or `(R, q)` tuple,
+    /// like `res.wald_test({"x1": 2}, scalar=True)` in statsmodels. See
+    /// [`linear_constraint`](crate::stats::contrast::linear_constraint). `use_f` as in
+    /// [`wald_test`](Self::wald_test).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::Probit;
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Probit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.wald_test({"x1": 2}, scalar=True)
+    /// let w = res.wald_test_constraint(vec![("x1", 2.0)], None)?;
+    /// let r = DMatrix::from_row_slice(1, 2, &[0.0, 1.0]);
+    /// let by_matrix = res.wald_test(&r, Some(&DVector::from_vec(vec![2.0])), None)?;
+    /// assert_eq!(w, by_matrix);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn wald_test_constraint(
+        &self,
+        constraint: impl Into<Constraint>,
+        use_f: Option<bool>,
+    ) -> Result<WaldTestResults> {
+        contrast::wald_test_constraint(
+            &self.inference(),
+            &self.exog_names,
+            constraint.into(),
+            use_f,
+        )
     }
 
     /// Confidence intervals for the parameters, like `conf_int(alpha)`

@@ -18,13 +18,17 @@ from fixtures.regression_hypothesis_options import ravel, run_tests, test
 F = sm.families
 
 
-def models():
-    """Specs of the fitted models: a name, the model kind and its data."""
+def models(n_x=3):
+    """Specs of the fitted models: a name, the model kind and its data (`n_x` regressors)."""
     rng = np.random.default_rng(76)
     n = 70
-    X = rng.normal(size=(n, 3))
+    X = rng.normal(size=(n, n_x))
     Xs = sm.add_constant(X)
-    lin = 1.0 + X @ np.array([0.8, -0.5, 0.0])
+
+    def pad(coefs):
+        return np.array((list(coefs) + [0.0] * n_x)[:n_x])
+
+    lin = 1.0 + X @ pad([0.8, -0.5, 0.0])
     scale = 0.4 + np.abs(X[:, 0])
     y = lin + rng.normal(size=n) * scale
     base = {"x": Xs.tolist()}
@@ -32,10 +36,10 @@ def models():
     idx = np.arange(n)
     sigma = 0.5 ** np.abs(np.subtract.outer(idx, idx))
     y_gls = lin + np.linalg.cholesky(sigma) @ rng.normal(size=n)
-    prob = 1.0 / (1.0 + np.exp(-(0.2 + X @ np.array([0.9, -0.7, 0.0]))))
+    prob = 1.0 / (1.0 + np.exp(-(0.2 + X @ pad([0.9, -0.7, 0.0]))))
     binary = (rng.uniform(size=n) < prob).astype(float)
-    probit_y = (0.2 + X @ np.array([0.6, -0.4, 0.0]) + rng.normal(size=n) > 0).astype(float)
-    counts = rng.poisson(np.exp(0.3 + X @ np.array([0.4, -0.3, 0.0]))).astype(float)
+    probit_y = (0.2 + X @ pad([0.6, -0.4, 0.0]) + rng.normal(size=n) > 0).astype(float)
+    counts = rng.poisson(np.exp(0.3 + X @ pad([0.4, -0.3, 0.0]))).astype(float)
     return [
         ("ols", {**base, "model": "ols", "y": y.tolist()}),
         ("wls", {**base, "model": "wls", "y": y.tolist(), "weights": w.tolist()}),

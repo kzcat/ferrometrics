@@ -110,8 +110,39 @@ All notable changes to this project are documented here. The format follows
   patsy ("expected a noun, but instead the expression ended"). It was accepted as an
   intercept-only model. `y ~ 1`, `y ~ + 1` and `~ x` are unchanged.
 
+### Changed
+
+- `wald_test` and `f_test` accept a restriction matrix whose rows are linearly dependent (a
+  restriction given twice, or `x1 = 0`, `x2 = 0` and `x1 + x2 = 0`) on `RegressionResults`,
+  `GlmResults` and `BinaryResults`; the call returned `Err` before. As in statsmodels (which
+  emits a `ValueWarning`), the number of restrictions becomes the rank of `R V R'`: the F
+  statistic is divided by it, it is `df_num`, and it is the degrees of freedom of the
+  chi-squared distribution. `df_constraints` still overrides it, and `t_test` is unaffected.
+  There is no warning channel, so compare `df_num` with the number of rows of `R`. The results
+  match statsmodels 0.14.6 on 7 fixtures (OLS, WLS, GLS, GLM Poisson and binomial, Logit and
+  Probit) with 9 restriction matrices and 106 calls each (#76).
+
 ### Added
 
+- Constraint strings, dictionaries and lists for `t_test`, `f_test` and `wald_test`, as
+  statsmodels takes them through `patsy.DesignInfo(names).linear_constraint` (patsy 1.0.3). New
+  `stats::contrast::linear_constraint(names, constraint)` returns `(R, q)` as a
+  `LinearConstraint`, from a `Constraint`: a string such as `"x1 = x2, x3 = 0"` or
+  `"x1 + x2 = 2 * x3"`, a list of strings, a dictionary (`("x1", 0.0)`, or an index, negative
+  ones counting from the end), a matrix, or an `(R, q)` tuple with a scalar `q` for one row.
+  `RegressionResults`, `GlmResults` and `BinaryResults` get `t_test_constraint`,
+  `f_test_constraint`, `wald_test_constraint` and `linear_constraint` methods, which use
+  `exog_names` as the parameter names; the existing methods are unchanged. The tokenizer, the
+  precedence rules, the evaluation and the error messages are patsy's: a parameter name is
+  matched as a whole (`C(g)[T.b]`, `x1 + x2`), the longest name wins, and the message of a syntax
+  error shows the string and the offending span. `R` and `q` and every error message match
+  patsy on 368 constraints (191 accepted, 177 rejected), and the three tests match statsmodels
+  on 38 constraints and 266 calls for each of OLS, WLS, GLS, GLM (Poisson and binomial), Logit
+  and Probit results with named columns. A new differential model `constraint` compares random
+  and corrupted constraints with patsy (9000 cases of two seeds agree).
+  Differences: repeated parameter names and an expression nested more than 400 levels deep are
+  an `Err` (patsy fails an assertion, and with a `RecursionError` from about 497 levels), and
+  `R` or `q` that patsy builds with NaN or infinity (`"x1 / 0 = 1"`) are refused by the tests (#75).
 - `multipletests`: the methods `fdr_tsbh` (alias `fdr_2sbh`), `fdr_tsbky` (`fdr_2sbky`,
   `fdr_twostage`) and `fdr_gbs`, so that it covers every `method` of statsmodels. They are the new
   variants `MultiTestMethod::FdrTsbh`, `FdrTsbky` and `FdrGbs`, which `MultiTestMethod::from_str`

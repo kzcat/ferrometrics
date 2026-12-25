@@ -46,53 +46,51 @@ function.
 | `ARIMA` | `tsa::Arima` |
 | `SARIMAX` | `tsa::Sarimax` |
 | `statsmodels.formula.api` formulas (patsy) | `formula` |
-| `t_test`, `f_test`, `wald_test` (matrix form `R`, `(R, q)`; `cov_p`, `invcov`, `df_constraints`) on OLS, WLS, GLS, GLM, Logit and Probit results | `RegressionResults`, `GlmResults` and `BinaryResults` methods, `stats::contrast` |
+| `t_test`, `f_test`, `wald_test` (matrix form `R`, `(R, q)`, constraint strings, dictionaries and lists as patsy parses them; `cov_p`, `invcov`, `df_constraints`; dependent rows lower `df_num`) on OLS, WLS, GLS, GLM, Logit and Probit results | `RegressionResults`, `GlmResults` and `BinaryResults` methods (`t_test_constraint`, `f_test_constraint`, `wald_test_constraint`, `linear_constraint`), `stats::contrast` (`linear_constraint`) |
 | `multipletests`: bonferroni, sidak, holm-sidak, holm, simes-hochberg, hommel, fdr_bh, fdr_by, fdr_tsbh and fdr_tsbky (with `maxiter`), fdr_gbs | `stats::multitest::multipletests` |
 
 ## Planned
 
 | # | statsmodels | Issue | Notes |
 |---|---|---|---|
-| 1 | (extension) `t_test`, `f_test`, `wald_test`: constraint strings and dictionaries | [#75](https://github.com/kzcat/ferrometrics/issues/75) | extends a Done row, not counted |
-| 2 | (extension) `wald_test`, `f_test`: restriction matrix with dependent rows (lowered `df_num`) | [#76](https://github.com/kzcat/ferrometrics/issues/76) | extends a Done row, not counted |
-| 3 | (extension) `wald_test_terms`, `t_test_pairwise` | [#77](https://github.com/kzcat/ferrometrics/issues/77) | extends a Done row, not counted; `hard` |
-| 4 | `seasonal_decompose` | | |
-| 5 | `lowess` | | |
-| 6 | `het_arch`, `linear_reset` | | |
-| 7 | `BinaryResults.get_margeff` | | marginal effects of Logit and Probit |
-| 8 | `cov_type="cluster"` | | cluster-robust covariance |
-| 9 | (speed) OLS with many columns | [#20](https://github.com/kzcat/ferrometrics/issues/20) | not a statsmodels function |
-| 10 | `grangercausalitytests` | | |
-| 11 | `coint` | | |
-| 12 | `ccf` | | |
-| 13 | `Poisson`, `NegativeBinomial` (discrete) | | maximum likelihood, `alpha` estimated |
-| 14 | `RollingOLS` | | |
-| 15 | `linear_rainbow`, `normal_ad`, `lilliefors` | | |
-| 16 | `DescrStatsW` | | |
-| 17 | `TTestIndPower` and the other power classes | | |
-| 18 | `Table2x2`, `mcnemar` | | |
-| 19 | `RegressionResults.compare_lr_test` | | |
-| 20 | `RLM` | [#27](https://github.com/kzcat/ferrometrics/issues/27) | epic |
-| 21 | `QuantReg` | [#28](https://github.com/kzcat/ferrometrics/issues/28) | epic |
-| 22 | `ExponentialSmoothing`, `ETSModel` | [#29](https://github.com/kzcat/ferrometrics/issues/29) | epic |
-| 23 | `STL` | | |
-| 24 | `VAR` | [#30](https://github.com/kzcat/ferrometrics/issues/30) | epic |
-| 25 | `MNLogit` | | |
-| 26 | `OrderedModel` | | |
-| 27 | `GEE` | | |
-| 28 | `MixedLM` | [#31](https://github.com/kzcat/ferrometrics/issues/31) | epic |
-| 29 | `SurvfuncRight` | | Kaplan-Meier |
-| 30 | `PHReg` | | Cox proportional hazards |
-| 31 | `UnobservedComponents` | | |
-| 32 | `GLSAR`, `RecursiveLS` | | |
-| 33 | `arma_order_select_ic`, `zivot_andrews` | | |
-| 34 | `bkfilter`, `cffilter` | | |
-| 35 | `KDEUnivariate` | | |
-| 36 | spline terms `bs()`, `cr()` in formulas | | |
-| 37 | `het_goldfeldquandt` | [#23](https://github.com/kzcat/ferrometrics/issues/23) | good first issue, left for contributors |
-| 38 | `acorr_breusch_godfrey` | [#24](https://github.com/kzcat/ferrometrics/issues/24) | good first issue, left for contributors |
-| 39 | `OLSInfluence` | [#25](https://github.com/kzcat/ferrometrics/issues/25) | good first issue, left for contributors |
-| 40 | `RegressionResults.get_prediction` | [#26](https://github.com/kzcat/ferrometrics/issues/26) | good first issue, left for contributors |
+| 1 | (extension) `wald_test_terms`, `t_test_pairwise` | [#77](https://github.com/kzcat/ferrometrics/issues/77) | extends a Done row, not counted; `hard` |
+| 2 | `seasonal_decompose` | | |
+| 3 | `lowess` | | |
+| 4 | `het_arch`, `linear_reset` | | |
+| 5 | `BinaryResults.get_margeff` | | marginal effects of Logit and Probit |
+| 6 | `cov_type="cluster"` | | cluster-robust covariance |
+| 7 | (speed) OLS with many columns | [#20](https://github.com/kzcat/ferrometrics/issues/20) | not a statsmodels function |
+| 8 | `grangercausalitytests` | | |
+| 9 | `coint` | | |
+| 10 | `ccf` | | |
+| 11 | `Poisson`, `NegativeBinomial` (discrete) | | maximum likelihood, `alpha` estimated |
+| 12 | `RollingOLS` | | |
+| 13 | `linear_rainbow`, `normal_ad`, `lilliefors` | | |
+| 14 | `DescrStatsW` | | |
+| 15 | `TTestIndPower` and the other power classes | | |
+| 16 | `Table2x2`, `mcnemar` | | |
+| 17 | `RegressionResults.compare_lr_test` | | |
+| 18 | `RLM` | [#27](https://github.com/kzcat/ferrometrics/issues/27) | epic |
+| 19 | `QuantReg` | [#28](https://github.com/kzcat/ferrometrics/issues/28) | epic |
+| 20 | `ExponentialSmoothing`, `ETSModel` | [#29](https://github.com/kzcat/ferrometrics/issues/29) | epic |
+| 21 | `STL` | | |
+| 22 | `VAR` | [#30](https://github.com/kzcat/ferrometrics/issues/30) | epic |
+| 23 | `MNLogit` | | |
+| 24 | `OrderedModel` | | |
+| 25 | `GEE` | | |
+| 26 | `MixedLM` | [#31](https://github.com/kzcat/ferrometrics/issues/31) | epic |
+| 27 | `SurvfuncRight` | | Kaplan-Meier |
+| 28 | `PHReg` | | Cox proportional hazards |
+| 29 | `UnobservedComponents` | | |
+| 30 | `GLSAR`, `RecursiveLS` | | |
+| 31 | `arma_order_select_ic`, `zivot_andrews` | | |
+| 32 | `bkfilter`, `cffilter` | | |
+| 33 | `KDEUnivariate` | | |
+| 34 | spline terms `bs()`, `cr()` in formulas | | |
+| 35 | `het_goldfeldquandt` | [#23](https://github.com/kzcat/ferrometrics/issues/23) | good first issue, left for contributors |
+| 36 | `acorr_breusch_godfrey` | [#24](https://github.com/kzcat/ferrometrics/issues/24) | good first issue, left for contributors |
+| 37 | `OLSInfluence` | [#25](https://github.com/kzcat/ferrometrics/issues/25) | good first issue, left for contributors |
+| 38 | `RegressionResults.get_prediction` | [#26](https://github.com/kzcat/ferrometrics/issues/26) | good first issue, left for contributors |
 
 ## Decisions waiting for the maintainer
 
