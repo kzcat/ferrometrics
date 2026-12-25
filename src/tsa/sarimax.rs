@@ -9,7 +9,8 @@ use statrs::distribution::{ContinuousCDF, Normal};
 use super::ar_model::{MAX_FORECAST_STEPS, Trend};
 use super::optimize::lbfgs;
 use super::statespace::{
-    FilterOutput, Scalar, Ssm, forecast, kalman_filter, solve, solve_discrete_lyapunov,
+    FilterOutput, KRON_MAX_ORDER, Scalar, Ssm, forecast, kalman_filter, kron_lyapunov_wide, solve,
+    solve_discrete_lyapunov,
 };
 use crate::error::{Error, Result};
 use crate::validate::{check_alpha, check_finite, check_positive};
@@ -21,6 +22,44 @@ const MAX_STATES: usize = 2048;
 
 /// Variance of the approximate diffuse initialization (`initial_variance`).
 const DIFFUSE_VARIANCE: f64 = 1e6;
+
+/// Ratio of the largest variance of the stationary initialization to `sigma2` above
+/// which the Kalman filter runs in double-double arithmetic (issue #94).
+///
+/// The filter subtracts covariances of the size of the initial variance to get forecast
+/// error variances of the size of `sigma2`, and the rounding of the initialization to
+/// `f64` alone moves those by `eps` times the initial variance. Measured against a
+/// 100-digit filter (`tools/differential/kalman_mpref.py`; AR(2) with one root at
+/// `1 - 1e-k`, k = 4 to 15, the other at 0.5 or 0.9, on two series; findings (o) in
+/// `tools/differential/findings/README.md`), the relative error of the `f64` log-likelihood
+/// is up to 7e-18 times this ratio: at most 1.8e-9 below 1e9 (largest term error 1.5e-7),
+/// 8.5e-9 at 5e9, 1e-3 at 5e14, and the log-likelihood is not finite at 4.5e16. The
+/// double-double filter is within 1e-15 of the reference over the whole range. Below the
+/// threshold the conventional `f64` filter of statsmodels runs unchanged, bit for bit.
+/// The diffuse states of the approximate diffuse initialization are not counted (their
+/// rounding is measured separately, findings (n)). Below the threshold the double-double
+/// filter also runs where the conventional one breaks down
+/// ([`Sarimax::filter_with_fallback`]).
+const HUGE_INIT_RATIO: f64 = 1e9;
+
+/// The stationary initialization in double-double arithmetic when its largest
+/// variance is more than [`HUGE_INIT_RATIO`] times `sigma2`, or always with `force`
+/// (`pb` is the `f64` solution; the block has `ko` states). `None` below the threshold,
+/// or when the wide solve is not available (more than 20 states) or fails.
+fn huge_init_wide<T: Scalar>(
+    tb: &[T],
+    qb: &[T],
+    pb: &[T],
+    sigma2: T,
+    ko: usize,
+    force: bool,
+) -> Option<Vec<T::Wide>> {
+    let largest = (0..ko).fold(0.0_f64, |acc, i| acc.max(pb[i * ko + i].re()));
+    if !(force || largest > HUGE_INIT_RATIO * sigma2.re()) || ko * ko > KRON_MAX_ORDER {
+        return None;
+    }
+    kron_lyapunov_wide(tb, qb, ko)
+}
 
 /// Parameter blocks of a (constrained or unconstrained) parameter vector.
 struct Blocks<'a, T> {
@@ -1066,6 +1105,17 @@ impl Sarimax {
     /// vectors cover the sample and `future_exog.len()` further periods
     /// (rows of future user regressors).
     pub(crate) fn ssm<T: Scalar>(&self, params: &[T], future_exog: &[Vec<f64>]) -> Result<Ssm<T>> {
+        self.ssm_init(params, future_exog, false)
+    }
+
+    /// [`Sarimax::ssm`]; with `force_wide` the stationary initialization is carried in
+    /// double-double arithmetic whatever its size (see [`Sarimax::filter_with_fallback`]).
+    fn ssm_init<T: Scalar>(
+        &self,
+        params: &[T],
+        future_exog: &[Vec<f64>],
+        force_wide: bool,
+    ) -> Result<Ssm<T>> {
         let len = self.nobs() + future_exog.len();
         let zero = T::from_f64(0.0);
         let one = T::from_f64(1.0);
@@ -1187,6 +1237,7 @@ impl Sarimax {
         // Initialization.
         let mut a0 = vec![zero; m];
         let mut p0 = vec![zero; m * m];
+        let mut p0_wide = None;
         let diffuse_end = if self.enforce_stationarity { kd } else { m };
         for i in 0..diffuse_end {
             p0[i * m + i] = T::from_f64(DIFFUSE_VARIANCE);
@@ -1207,6 +1258,15 @@ impl Sarimax {
                     p0[(kd + i) * m + kd + j] = pb[i * ko + j];
                 }
             }
+            p0_wide = huge_init_wide(&tb, &qb, &pb, sigma2, ko, force_wide).map(|pbw| {
+                let mut w: Vec<T::Wide> = p0.iter().map(|v| v.widen()).collect();
+                for i in 0..ko {
+                    for j in 0..ko {
+                        w[(kd + i) * m + kd + j] = pbw[i * ko + j];
+                    }
+                }
+                w
+            });
             if let Some(&c0) = state_intercept.first() {
                 let ia: Vec<T> = (0..ko * ko)
                     .map(|k| {
@@ -1235,12 +1295,43 @@ impl Sarimax {
             obs_cov,
             a0,
             p0,
+            p0_wide,
         })
     }
 
     fn filter_generic<T: Scalar>(&self, params: &[T]) -> Result<FilterOutput<T>> {
+        self.filter_with_fallback(params, true)
+    }
+
+    /// The Kalman filter at `params`. The conventional `f64` filter runs unless the
+    /// stationary initial covariance is huge ([`HUGE_INIT_RATIO`]); when it breaks down (a
+    /// log-likelihood term after the burn-in or a prediction that is not finite, which
+    /// `loglikeobs` and `results_at` report as an error), the filter runs again in
+    /// double-double arithmetic from a double-double stationary initialization. This
+    /// changes only results that were an error before.
+    /// This catches a doubling solution of the Lyapunov equation that is far too small at a
+    /// nearly defective transition matrix (a double root 3e-11 inside the unit circle: the
+    /// doubling algorithm gave a largest variance of 4.5e8, below the threshold, where the
+    /// exact one is 4.7e11; findings (o)).
+    fn filter_with_fallback<T: Scalar>(
+        &self,
+        params: &[T],
+        steady_state: bool,
+    ) -> Result<FilterOutput<T>> {
         let ssm = self.ssm(params, &[])?;
-        Ok(kalman_filter(&ssm, &self.endog, true))
+        let out = kalman_filter(&ssm, &self.endog, steady_state);
+        let finite = |v: &T| v.re().is_finite() && v.im().is_finite();
+        let broken =
+            !self.finish_llf(&out).0.iter().all(finite) || !out.forecast.iter().all(finite);
+        if !broken || ssm.p0_wide.is_some() {
+            return Ok(out);
+        }
+        let wide = self.ssm_init(params, &[], true)?;
+        Ok(if wide.p0_wide.is_some() {
+            kalman_filter(&wide, &self.endog, steady_state)
+        } else {
+            out
+        })
     }
 
     /// Per-observation log-likelihood and the scale, from filter output with
@@ -1321,8 +1412,7 @@ impl Sarimax {
     /// Log-likelihood without the steady-state shortcut, used as the
     /// optimization objective (smooth in the parameters).
     fn loglike_complex(&self, params: &[Complex64]) -> Result<Complex64> {
-        let ssm = self.ssm(params, &[])?;
-        let out = kalman_filter(&ssm, &self.endog, false);
+        let out = self.filter_with_fallback(params, false)?;
         Ok(self
             .finish_llf(&out)
             .0
@@ -1658,5 +1748,126 @@ impl SarimaxResults {
     /// Point forecasts with future regressors (`forecast(steps, exog=exog_future)`).
     pub fn forecast_exog(&self, steps: usize, exog_future: &DMatrix<f64>) -> Result<Vec<f64>> {
         Ok(self.get_forecast_exog(steps, exog_future)?.predicted_mean)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The series of the fixture `tsa_diff_sarimax_near_defective` (a level of 3413).
+    fn series() -> Vec<f64> {
+        let path = format!(
+            "{}/tests/fixtures/tsa_diff_sarimax_near_defective.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        v["cases"][0]["x"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    }
+
+    /// The objective of `fit` and its complex-step gradient (step 1e-20, as `fit_from` takes
+    /// it) with respect to the constrained parameters.
+    fn objective_and_gradient(m: &Sarimax, p: &[f64]) -> (f64, Vec<f64>) {
+        const H: f64 = 1e-20;
+        let mut f = f64::NAN;
+        let mut g = Vec::new();
+        for i in 0..p.len() {
+            let pc: Vec<Complex64> = p
+                .iter()
+                .enumerate()
+                .map(|(j, &v)| Complex64::new(v, if i == j { H } else { 0.0 }))
+                .collect();
+            let l = m.loglike_complex(&pc).unwrap();
+            f = l.re;
+            g.push(l.im / H);
+        }
+        (f, g)
+    }
+
+    /// AR(2) with one root at `1 - 1e-k` and the other at 0.9 (`sigma2 = 0.01`): the largest
+    /// initial variance is 5e13 (k = 12) and 4.5e16 (k = 15) times `sigma2`, above
+    /// `HUGE_INIT_RATIO`. The objective of the fit and its complex-step gradient run through
+    /// the double-double filter too, and agree with a 100-digit filter
+    /// (`uv run tools/differential/kalman_mpref.py <fixture> <params> --grad`; the gradient by
+    /// central differences of step 1e-40). Measured: objective 2.5e-13, gradient 2e-13 (k = 12)
+    /// and 2.7e-9 (k = 15) relative. Without the double-double filter the objective was 8e-6
+    /// (k = 12) off and not finite (k = 15).
+    #[test]
+    #[allow(clippy::excessive_precision)]
+    fn fit_objective_and_gradient_are_accurate_at_a_huge_initial_covariance() {
+        let x = series();
+        let m = Sarimax::new(&x, (2, 0, 0), (0, 0, 0, 0), Trend::N).unwrap();
+        let cases: [([f64; 3], f64, [f64; 3]); 2] = [
+            (
+                [1.899999999999, -0.8999999999991001, 0.01],
+                -331.315298272960530618670367443,
+                [
+                    -4998329274242.08192761340193508,
+                    -4998329273727.26748293657929434,
+                    42870.3972270136121778334247105,
+                ],
+            ),
+            (
+                [1.899999999999999, -0.8999999999999991, 0.01],
+                -334.717039263227199234264224717,
+                [
+                    -4503599510887390.15547765326183,
+                    -4503599510886875.34091652345114,
+                    42870.3960631589880592425720704,
+                ],
+            ),
+        ];
+        for (p, llf, grad) in cases {
+            let (f, g) = objective_and_gradient(&m, &p);
+            let err = ((f - llf) / llf).abs();
+            assert!(err < 1e-12, "llf {f} against {llf} ({err:e})");
+            for i in 0..3 {
+                let err = ((g[i] - grad[i]) / grad[i]).abs();
+                assert!(
+                    err < 1e-8,
+                    "gradient {i}: {} against {} ({err:e})",
+                    g[i],
+                    grad[i]
+                );
+            }
+        }
+    }
+
+    /// ARMA(2, 1) at the end point of the fit of seed 20261224, sarimax index 46: the AR
+    /// polynomial has a double complex root 3e-11 inside the unit circle, and the MA root sits
+    /// near it. The doubling algorithm's largest initial variance is 4.5e8 (below
+    /// `HUGE_INIT_RATIO` times `sigma2`) where the exact one is 4.7e11, and the conventional
+    /// filter gives a negative forecast error variance at t = 2. `loglikeobs` rejects these
+    /// parameters (its stationarity check), but `fit` reaches them and returned an error
+    /// there after its path changed with the double-double filter. The fallback runs the
+    /// filter in double-double arithmetic and agrees with the 100-digit filter
+    /// (`uv run tools/differential/kalman_mpref.py <case> <params>` on this series).
+    #[test]
+    #[allow(clippy::excessive_precision)]
+    fn broken_conventional_filter_falls_back_to_double_double() {
+        let x = series();
+        let m = Sarimax::new(&x, (2, 0, 1), (0, 0, 0, 0), Trend::N).unwrap();
+        let p = [
+            1.9999999994590394,
+            -0.9999999999416566,
+            -0.9998310694009708,
+            0.9044209176071423,
+        ];
+        let ssm = m.ssm(&p, &[]).unwrap();
+        assert!(ssm.p0_wide.is_none() && ssm.p0[0] < 1e9);
+        let conventional = kalman_filter(&ssm, &m.endog, true);
+        assert!(conventional.forecast_error_cov[2] < 0.0);
+        let llf: f64 = m.finish_llf(&m.filter_generic(&p).unwrap()).0.iter().sum();
+        // Measured: 3.9e-11 (relative). The double-double solve of the initialization limits
+        // it here (the doubling algorithm is 1000 times off).
+        let reference = -132.764065603675617940215655184;
+        let err = ((llf - reference) / reference).abs();
+        assert!(err < 1e-9, "llf {llf} against {reference} ({err:e})");
     }
 }

@@ -40,6 +40,7 @@ the other models take milliseconds. The Rust side takes seconds.
 | `tools/differential/common.py` | JSONL format, random designs, conditioning |
 | `tools/differential/models/<area>.py` | generators: `MODELS = {name: builder(rng, index)}` |
 | `tools/differential/mpref.py` | 60-digit mpmath reference for linear regressions (triage only) |
+| `tools/differential/kalman_mpref.py` | 100-digit Kalman filter of SARIMAX without trend, exactly initialized (triage and test reference) |
 | `tools/differential/findings/` | triage log of what the harness found |
 | `tests/differential.rs`, `tests/differential/<area>.rs` | Rust side: one handler per model |
 

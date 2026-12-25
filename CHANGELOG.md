@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax` / `Arima`: the Kalman filter lost the forecast error variance when the stationary
+  initial covariance is huge relative to `sigma2` (a root of the AR polynomial within about 1e-9
+  of the unit circle, or a nearly defective transition matrix as in #79): the covariance update
+  subtracts numbers of the size of the initial variance, and rounding the exact initialization
+  to `f64` alone moves the later forecast error variances by `eps` times it. The log-likelihood
+  was up to 1e-3 off (relative) at a ratio of 5e14, and "not finite" (a negative variance) above
+  about 1e16. When the largest initial variance of the stationary block is more than 1e9 times
+  `sigma2` (and the model has at most 20 stationary states), the initialization is solved and
+  the filter run in double-double arithmetic, for the likelihood and for the complex-step
+  derivatives of the fit; the log-likelihood is then within 3e-13 (relative) of a 100-digit
+  filter where measured (3.9e-11 at a double AR root 3e-11 inside the unit circle). Below the ratio the conventional filter runs as before, bit for bit, except where it
+  breaks down (a log-likelihood that was not finite, an error before): there the double-double
+  filter runs instead. Fits whose optimizer passes such points can end elsewhere, mostly at a
+  higher log-likelihood. statsmodels has the same loss of precision (its forecast variances at the point of #79 are negative), so it is
+  no reference there (#94).
 - `wald_test` with `use_f = false` returned a `NaN` statistic when the covariance of the
   restrictions `R V R'` is zero (a restriction with zero variance). statsmodels takes the
   pseudo-inverse, which is zero, so the statistic is `0` with zero degrees of freedom and a `NaN`
