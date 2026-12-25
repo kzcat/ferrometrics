@@ -605,7 +605,7 @@ impl RegressionResults {
     /// `DesignInfo(exog_names).linear_constraint(constraint)` of patsy, the first step of
     /// `t_test`, `f_test` and `wald_test` in statsmodels: a constraint string, dictionary or
     /// `(R, q)` tuple turned into the matrix form for the parameter names of these results
-    /// (`exog_names`). See [`linear_constraint`](crate::stats::contrast::linear_constraint)
+    /// (`exog_names`). See [`linear_constraint`]
     /// for the language and the errors.
     ///
     /// Use it to combine a string with the options of the `_with` methods:
@@ -638,7 +638,7 @@ impl RegressionResults {
 
     /// [`t_test`](Self::t_test) with a constraint string, dictionary or `(R, q)` tuple, like
     /// `res.t_test("x1 = 2")` in statsmodels. The parameter names are `exog_names`; see
-    /// [`linear_constraint`](crate::stats::contrast::linear_constraint). `use_t` as in
+    /// [`linear_constraint`]. `use_t` as in
     /// [`t_test`](Self::t_test).
     ///
     /// # Examples
@@ -678,7 +678,7 @@ impl RegressionResults {
 
     /// [`f_test`](Self::f_test) with a constraint string, dictionary or `(R, q)` tuple, like
     /// `res.f_test("(const = 0), (x1 = 2)")` in statsmodels. See
-    /// [`linear_constraint`](crate::stats::contrast::linear_constraint).
+    /// [`linear_constraint`].
     ///
     /// # Examples
     ///
@@ -711,7 +711,7 @@ impl RegressionResults {
 
     /// [`wald_test`](Self::wald_test) with a constraint string, dictionary or `(R, q)` tuple,
     /// like `res.wald_test({"x1": 2}, scalar=True)` in statsmodels. See
-    /// [`linear_constraint`](crate::stats::contrast::linear_constraint). `use_f` as in
+    /// [`linear_constraint`]. `use_f` as in
     /// [`wald_test`](Self::wald_test).
     ///
     /// # Examples
