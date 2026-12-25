@@ -15,6 +15,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use nalgebra::{DMatrix, DVector};
 
@@ -236,6 +237,31 @@ struct Block {
     full: Option<bool>,
 }
 
+/// One term of a fitted design: its name, factors, subterms and columns (patsy's `Term`
+/// with `design_info.term_codings[term]` and `design_info.term_slices[term]`).
+#[derive(Debug, Clone, PartialEq)]
+struct TermInfo {
+    /// patsy's `term.name()`: the factor codes joined by `:`, `Intercept` for no factor.
+    name: String,
+    /// The factors of the term, in the order of the formula.
+    factors: Vec<usize>,
+    /// The subterms of the term in `DesignInfo::subterms`.
+    subterms: Range<usize>,
+    /// The columns of the term in the design matrix.
+    columns: Range<usize>,
+}
+
+/// How one categorical main effect is coded, for `t_test_pairwise`.
+pub(crate) struct TermCoding {
+    /// The level labels of the factor (patsy's `factor_infos[factor].categories`).
+    pub levels: Vec<String>,
+    /// The contrast matrix of the factor in the term, one row per level and one column per
+    /// design column (patsy's `term_codings[term][0].contrast_matrices[factor].matrix`).
+    pub contrast: DMatrix<f64>,
+    /// The first design column of the term.
+    pub start: usize,
+}
+
 /// A fitted right-hand-side design, the counterpart of patsy's `DesignInfo`.
 ///
 /// It is what a design has learned from the data it was fitted on: the levels and the
@@ -278,6 +304,8 @@ pub struct DesignInfo {
     factors: Vec<Option<FactorInfo>>,
     /// The column groups in output order.
     subterms: Vec<Vec<Block>>,
+    /// The terms in output order; their subterms and columns are consecutive.
+    terms: Vec<TermInfo>,
     column_names: Vec<String>,
 }
 
@@ -291,6 +319,116 @@ impl DesignInfo {
     /// Build the design matrix of new observations, see [`build_design_matrices`].
     pub fn build<D: DataSource + ?Sized>(&self, data: &D) -> Result<DesignMatrix> {
         build_design_matrices(self, data)
+    }
+
+    /// The names of the terms in the order of their columns, patsy's
+    /// `design_info.term_names`: `Intercept` for the intercept, and the factors of a term
+    /// joined by `:` in the order of the formula (`C(g)`, `x`, `C(g):x`, `x:C(g)`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::formula::{Column, DataFrame, dmatrix};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// // Python: patsy.dmatrix("x * C(g)", df).design_info.term_names
+    /// let df = DataFrame::from_columns([
+    ///     ("x", Column::float([1.0, 2.0, 4.0, 7.0])),
+    ///     ("g", Column::categorical(["a", "b", "c", "a"])),
+    /// ])?;
+    /// let d = dmatrix("x * C(g)", &df)?;
+    /// // Terms without numeric factors come first, as their columns do.
+    /// assert_eq!(d.design_info.term_names(), ["Intercept", "C(g)", "x", "x:C(g)"]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn term_names(&self) -> Vec<&str> {
+        self.terms.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    /// The columns of each term, patsy's `design_info.term_name_slices`: the term names of
+    /// [`DesignInfo::term_names`] with the range of their columns in the design matrix, in
+    /// column order. The ranges are consecutive and cover every column.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::formula::{Column, DataFrame, dmatrix};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// // Python: patsy.dmatrix("C(g) + x", df).design_info.term_name_slices
+    /// let df = DataFrame::from_columns([
+    ///     ("x", Column::float([1.0, 2.0, 4.0, 7.0])),
+    ///     ("g", Column::categorical(["a", "b", "c", "a"])),
+    /// ])?;
+    /// let d = dmatrix("C(g) + x", &df)?;
+    /// assert_eq!(
+    ///     d.design_info.term_name_slices(),
+    ///     [("Intercept", 0..1), ("C(g)", 1..3), ("x", 3..4)]
+    /// );
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn term_name_slices(&self) -> Vec<(&str, Range<usize>)> {
+        self.terms
+            .iter()
+            .map(|t| (t.name.as_str(), t.columns.clone()))
+            .collect()
+    }
+
+    /// The coding of a term that is one categorical factor, as statsmodels'
+    /// `t_test_pairwise` reads it from the design: an `Err` for a name that is not a term,
+    /// for an interaction and for a numeric term.
+    pub(crate) fn single_factor_coding(&self, term_name: &str) -> Result<TermCoding> {
+        let Some(term) = self.terms.iter().find(|t| t.name == term_name) else {
+            return Err(Error::InvalidInput(format!(
+                "{term_name:?} is not a term of the design (the terms are {:?})",
+                self.term_names()
+            )));
+        };
+        let [factor] = term.factors.as_slice() else {
+            return Err(Error::InvalidInput(if term.factors.is_empty() {
+                format!("the term {term_name:?} has no factor; a categorical term is needed")
+            } else {
+                format!(
+                    "the term {term_name:?} is an interaction; interaction effects are not \
+                     supported (statsmodels: \"interaction effects not yet supported\")"
+                )
+            }));
+        };
+        let info = match self.factors.get(*factor) {
+            Some(Some(info)) => info,
+            _ => return err("internal error: a factor of the design is missing"),
+        };
+        let FactorKind::Categorical {
+            levels,
+            level_nums,
+            contrast,
+        } = &info.kind
+        else {
+            return Err(Error::InvalidInput(format!(
+                "the term {term_name:?} is numeric; a categorical term is needed"
+            )));
+        };
+        let full = self
+            .subterms
+            .get(term.subterms.start)
+            .and_then(|st| st.iter().find(|b| b.factor == *factor))
+            .and_then(|b| b.full);
+        let Some(full) = full else {
+            return err("internal error: the term has no coding of its factor");
+        };
+        let lv = Levels {
+            labels: levels,
+            nums: level_nums.as_deref(),
+        };
+        let m = contrast.code(&lv, full)?;
+        let contrast = DMatrix::from_fn(levels.len(), m.columns.len(), |i, j| m.columns[j][i]);
+        Ok(TermCoding {
+            levels: levels.clone(),
+            contrast,
+            start: term.columns.start,
+        })
     }
 }
 
@@ -395,7 +533,11 @@ fn complete_rows(data: &[Option<Data>], n: usize) -> Vec<bool> {
 /// The column groups of a design in patsy's order: terms bucketed by their numeric
 /// factors, sorted by order inside a bucket, each split into the subterms that
 /// `pick_contrasts_for_term` codes.
-fn layout(desc: &ModelDesc, is_numeric: &dyn Fn(usize) -> bool) -> Result<Vec<Vec<Block>>> {
+/// The layout also returns, for each term in output order, its factors and the range of its
+/// subterms.
+type Layout = (Vec<Vec<Block>>, Vec<(Vec<usize>, Range<usize>)>);
+
+fn layout(desc: &ModelDesc, is_numeric: &dyn Fn(usize) -> bool) -> Result<Layout> {
     let mut termlist: Vec<Term> = Vec::new();
     if desc.intercept {
         termlist.push(Term(vec![]));
@@ -418,10 +560,12 @@ fn layout(desc: &ModelDesc, is_numeric: &dyn Fn(usize) -> bool) -> Result<Vec<Ve
     }
 
     let mut subterms = Vec::new();
+    let mut term_ranges = Vec::new();
     for (_, mut terms) in buckets {
         terms.sort_by_key(|t| t.0.len());
         let mut used = HashSet::new();
         for term in terms {
+            let first = subterms.len();
             for coding in pick_contrasts_for_term(term, is_numeric, &mut used)? {
                 let mut blocks = Vec::new();
                 for &f in &term.0 {
@@ -439,10 +583,14 @@ fn layout(desc: &ModelDesc, is_numeric: &dyn Fn(usize) -> bool) -> Result<Vec<Ve
                 }
                 subterms.push(blocks);
             }
+            term_ranges.push((term.0.clone(), first..subterms.len()));
         }
     }
-    Ok(subterms)
+    Ok((subterms, term_ranges))
 }
+
+/// The names and columns of a design, and the number of columns of each subterm.
+type Assembled = (Vec<String>, Vec<Vec<f64>>, Vec<usize>);
 
 /// Names and columns of the design for the kept `rows`, from the values of the factors.
 fn assemble(
@@ -450,8 +598,9 @@ fn assemble(
     subterms: &[Vec<Block>],
     data: &[Option<Data>],
     rows: &[usize],
-) -> Result<(Vec<String>, Vec<Vec<f64>>)> {
+) -> Result<Assembled> {
     let nk = rows.len();
+    let mut widths = Vec::with_capacity(subterms.len());
     let mut names = Vec::new();
     let mut columns: Vec<Vec<f64>> = Vec::new();
     for subterm in subterms {
@@ -489,13 +638,14 @@ fn assemble(
         let width = subterm_width(&blocks);
         check_design_size(nk, columns.len() as u128 + width)?;
         let (n_, c_) = expand_subterm(&blocks, nk);
+        widths.push(n_.len());
         names.extend(n_);
         columns.extend(c_);
     }
     if columns.is_empty() {
         return err("the design matrix has no columns");
     }
-    Ok((names, columns))
+    Ok((names, columns, widths))
 }
 
 /// The matrix of the columns, after checking that nothing in it is infinite.
@@ -623,7 +773,7 @@ pub(crate) fn build<D: DataSource + ?Sized>(
     };
 
     let is_numeric = |f: usize| matches!(value(f), Ok(Value::Numeric { .. }));
-    let subterms = layout(&desc, &is_numeric)?;
+    let (subterms, term_ranges) = layout(&desc, &is_numeric)?;
     let factors: Vec<Option<FactorInfo>> = desc
         .factors
         .iter()
@@ -653,7 +803,28 @@ pub(crate) fn build<D: DataSource + ?Sized>(
             })
         })
         .collect();
-    let (names, columns) = assemble(&factors, &subterms, &factor_data, &rows)?;
+    let (names, columns, widths) = assemble(&factors, &subterms, &factor_data, &rows)?;
+    let mut terms = Vec::with_capacity(term_ranges.len());
+    let mut next_column = 0;
+    for (term_factors, range) in term_ranges {
+        let width: usize = widths[range.clone()].iter().sum();
+        let name = if term_factors.is_empty() {
+            "Intercept".to_string()
+        } else {
+            term_factors
+                .iter()
+                .map(|&f| desc.factors[f].code.as_str())
+                .collect::<Vec<_>>()
+                .join(":")
+        };
+        terms.push(TermInfo {
+            name,
+            factors: term_factors,
+            subterms: range,
+            columns: next_column..next_column + width,
+        });
+        next_column += width;
+    }
     let response = y.as_ref().map(|(name, v)| (name.as_str(), v.as_slice()));
     if let Some((name, v)) = response
         && let Some(i) = v.iter().position(|a| !a.is_finite())
@@ -671,6 +842,7 @@ pub(crate) fn build<D: DataSource + ?Sized>(
     let info = DesignInfo {
         factors,
         subterms,
+        terms,
         column_names: names.clone(),
     };
     Ok(Built {
@@ -891,7 +1063,7 @@ pub fn build_design_matrices<D: DataSource + ?Sized>(
     }
     let keep = complete_rows(&factor_data, n);
     let rows: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
-    let (names, columns) = assemble(&info.factors, &info.subterms, &factor_data, &rows)?;
+    let (names, columns, _) = assemble(&info.factors, &info.subterms, &factor_data, &rows)?;
     if names != info.column_names {
         return err("internal error: the columns differ from those of the fitted design");
     }

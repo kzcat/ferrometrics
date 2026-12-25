@@ -151,6 +151,7 @@ impl Gls {
         })?;
         res.endog_name.clone_from(&self.names.endog);
         res.exog_names.clone_from(&self.names.exog);
+        res.design_info.clone_from(&self.names.design_info);
         Ok(res)
     }
 

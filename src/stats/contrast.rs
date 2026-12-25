@@ -25,6 +25,13 @@
 //! constraint reaches them through `linear_constraint`:
 //! `res.t_test_with(&lc.coefs, Some(&lc.constants), None, Some(&cov_p))`.
 //!
+//! Tests per formula term are methods of the same results types too: `wald_test_terms`
+//! (one joint Wald test per term, [`WaldTestTermsOptions`], [`WaldTestTermsResults`]) and
+//! `t_test_pairwise` (all pairwise differences between the levels of a categorical term with
+//! a multiple-testing correction, [`TTestPairwiseOptions`], [`MultiCompResult`]). They read the
+//! terms from the `design_info` that the models fitted by the
+//! [`formula`](crate::formula) functions keep.
+//!
 //! A restriction matrix with linearly dependent rows is accepted by `f_test` and
 //! `wald_test`, as in statsmodels: the number of restrictions (`df_num`) is then the rank of
 //! `R V R'` (see [`WaldTestResults::df_num`]).
@@ -60,6 +67,11 @@ use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 use crate::error::{Error, Result};
 
 pub use super::constraint::{Constraint, ConstraintKey, LinearConstraint, linear_constraint};
+pub use super::term_tests::{
+    MultiCompResult, MultiCompRow, TTestPairwiseOptions, WaldTestTermsOptions,
+    WaldTestTermsResults, WaldTestTermsRow,
+};
+pub(crate) use super::term_tests::{t_test_pairwise, wald_test_terms};
 
 /// Result of a `t_test`: one row per restriction.
 ///

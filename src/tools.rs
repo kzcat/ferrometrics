@@ -159,6 +159,9 @@ pub struct ModelNames {
     pub endog: String,
     /// Names of the columns of the design matrix.
     pub exog: Vec<String>,
+    /// The fitted formula design (patsy's `model.data.design_info`), set by the formula
+    /// functions and passed on to the results.
+    pub(crate) design_info: Option<crate::formula::DesignInfo>,
 }
 
 impl ModelNames {
@@ -182,6 +185,7 @@ impl ModelNames {
         Self {
             endog: "y".into(),
             exog,
+            design_info: None,
         }
     }
 
@@ -201,6 +205,7 @@ impl ModelNames {
         Ok(Self {
             endog: endog.into(),
             exog,
+            design_info: None,
         })
     }
 }

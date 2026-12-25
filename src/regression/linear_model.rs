@@ -7,7 +7,8 @@ use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 
 use crate::error::{Error, Result};
 use crate::stats::contrast::{
-    self, Constraint, Inference, LinearConstraint, TTestResults, WaldOptions, WaldTestResults,
+    self, Constraint, Inference, LinearConstraint, MultiCompResult, TTestPairwiseOptions,
+    TTestResults, WaldOptions, WaldTestResults, WaldTestTermsOptions, WaldTestTermsResults,
     linear_constraint,
 };
 use crate::tools::{ModelNames, detect_constant};
@@ -169,6 +170,13 @@ pub struct RegressionResults {
     /// Names of the parameters, in the order of `params`: `const`, `x1`, ... by
     /// default, or the design matrix column names of a formula.
     pub exog_names: Vec<String>,
+    /// The fitted formula design, patsy's `model.data.design_info`: `Some` for a model built
+    /// by the [`formula`](crate::formula) functions, `None` for the array API. It gives the
+    /// terms of the formula and their columns
+    /// ([`DesignInfo::term_name_slices`](crate::formula::DesignInfo::term_name_slices)), which
+    /// `wald_test_terms` and `t_test_pairwise` use, and builds the design of new observations
+    /// ([`DesignInfo::build`](crate::formula::DesignInfo::build)).
+    pub design_info: Option<crate::formula::DesignInfo>,
     pub(crate) model: &'static str,
     pub(crate) wexog: DMatrix<f64>,
     pub(crate) pinv_wexog: DMatrix<f64>,
@@ -310,6 +318,7 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
         bic,
         endog_name: names.endog,
         exog_names: names.exog,
+        design_info: None,
         model,
         wexog: wx,
         pinv_wexog,
@@ -355,6 +364,139 @@ impl RegressionResults {
             df_resid: self.df_resid,
             use_t: self.use_t,
         }
+    }
+
+    /// One Wald test per term of the formula, like statsmodels'
+    /// `res.wald_test_terms()`: for each term (all the columns of a categorical factor or an
+    /// interaction together) the joint test that its coefficients are zero, in the order of
+    /// the columns. The statistic is an F statistic when the results use the t distribution (`use_t`, the plain fit) and a chi-squared statistic otherwise (a robust `fit_cov`), as in statsmodels. The terms come from
+    /// [`design_info`](Self::design_info); without a formula design every parameter is its
+    /// own term, named by `exog_names`, as in statsmodels. See
+    /// [`wald_test_terms_with`](Self::wald_test_terms_with) for `skip_single`,
+    /// `combine_terms` and `extra_constraints`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::stats::contrast::{WaldDistribution, WaldTestTermsOptions};
+    /// use ferrometrics::formula::{Column, DataFrame, ols};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let df = DataFrame::from_columns([
+    ///     ("y", Column::float([4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1])),
+    ///     ("x", Column::float([0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1])),
+    ///     ("g", Column::categorical(["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c", "c"])),
+    /// ])?;
+    /// let res = ols("y ~ C(g) + x", &df)?.fit()?;
+    ///
+    /// // Python: res.wald_test_terms(scalar=True).table
+    /// let wt = res.wald_test_terms()?;
+    /// assert_eq!(wt.distribution, WaldDistribution::F);
+    /// let names: Vec<&str> = wt.table.iter().map(|r| r.name.as_str()).collect();
+    /// assert_eq!(names, ["Intercept", "C(g)", "x"]);
+    /// let g = &wt.table[1];
+    /// assert!((g.statistic - 19.019_651_591_4).abs() < 1e-8);
+    /// assert!((g.pvalue - 0.000_911_685_359).abs() < 1e-11);
+    /// assert_eq!((g.df_constraint, g.df_denom), (2, Some(8.0)));
+    ///
+    /// // Python: res.wald_test_terms(skip_single=True, combine_terms=["C(g)"], scalar=True)
+    /// let opts = WaldTestTermsOptions::new().skip_single(true).combine_term("C(g)");
+    /// let wt = res.wald_test_terms_with(&opts)?;
+    /// assert_eq!(wt.table.len(), 2); // the term C(g), then the combined test "C(g)"
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn wald_test_terms(&self) -> Result<WaldTestTermsResults> {
+        self.wald_test_terms_with(&WaldTestTermsOptions::new())
+    }
+
+    /// [`wald_test_terms`](Self::wald_test_terms) with the options of statsmodels'
+    /// `wald_test_terms(skip_single, extra_constraints, combine_terms)`
+    /// ([`WaldTestTermsOptions`]). The table lists the terms (without the single-column
+    /// ones under `skip_single`), then one joint test per `combine_terms` string over every
+    /// term whose name contains it, then the `extra_constraints`. A `combine_terms` string
+    /// that matches no term, and an extra restriction matrix of the wrong width, are `Err`.
+    pub fn wald_test_terms_with(
+        &self,
+        opts: &WaldTestTermsOptions,
+    ) -> Result<WaldTestTermsResults> {
+        contrast::wald_test_terms(
+            &self.inference(),
+            self.design_info.as_ref(),
+            &self.exog_names,
+            opts,
+        )
+    }
+
+    /// t tests of all pairwise differences between the levels of a categorical term, with
+    /// p-values corrected for multiple testing, like statsmodels'
+    /// `res.t_test_pairwise(term_name)` (`method="hs"`, `alpha=0.05`). See
+    /// [`t_test_pairwise_with`](Self::t_test_pairwise_with).
+    ///
+    /// The differences are built from the contrast matrix of the factor in the design, so
+    /// every coding (`Treatment`, `Treatment('b')`, `Sum`, ..., or all levels without an
+    /// intercept) gives the differences between the level effects. The term must be one
+    /// categorical factor of [`design_info`](Self::design_info): a name that is not a term,
+    /// an interaction, a numeric term and results without a formula design are `Err`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::stats::contrast::TTestPairwiseOptions;
+    /// use ferrometrics::stats::multitest::MultiTestMethod;
+    /// use ferrometrics::formula::{Column, DataFrame, ols};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let df = DataFrame::from_columns([
+    ///     ("y", Column::float([4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1])),
+    ///     ("x", Column::float([0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1])),
+    ///     ("g", Column::categorical(["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c", "c"])),
+    /// ])?;
+    /// let res = ols("y ~ C(g) + x", &df)?.fit()?;
+    ///
+    /// // Python: res.t_test_pairwise("C(g)").result_frame
+    /// let pw = res.t_test_pairwise("C(g)")?;
+    /// assert_eq!(pw.contrast_labels, ["b-a", "c-a", "c-b"]);
+    /// let ba = &pw.result_frame[0];
+    /// assert!((ba.coef - 1.933_189_655_172).abs() < 1e-10);
+    /// assert!((ba.std_err - 0.313_475_800_993).abs() < 1e-10);
+    /// assert!((ba.pvalue_corrected[0] - 0.000_806_659_488).abs() < 1e-12); // pvalue-hs
+    /// assert!(ba.reject[0]);
+    ///
+    /// // Python: res.t_test_pairwise("C(g)", method=["bonferroni", "fdr_bh"], alpha=0.01)
+    /// let opts = TTestPairwiseOptions::new()
+    ///     .method(vec![MultiTestMethod::Bonferroni, MultiTestMethod::FdrBh])
+    ///     .alpha(0.01);
+    /// let pw = res.t_test_pairwise_with("C(g)", &opts)?;
+    /// assert_eq!(pw.result_frame[1].reject, [false, false]);
+    ///
+    /// // A name that is not a term of the formula is an error.
+    /// assert!(res.t_test_pairwise("C(h)").is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn t_test_pairwise(&self, term_name: &str) -> Result<MultiCompResult> {
+        self.t_test_pairwise_with(term_name, &TTestPairwiseOptions::new())
+    }
+
+    /// [`t_test_pairwise`](Self::t_test_pairwise) with the options of statsmodels'
+    /// `t_test_pairwise(term_name, method, alpha, factor_labels)`
+    /// ([`TTestPairwiseOptions`]): a list of corrections, the level of their reject
+    /// decisions and labels for the levels. The confidence interval is always 95%, as in
+    /// statsmodels. An `alpha` outside (0, 1) and `factor_labels` of the wrong length are
+    /// `Err`.
+    pub fn t_test_pairwise_with(
+        &self,
+        term_name: &str,
+        opts: &TTestPairwiseOptions,
+    ) -> Result<MultiCompResult> {
+        contrast::t_test_pairwise(
+            &self.inference(),
+            self.design_info.as_ref(),
+            &self.exog_names,
+            term_name,
+            opts,
+        )
     }
 
     /// t-tests of linear restrictions `r_matrix * params = q`, one per row, like

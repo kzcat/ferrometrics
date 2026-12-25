@@ -51,6 +51,7 @@ pub mod outliers_influence;
 pub mod proportion;
 mod special;
 pub mod stattools;
+mod term_tests;
 pub mod weightstats;
 
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};

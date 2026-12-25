@@ -8,6 +8,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wald_test_terms` (and `wald_test_terms_with`) and `t_test_pairwise` (and
+  `t_test_pairwise_with`) on `RegressionResults`, `GlmResults` and `BinaryResults`, as
+  statsmodels' `LikelihoodModelResults` has them (#77). `wald_test_terms` runs one Wald test per
+  term of the formula (all columns of a categorical factor or an interaction together), with
+  `skip_single`, `combine_terms` and `extra_constraints` (`WaldTestTermsOptions`), and returns a
+  table of rows with `statistic`, `pvalue`, `df_constraint` and `df_denom`
+  (`WaldTestTermsResults`); without a formula design every parameter is its own term, as in
+  statsmodels. `t_test_pairwise` tests all pairwise differences between the levels of a
+  categorical term from the contrast matrix of its coding, with every `multipletests` correction,
+  `alpha` and `factor_labels` (`TTestPairwiseOptions`), and returns statsmodels'
+  `MultiCompResult` with a `result_frame` of rows (effect, standard error, t or z, raw and
+  corrected p-values, reject flags, 95% interval). To get there, the models fitted by the
+  `formula` functions keep their design: the results have a new field `design_info`
+  (`Option<DesignInfo>`, patsy's `model.data.design_info`), and `DesignInfo` has `term_names`
+  and `term_name_slices`. The new field is on `#[non_exhaustive]` structs, so this is not a
+  breaking change.
 - `formula::build_design_matrices` (and `DesignInfo::build`) builds the design matrix of new
   observations from a fitted right-hand-side design, as patsy's `build_design_matrices` does.
   `dmatrix` returns the fitted design in the new field `DesignMatrix::design_info`, and
@@ -34,6 +50,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Sarimax::fit` / `Arima::fit`: the complex-step objective of the fit did not notice a
+  breakdown of the Kalman filter. Where the conventional filter gives a negative forecast error
+  variance (near a double AR unit root, where the doubling solution of the stationary
+  initialization is far too small), the real log-likelihood is `NaN` and the filter falls back
+  to double-double arithmetic, but the complex logarithm of a negative number is finite, so the
+  objective returned a finite, meaningless value, which can be huge. The line search took such
+  a point: on seed 20261225, arima index 213 of the differential harness the fit ended at llf
+  -103146 (statsmodels: 482.74) with a trend coefficient of -3.62. A forecast error variance
+  that is not positive now counts as a breakdown in complex arithmetic too, so the objective
+  falls back to the double-double filter (or reports a non-finite likelihood, from which the
+  line search steps back); that fit now ends at llf 502.57. `loglike` and `loglikeobs` are
+  unchanged; the complex-step scores of the OPG standard errors (`score_obs`) take the same
+  fallback (#104).
 - `stats::proportion::proportion_confint` with `beta` and `jeffreys`: a limit close to 0 for a
   `nobs` of 1e9 or more lost digits (a relative error of `1e-16 / limit`: 4e-7 at 2.5e-10, 5e-6
   at 1e-11) because the upper tail was computed from `1 - limit` rounded to a double. The
