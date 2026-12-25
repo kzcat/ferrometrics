@@ -300,6 +300,9 @@ const BLOCK_ENTRIES: usize = 100_000;
 /// to working precision, at most 60 sweeps. Used for the triangular factor in
 /// `preconditioned`.
 fn jacobi_sweeps(w: &mut DMatrix<f64>, v: &mut DMatrix<f64>) {
+    // Cyclic Jacobi converges quadratically, so the cap (the same as in
+    // `one_sided_jacobi`) only bounds the work if rounding keeps a pair just above the
+    // threshold; the result is then the last iterate, orthogonal to about that threshold.
     for _sweep in 0..60 {
         if !one_sweep(w, v) {
             break;
@@ -434,6 +437,16 @@ fn one_sided_jacobi(a: &DMatrix<f64>) -> (DMatrix<f64>, DVector<f64>, DMatrix<f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bounds of `preconditioned_path_matches_one_sided_jacobi_on_large_tall_designs`: the
+    /// singular values of the two kernels within `SV_ULPS` ulps of the largest one, and the
+    /// pseudo-inverse solutions within `B_COND_EPS * cond * eps` (relative, 2-norm). Measured
+    /// on its four designs: at most 7.1 ulps and 10.9 `cond * eps` (the well-conditioned
+    /// designs, where the solution's rounding of order `sqrt(n) * eps` dominates); about 4
+    /// to 6 times that is allowed. A wrong rotation sign in the block steps moves both by
+    /// orders of magnitude (see the PR of #20).
+    const SV_ULPS: f64 = 32.0;
+    const B_COND_EPS: f64 = 64.0;
 
     thread_local! {
         /// The largest cosine before each block step of `preconditioned`, for the surveys.
@@ -585,7 +598,8 @@ mod tests {
     }
 
     /// Speed of the new kernel against the one before issue #20, interleaved A/B/A/B in
-    /// one process. Run with
+    /// one process. The CPU time is read from `/proc/self/stat` and is 0 on systems
+    /// other than Linux. Run with
     /// `cargo test --release --lib linalg::tests::speed -- --ignored --nocapture`.
     #[test]
     #[ignore = "benchmark"]
@@ -799,6 +813,45 @@ mod tests {
         assert!(
             from_r[1] > 1e-15 * from_r[0],
             "the QR factor alone is noisy: {from_r}"
+        );
+    }
+    #[test]
+    fn preconditioned_path_matches_one_sided_jacobi_on_large_tall_designs() {
+        // Above `PRECONDITION_WORK`, so `svd` takes the preconditioned path (checked with
+        // OFF_LOG); `one_sided_jacobi` is the kernel used before issue #20.
+        let mut worst_sv: f64 = 0.0;
+        let mut worst_b: f64 = 0.0;
+        for (n, p, spread) in [(3000, 20, 0), (20_000, 8, 0), (1200, 40, 0), (3000, 20, 4)] {
+            assert!(n >= PRECONDITION_RATIO * p && n * p * p >= PRECONDITION_WORK);
+            // Columns scaled by 10^-spread .. 10^spread (condition number up to about 1e8).
+            let x = random(n, p, (n + p + spread) as u64).map_with_location(|_, j, v| {
+                v * 10f64.powi((j as i32 % (2 * spread as i32 + 1)) - spread as i32)
+            });
+            let y = random(n, 1, 3).column(0).into_owned();
+            OFF_LOG.with(|l| l.borrow_mut().clear());
+            let new = svd(&x).unwrap();
+            assert!(
+                OFF_LOG.with(|l| !l.borrow().is_empty()),
+                "{n} x {p}: not preconditioned"
+            );
+            let old = svd_with(&x, one_sided_jacobi).unwrap();
+            let smax = old.singular_values.max();
+            let cond = smax / old.singular_values.min();
+            let sv = (&new.singular_values - &old.singular_values).amax() / (smax * f64::EPSILON);
+            let bo = old.pseudo_inverse(1e-15 * smax).unwrap() * &y;
+            let bn = new.pseudo_inverse(1e-15 * smax).unwrap() * &y;
+            let b = (&bn - &bo).norm() / bo.norm() / (cond * f64::EPSILON);
+            println!("{n} x {p}, cond {cond:.1e}: sv {sv:.1} ulp of smax, b {b:.2} cond * eps");
+            worst_sv = worst_sv.max(sv);
+            worst_b = worst_b.max(b);
+        }
+        assert!(
+            worst_sv <= SV_ULPS,
+            "singular values {worst_sv} ulp of the largest apart"
+        );
+        assert!(
+            worst_b <= B_COND_EPS,
+            "solutions {worst_b} * cond * eps apart"
         );
     }
 }
