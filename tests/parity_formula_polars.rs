@@ -5,7 +5,7 @@
 
 mod parity_formula_common;
 
-use ferrometrics::formula::{DataSource, dmatrices, dmatrix, ols};
+use ferrometrics::formula::{DataSource, build_design_matrices, dmatrices, dmatrix, ols};
 use parity_formula_common::*;
 use polars::prelude::{
     Column, DataFrame, DataType, FrozenCategories, IntoColumn, NamedFrom, Series,
@@ -100,4 +100,50 @@ fn polars_unknown_column_is_an_error() {
     let f = load("formula_fit_ols_synthetic");
     let df = polars_frame(&f["data"]);
     assert!(ols("y ~ nonexistent", &df).is_err());
+}
+
+/// A design fitted on a Polars frame builds the rows of new Polars frames as patsy does:
+/// the same fixture as `parity_formula_design_reuse`, with `Enum` columns for the
+/// ordered-categorical ones (so their categories are checked) and nulls for missing values.
+#[test]
+fn polars_fitted_design_builds_new_rows_like_patsy() {
+    let f = load("formula_design_reuse");
+    let mut checked = 0;
+    for suite in f["suites"].as_array().unwrap() {
+        let train = polars_frame(&suite["train"]);
+        let batches: Vec<DataFrame> = suite["batches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| polars_frame(&b["data"]))
+            .collect();
+        for case in suite["cases"].as_array().unwrap() {
+            let formula = case["formula"].as_str().unwrap();
+            let design = dmatrix(formula, &train).unwrap_or_else(|e| panic!("{formula}: {e}"));
+            for (result, data) in case["results"].as_array().unwrap().iter().zip(&batches) {
+                let ctx = format!("{formula:?}: {}", result["name"].as_str().unwrap());
+                let got = build_design_matrices(&design.design_info, data);
+                if result.get("error").is_some() {
+                    assert!(got.is_err(), "{ctx}: patsy fails, Rust returned Ok");
+                    continue;
+                }
+                let got = got.unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                assert_eq!(got.names, strings(&result["names"]), "{ctx}");
+                let want_rows: Vec<usize> = result["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_u64().unwrap() as usize)
+                    .collect();
+                assert_eq!(got.rows, want_rows, "{ctx}: kept rows");
+                for (i, row) in result["x"].as_array().unwrap().iter().enumerate() {
+                    for (j, w) in floats(row).iter().enumerate() {
+                        assert_close(&format!("{ctx}: x[{i},{j}]"), got.x[(i, j)], *w, 1e-12);
+                    }
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 500, "{checked} batches");
 }

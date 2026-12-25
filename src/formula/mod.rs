@@ -49,6 +49,34 @@
 //! # }
 //! ```
 //!
+//! # New observations
+//!
+//! `dmatrix` returns the design it fitted in `design_info` (`dmatrices`: `x_design_info`).
+//! [`build_design_matrices`] applies it to new rows with the levels, contrasts and the means
+//! and standard deviations of `center(x)` and `standardize(x)` of the fitted data, as
+//! `patsy.build_design_matrices` does; a level that was not in the fitted data is an error.
+//!
+//! ```
+//! use ferrometrics::formula::{Column, DataFrame, build_design_matrices, dmatrix};
+//!
+//! # fn main() -> ferrometrics::Result<()> {
+//! // Python: d = patsy.dmatrix("C(g) + center(x)", train)
+//! //         patsy.build_design_matrices([d.design_info], new)[0]
+//! let train = DataFrame::from_columns([
+//!     ("g", Column::categorical(["A", "B"])),
+//!     ("x", Column::float([10.0, 20.0])),
+//! ])?;
+//! let design = dmatrix("C(g) + center(x)", &train)?;
+//! let new = DataFrame::from_columns([
+//!     ("g", Column::categorical(["B"])),
+//!     ("x", Column::float([20.0])),
+//! ])?;
+//! let row = build_design_matrices(&design.design_info, &new)?;
+//! assert_eq!(row.x.row(0).iter().copied().collect::<Vec<_>>(), [1.0, 1.0, 5.0]);
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # Polars data frames (feature `polars`)
 //!
 //! With the cargo feature enabled, a `polars::prelude::DataFrame` can be passed
@@ -104,7 +132,8 @@
 //! * Python-style expressions over columns: `np.log(x)`, `np.exp(x)`,
 //!   `np.sqrt(x)`, `I(x ** 2)` and arithmetic (`+ - * / **`) inside them;
 //! * rows with missing values (`NaN`, `None`) are dropped, like
-//!   `missing='drop'`.
+//!   `missing='drop'`;
+//! * new observations from a fitted design: `build_design_matrices` (see above).
 //!
 //! Limits (every violation is an [`Error::Formula`] that names the requested size,
 //! never a panic or an out-of-memory abort):
@@ -143,8 +172,8 @@ mod pyexpr;
 
 pub use data::{Column, DataFrame, DataSource};
 pub use design::{
-    DesignMatrices, DesignMatrix, MAX_CATEGORICAL_FACTORS_IN_TERM, MAX_DESIGN_CELLS,
-    MAX_DESIGN_COLUMNS, dmatrices, dmatrix,
+    DesignInfo, DesignMatrices, DesignMatrix, MAX_CATEGORICAL_FACTORS_IN_TERM, MAX_DESIGN_CELLS,
+    MAX_DESIGN_COLUMNS, build_design_matrices, dmatrices, dmatrix,
 };
 
 use crate::discrete::{Logit, Probit};

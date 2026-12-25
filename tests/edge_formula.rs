@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use ferrometrics::Error;
 use ferrometrics::formula::{
-    Column, DataFrame, GlmExtras, MAX_CATEGORICAL_FACTORS_IN_TERM, MAX_DESIGN_CELLS, dmatrices,
-    dmatrix, glm, glm_with, logit, ols, probit, wls,
+    Column, DataFrame, GlmExtras, MAX_CATEGORICAL_FACTORS_IN_TERM, MAX_DESIGN_CELLS,
+    build_design_matrices, dmatrices, dmatrix, glm, glm_with, logit, ols, probit, wls,
 };
 use ferrometrics::genmod::Family;
 
@@ -805,4 +805,224 @@ fn int64_arithmetic_wraps_and_the_float_copy_agrees() {
     assert_eq!(col("I(m ** 1)"), [min, i64::MAX as f64, 2.0, 3.0]);
     assert_eq!(col("I(m + 1)"), [min + 1.0, min, 3.0, 4.0]);
     assert_eq!(col("I(m ** 63)")[3], 3i64.wrapping_pow(63) as f64);
+}
+
+/// The fitted data of the tests below: two levels of `g`, integer levels of `k`, a numeric
+/// `x` and an ordered-categorical `o`.
+fn fitted_data() -> DataFrame {
+    DataFrame::from_columns([
+        ("y", Column::float([1.0, 2.0, 4.0, 3.0])),
+        ("x", Column::float([10.0, 20.0, 30.0, 40.0])),
+        ("g", Column::categorical(["a", "b", "a", "b"])),
+        ("k", Column::int([1, 2, 3, 2])),
+        (
+            "o",
+            Column::categorical_with_levels(["s", "m", "l", "m"], ["s", "m", "l"]),
+        ),
+    ])
+    .unwrap()
+}
+
+/// A level that the fitted design has not seen is an error for every way of making a
+/// categorical factor, as patsy's "observation with value ... does not match any of the
+/// expected levels"; a missing level is not.
+#[test]
+fn fitted_design_rejects_an_unseen_level() {
+    let train = fitted_data();
+    for (formula, column, bad) in [
+        ("C(g)", "g", Column::categorical(["a", "z"])),
+        ("g", "g", Column::categorical(["a", "z"])),
+        ("g:x", "g", Column::categorical(["z", "z"])),
+        ("C(k)", "k", Column::int([1, 4])),
+        ("C(x)", "x", Column::float([10.0, 15.0])),
+        (
+            "C(g, levels=['b', 'a'])",
+            "g",
+            Column::categorical(["b", "c"]),
+        ),
+    ] {
+        let design = dmatrix(formula, &train).unwrap();
+        let mut new = DataFrame::new();
+        for name in ["x", "g", "k"] {
+            let col = if name == column {
+                bad.clone()
+            } else {
+                match name {
+                    "x" => Column::float([10.0, 20.0]),
+                    "g" => Column::categorical(["a", "b"]),
+                    _ => Column::int([1, 2]),
+                }
+            };
+            new.push(name, col).unwrap();
+        }
+        assert!(
+            is_formula_err(build_design_matrices(&design.design_info, &new)),
+            "{formula}"
+        );
+    }
+    // Only some of the fitted levels present: no error, and the columns stay.
+    let design = dmatrix("C(g) + C(k)", &train).unwrap();
+    let new = DataFrame::from_columns([("g", Column::categorical(["b"])), ("k", Column::int([3]))])
+        .unwrap();
+    let m = build_design_matrices(&design.design_info, &new).unwrap();
+    assert_eq!(m.names, design.names);
+    assert_eq!(
+        m.x.row(0).iter().copied().collect::<Vec<_>>(),
+        [1.0, 1.0, 0.0, 1.0]
+    );
+}
+
+/// A column that changes kind between the fitted data and the new data is an error: a
+/// numeric factor needs numbers, a categorical one needs levels that match.
+#[test]
+fn fitted_design_rejects_a_column_of_another_kind() {
+    let train = fitted_data();
+    let numeric = dmatrix("x", &train).unwrap();
+    let as_text = DataFrame::from_columns([("x", Column::categorical(["a", "b"]))]).unwrap();
+    assert!(is_formula_err(build_design_matrices(
+        &numeric.design_info,
+        &as_text
+    )));
+    let as_bool = DataFrame::from_columns([("x", Column::from_bools([true, false]))]).unwrap();
+    assert!(is_formula_err(build_design_matrices(
+        &numeric.design_info,
+        &as_bool
+    )));
+
+    let categorical = dmatrix("g", &train).unwrap();
+    let as_float = DataFrame::from_columns([("g", Column::float([1.0, 2.0]))]).unwrap();
+    assert!(is_formula_err(build_design_matrices(
+        &categorical.design_info,
+        &as_float
+    )));
+
+    // Integer levels do not match strings, and string levels do not match numbers.
+    let ints = dmatrix("C(k)", &train).unwrap();
+    let strs = DataFrame::from_columns([("k", Column::categorical(["1", "2"]))]).unwrap();
+    assert!(is_formula_err(build_design_matrices(
+        &ints.design_info,
+        &strs
+    )));
+    let by_value = DataFrame::from_columns([("k", Column::float([2.0, 3.0]))]).unwrap();
+    let m = build_design_matrices(&ints.design_info, &by_value).unwrap();
+    assert_eq!(m.names, ints.names);
+    assert_eq!(
+        m.x.row(1).iter().copied().collect::<Vec<_>>(),
+        [1.0, 0.0, 1.0]
+    );
+    let numbers = dmatrix("C(x)", &train).unwrap();
+    let words = DataFrame::from_columns([("x", Column::categorical(["10", "20"]))]).unwrap();
+    assert!(is_formula_err(build_design_matrices(
+        &numbers.design_info,
+        &words
+    )));
+}
+
+/// A column of a categorical dtype must have the fitted categories in the fitted order, as
+/// in patsy; wrapped in `C()` it is matched value by value.
+#[test]
+fn fitted_design_checks_the_categories_of_a_categorical_column() {
+    let train = fitted_data();
+    let bare = dmatrix("o", &train).unwrap();
+    let wrapped = dmatrix("C(o)", &train).unwrap();
+    for levels in [
+        vec!["m", "s", "l"],
+        vec!["s", "m"],
+        vec!["s", "m", "l", "xl"],
+    ] {
+        let new =
+            DataFrame::from_columns([("o", Column::categorical_with_levels(["m", "s"], levels))])
+                .unwrap();
+        assert!(is_formula_err(build_design_matrices(
+            &bare.design_info,
+            &new
+        )));
+        let m = build_design_matrices(&wrapped.design_info, &new).unwrap();
+        assert_eq!(m.names, wrapped.names);
+    }
+    let same =
+        DataFrame::from_columns([("o", Column::categorical_with_levels(["m"], ["s", "m", "l"]))])
+            .unwrap();
+    assert!(build_design_matrices(&bare.design_info, &same).is_ok());
+    // A value outside the categories cannot be built in the first place.
+    assert!(
+        DataFrame::from_columns([("o", Column::categorical_with_levels(["q"], ["s", "m", "l"]),)])
+            .is_ok_and(|bad| is_formula_err(build_design_matrices(&wrapped.design_info, &bad)))
+    );
+}
+
+/// New data without a column of the design, an infinite result and a data set without rows.
+#[test]
+fn fitted_design_needs_its_columns_and_finite_values() {
+    let train = fitted_data();
+    let design = dmatrix("C(g) + center(x) + np.log(x)", &train).unwrap();
+    let no_x = DataFrame::from_columns([("g", Column::categorical(["a"]))]).unwrap();
+    assert!(is_formula_err(build_design_matrices(
+        &design.design_info,
+        &no_x
+    )));
+    let no_g = DataFrame::from_columns([("x", Column::float([1.0]))]).unwrap();
+    assert!(is_formula_err(build_design_matrices(
+        &design.design_info,
+        &no_g
+    )));
+
+    // np.log(0) is infinite: an error here as in `dmatrix`, where patsy passes it on.
+    let zero = DataFrame::from_columns([
+        ("g", Column::categorical(["a"])),
+        ("x", Column::float([0.0])),
+    ])
+    .unwrap();
+    assert!(is_formula_err(dmatrix("C(g) + np.log(x)", &zero)));
+    assert!(is_formula_err(build_design_matrices(
+        &design.design_info,
+        &zero
+    )));
+
+    // No rows, or only rows with a missing value: an empty matrix with the fitted columns.
+    let empty = DataFrame::from_columns([
+        ("g", Column::categorical(Vec::<String>::new())),
+        ("x", Column::float(Vec::<f64>::new())),
+    ])
+    .unwrap();
+    let m = build_design_matrices(&design.design_info, &empty).unwrap();
+    assert_eq!(m.x.shape(), (0, 4));
+    let missing = DataFrame::from_columns([
+        (
+            "g",
+            Column::categorical_opt([None::<String>, Some("a".into())]),
+        ),
+        ("x", Column::float([1.0, f64::NAN])),
+    ])
+    .unwrap();
+    let m = build_design_matrices(&design.design_info, &missing).unwrap();
+    assert_eq!((m.x.shape(), m.rows.len()), ((0, 4), 0));
+}
+
+/// The right-hand-side design of a two-sided formula needs no response in the new data,
+/// and a mean learned from a column with a missing value is `NaN`, which drops every row,
+/// as it does in patsy.
+#[test]
+fn fitted_design_of_a_two_sided_formula() {
+    let train = fitted_data();
+    let d = dmatrices("y ~ C(g) + standardize(x)", &train).unwrap();
+    let new = DataFrame::from_columns([
+        ("g", Column::categorical(["b"])),
+        ("x", Column::float([25.0])),
+    ])
+    .unwrap();
+    let m = build_design_matrices(&d.x_design_info, &new).unwrap();
+    assert_eq!(m.names, d.x_names);
+    assert_eq!(m.rows, [0]);
+    assert_eq!(m.x[(0, 2)], 0.0);
+
+    let with_nan = DataFrame::from_columns([
+        ("x", Column::float([1.0, f64::NAN, 3.0])),
+        ("g", Column::categorical(["a", "b", "a"])),
+    ])
+    .unwrap();
+    let design = dmatrix("g + center(x)", &with_nan).unwrap();
+    assert!(design.rows.is_empty());
+    let m = build_design_matrices(&design.design_info, &train).unwrap();
+    assert!(m.rows.is_empty());
 }

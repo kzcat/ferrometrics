@@ -1,15 +1,19 @@
 //! Formulas: patsy design matrices (names, values, kept rows) and OLS fits through the formula API.
 
 use ferrometrics::Error;
-use ferrometrics::formula::{Column, DataFrame, dmatrices, ols};
+use ferrometrics::formula::{Column, DataFrame, build_design_matrices, dmatrices, dmatrix, ols};
 
 use super::common::{Case, Handler, Out, TOL, clamp_tol, cond_tol, max_abs, parse_f64};
 
-pub const HANDLERS: &[(&str, Handler)] = &[("formula", formula)];
+pub const HANDLERS: &[(&str, Handler)] = &[("formula", formula), ("formula_reuse", formula_reuse)];
 
 fn frame(c: &Case) -> Result<DataFrame, Error> {
+    frame_of(c, "columns")
+}
+
+fn frame_of(c: &Case, key: &str) -> Result<DataFrame, Error> {
     let mut df = DataFrame::new();
-    for col in c.get("columns").as_array().unwrap() {
+    for col in c.get(key).as_array().unwrap() {
         let name = col["name"].as_str().unwrap();
         let vals = col["values"].as_array().unwrap();
         let column = match col["kind"].as_str().unwrap() {
@@ -68,5 +72,31 @@ fn formula(c: &Case) -> Result<Out, Error> {
             )
             .push_abs("fit_rsquared", [res.rsquared], t, 1e-12);
     }
+    Ok(o)
+}
+
+/// A design fitted on `columns`, applied to `new_columns` (`patsy.build_design_matrices`).
+fn formula_reuse(c: &Case) -> Result<Out, Error> {
+    let train = frame(c)?;
+    let new = frame_of(c, "new_columns")?;
+    let design = dmatrix(c.str("formula"), &train)?;
+    let d = build_design_matrices(&design.design_info, &new)?;
+    let mut o = Out::new();
+    let want: Vec<String> = c
+        .get("names")
+        .as_array()
+        .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
+        .unwrap_or_default();
+    let names_ok = want == d.names;
+    if !names_ok {
+        o.notes.push(format!(
+            "column names: rust {:?}, patsy {:?}",
+            d.names, want
+        ));
+    }
+    o.scalar("names_match", f64::from(u8::from(names_ok)), 0.0);
+    o.scalar("ncols", d.names.len() as f64, 0.0);
+    o.push("rows", d.rows.iter().map(|r| *r as f64), 0.0);
+    o.matrix("x", &d.x, TOL);
     Ok(o)
 }
