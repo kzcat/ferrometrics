@@ -17,6 +17,15 @@ use crate::error::{Error, Result};
 
 const LN_2PI: f64 = 1.837_877_066_409_345_5;
 
+/// Below this `x`, and where the double result may have lost digits (`DD_LOSS`), the upper tail
+/// is computed in double-double arithmetic (see [`beta_cf_dd`]).
+const DD_BELOW: f64 = 0.25;
+/// The upper tail is redone in double-double arithmetic when `pdf / tail` exceeds this: the
+/// double result has then lost about `1e-16 * DD_LOSS` of relative accuracy, 1e-13 here.
+const DD_LOSS: f64 = 1e3;
+/// A quantile target `p >= 1 - FLIP_TAIL` is solved on the complementary tail (see `beta_quantile`).
+const FLIP_TAIL: f64 = 1e-4;
+
 /// Error of Stirling's formula, `ln Gamma(z + 1) - ((z + 1/2) ln z - z + ln(2 pi) / 2)`, for `z > 0`.
 fn stirlerr(z: f64) -> f64 {
     if z < 30.0 {
@@ -61,6 +70,96 @@ fn ln_beta_prefactor(a: f64, b: f64, x: f64) -> f64 {
     let y = 1.0 - x;
     stirlerr(n) - stirlerr(a) - stirlerr(b) - bd0(a, n * x) - bd0(b, n * y)
         + 0.5 * (a.ln() + b.ln() - n.ln() - LN_2PI)
+}
+
+/// Double-double arithmetic (about 106 bits), for the one place where a double is not enough:
+/// the continued fraction of the upper tail at a small `x` (see [`beta_cf_dd`]).
+mod dd {
+    /// `hi + lo` with `|lo| <= ulp(hi) / 2`.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct Dd {
+        pub(super) hi: f64,
+        pub(super) lo: f64,
+    }
+
+    /// Exact sum `a + b = s + e` (Knuth).
+    fn two_sum(a: f64, b: f64) -> (f64, f64) {
+        let s = a + b;
+        let bb = s - a;
+        (s, (a - (s - bb)) + (b - bb))
+    }
+
+    /// Exact sum for `|a| >= |b|` (Dekker).
+    fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
+        let s = a + b;
+        (s, b - (s - a))
+    }
+
+    /// Exact product `a * b = p + e`.
+    fn two_prod(a: f64, b: f64) -> (f64, f64) {
+        let p = a * b;
+        (p, a.mul_add(b, -p))
+    }
+
+    impl Dd {
+        pub(super) fn new(x: f64) -> Dd {
+            Dd { hi: x, lo: 0.0 }
+        }
+
+        /// The exact sum of two doubles.
+        pub(super) fn sum(a: f64, b: f64) -> Dd {
+            let (hi, lo) = two_sum(a, b);
+            Dd { hi, lo }
+        }
+
+        pub(super) fn to_f64(self) -> f64 {
+            self.hi + self.lo
+        }
+
+        pub(super) fn add(self, o: Dd) -> Dd {
+            let (s1, s2) = two_sum(self.hi, o.hi);
+            let (t1, t2) = two_sum(self.lo, o.lo);
+            let (s1, s2) = quick_two_sum(s1, s2 + t1);
+            let (hi, lo) = quick_two_sum(s1, s2 + t2);
+            Dd { hi, lo }
+        }
+
+        pub(super) fn add_f64(self, b: f64) -> Dd {
+            let (s1, s2) = two_sum(self.hi, b);
+            let (hi, lo) = quick_two_sum(s1, s2 + self.lo);
+            Dd { hi, lo }
+        }
+
+        pub(super) fn neg(self) -> Dd {
+            Dd {
+                hi: -self.hi,
+                lo: -self.lo,
+            }
+        }
+
+        pub(super) fn mul(self, o: Dd) -> Dd {
+            let (p1, p2) = two_prod(self.hi, o.hi);
+            let (hi, lo) = quick_two_sum(p1, p2 + (self.hi * o.lo + self.lo * o.hi));
+            Dd { hi, lo }
+        }
+
+        pub(super) fn mul_f64(self, b: f64) -> Dd {
+            let (p1, p2) = two_prod(self.hi, b);
+            let (hi, lo) = quick_two_sum(p1, p2 + self.lo * b);
+            Dd { hi, lo }
+        }
+
+        /// `self / o`, to the precision of a double-double (long division in three steps).
+        pub(super) fn div(self, o: Dd) -> Dd {
+            let q1 = self.hi / o.hi;
+            let r = self.add(o.mul_f64(q1).neg());
+            let q2 = r.hi / o.hi;
+            let r = r.add(o.mul_f64(q2).neg());
+            let q3 = r.hi / o.hi;
+            let (s, e) = quick_two_sum(q1, q2);
+            Dd { hi: s, lo: e }.add_f64(q3)
+        }
+    }
 }
 
 /// Continued fraction of the incomplete beta function (modified Lentz).
@@ -110,6 +209,61 @@ fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
     h
 }
 
+/// [`beta_cf`] in double-double arithmetic, for the argument `y` given as a double-double
+/// (`y = 1 - x` for a small `x`, which a double cannot hold).
+///
+/// The upper tail of a beta distribution at a small `x` far above its mean (`a` of a few and
+/// `b` of 1e9 or more, say) is `p * cf / b` with `cf` evaluated at `1 - x`. There the first
+/// denominator `1 - (a + b) y / (b + 1)` is of order `x`, so `y` rounded to a double, and each
+/// rounding in the recurrence, cost `1e-16 / x` of relative accuracy (4e-7 at `x = 2.5e-10`).
+/// With every quantity held to 106 bits (and `a + b`, `a + 1` and the like summed exactly) that
+/// loss is `1e-32 / x`, which is far below a double's rounding for any `x` above 1e-16.
+fn beta_cf_dd(a: f64, b: f64, y: dd::Dd) -> f64 {
+    use dd::Dd;
+    const FPMIN: f64 = f64::MIN_POSITIVE / f64::EPSILON;
+    const MAX_ITER: u32 = 2_000_000;
+    let guard = |v: Dd| {
+        if v.hi.abs() < FPMIN {
+            Dd::new(FPMIN)
+        } else {
+            v
+        }
+    };
+    let one = Dd::new(1.0);
+    let qab = Dd::sum(a, b);
+    let qap = Dd::sum(a, 1.0);
+    let qam = Dd::sum(a, -1.0);
+    let mut c = one;
+    let mut d = guard(one.add(qab.mul(y).div(qap).neg()));
+    d = one.div(d);
+    let mut h = d;
+    for m in 1..=MAX_ITER {
+        let m = f64::from(m);
+        let m2 = 2.0 * m;
+        // m (b - m) y / ((a - 1 + 2m) (a + 2m))
+        let num = Dd::sum(b, -m).mul_f64(m).mul(y);
+        let den = qam.add_f64(m2).mul(Dd::sum(a, m2));
+        let mut aa = num.div(den);
+        d = guard(one.add(aa.mul(d)));
+        c = guard(one.add(aa.div(c)));
+        d = one.div(d);
+        h = h.mul(d).mul(c);
+        // -(a + m) (a + b + m) y / ((a + 2m) (a + 1 + 2m))
+        let num = Dd::sum(a, m).mul(qab.add_f64(m)).mul(y);
+        let den = Dd::sum(a, m2).mul(qap.add_f64(m2));
+        aa = num.div(den).neg();
+        d = guard(one.add(aa.mul(d)));
+        c = guard(one.add(aa.div(c)));
+        d = one.div(d);
+        let del = d.mul(c);
+        h = h.mul(del);
+        if (del.hi - 1.0).abs() <= 2.0 * f64::EPSILON && del.lo.abs() <= 2.0 * f64::EPSILON {
+            break;
+        }
+    }
+    h.to_f64()
+}
+
 /// Lower tail, upper tail and density of the beta distribution with shapes `a, b > 0` at `x`.
 /// Each tail is computed directly, so the small one keeps its relative accuracy.
 fn beta_eval(a: f64, b: f64, x: f64) -> (f64, f64, f64) {
@@ -143,7 +297,15 @@ fn beta_eval(a: f64, b: f64, x: f64) -> (f64, f64, f64) {
         let lower = (p * beta_cf(a, b, x) / a).min(1.0);
         (lower, 1.0 - lower, pdf)
     } else {
-        let upper = (p * beta_cf(b, a, 1.0 - x) / b).min(1.0);
+        let mut upper = (p * beta_cf(b, a, 1.0 - x) / b).min(1.0);
+        // `1 - x` is rounded to a double, which moves the tail by `1e-16 * pdf / tail` of
+        // itself (`pdf * (1 - x) / tail` is the elasticity of the tail in `1 - x`). Where that is
+        // above DD_LOSS * 1e-16, as for a small `x` far above the mean of a distribution with a
+        // huge `b`, redo the continued fraction with the digits of `1 - x` kept (see
+        // `beta_cf_dd`). Elsewhere the double result stands, bit for bit.
+        if x < DD_BELOW && pdf > DD_LOSS * upper {
+            upper = (p * beta_cf_dd(b, a, dd::Dd::sum(1.0, -x)) / b).min(1.0);
+        }
         (1.0 - upper, upper, pdf)
     }
 }
@@ -173,6 +335,14 @@ fn beta_quantile(p: f64, a: f64, b: f64, upper: bool) -> f64 {
     }
     if p >= 1.0 {
         return if upper { 0.0 } else { 1.0 };
+    }
+    // A target within `FLIP_TAIL` of 1 is the complement of a small tail, `1 - p` exactly in a
+    // double. Solve for that tail: the residual `1 - tail - p` would lose `1e-16 / (1 - p)` of the
+    // tail's accuracy, 2e-10 for `alpha = 1e-6` (the upper limit of `jeffreys` is the quantile at
+    // `q = 1 - alpha / 2`). Not for a larger tail (alpha above 2e-4), where the two forms agree
+    // to rounding (measured against mpmath in the tests) and the old one stays bit for bit.
+    if p >= 1.0 - FLIP_TAIL {
+        return beta_quantile(1.0 - p, a, b, !upper);
     }
     // Residual of the tail equation, increasing in `x`, and its derivative.
     let resid = |x: f64| -> (f64, f64) {
@@ -512,13 +682,11 @@ mod tests {
                 })
                 .collect();
             // Measured: 1.6e-9 at the worst case, a = 3, b = 1e8, q = 0.75, where scipy is the
-            // one that is off (the root of the exact cdf, from mpmath at 50 digits, is
+            // one that is off (the root of the exact cdf, from mpmath at 100 digits, is
             // 3.920401944240781e-8: ours 3.920401944240763e-8, scipy 3.920401950660383e-8).
-            // All cases above 1e-11 have a <= 3 and b >= 2.5e7 with q > 0.5. For a = 1 the
-            // closed form 1 - (1 - q)^(1/b) agrees with scipy, and ours is 2.8e-10 off: the
-            // upper tail comes from `1 - x` rounded to a double, which costs
-            // 1e-16 * (pdf / tail) = 3e-9 of relative accuracy in the tail here. Elsewhere
-            // the error is below 1e-11.
+            // The only cases above 1e-11 are a = 3, b = 1e8 (12 of them, scipy's quantile is
+            // off by 1.3e-10 to 1.6e-9 there; ours is within 4.6e-15 of mpmath at every one).
+            // Elsewhere the error is below 1e-11.
             check(key, 5e-9, &errors);
         }
     }
@@ -542,6 +710,35 @@ mod tests {
         // Measured: 1.4e-11, at a = b = 5e7 close to the mode, where the error of the prefactor
         // grows like 1e-16 * sqrt(a + b).
         check("beta_cdf", 1e-10, &errors);
+    }
+
+    /// The deep upper tail of the beta distribution at a small `x` with a huge `b`, from
+    /// mpmath at 100 digits (`tools/mp_proportion_large.py`): `binom.cdf(k, n, p)` is the upper
+    /// tail of Beta(k + 1, n - k) at `p`, which a continued fraction in a rounded `1 - p`
+    /// gets wrong in the first digits. The reference is mpmath, not scipy.
+    #[test]
+    fn binom_cdf_deep_tail_matches_mpmath() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/stats_proportion_large_nobs_mp.json"
+        );
+        let fx: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let errors: Vec<_> = fx["cdf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let (k, n, p) = (f(c, "k"), f(c, "n"), f(c, "p"));
+                let got = binom_cdf(k, n, p);
+                (
+                    rel(got, f(c, "cdf")),
+                    format!("k={k} n={n} p={p} got {got:e} want {:e}", f(c, "cdf")),
+                )
+            })
+            .collect();
+        // Measured: 1.7e-14 at the worst (k = 20, n = 1e11, p = 1e-9, a tail of 2e-22); before the
+        // fix 7.8e-6 (k = 5, n = 1e12, p = 3e-11, a tail of 2e-8).
+        check("binom cdf deep tail", 5e-14, &errors);
     }
 
     #[test]
