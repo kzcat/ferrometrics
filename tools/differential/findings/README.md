@@ -960,6 +960,33 @@ such as `"3413.938..."` taken as an exact decimal moves the log-likelihood by ab
   noise): the added work is one comparison and one pass over the log-likelihood terms per
   evaluation.
 
+## (p) `linear_reset` (issue #115): HC2 and HC3 at a leverage close to 1, and what the harness does not reach
+
+The first local run of the new `linear_reset` model (seed 2, 1000 cases) had two mismatches, both
+with a robust covariance on an augmented design that is almost saturated (the refit has 1 or 2
+residual degrees of freedom): index 57 (HC3, n = 5, 4 columns, largest leverage `1 - 1.4e-14`,
+statistic 5% off) and index 777 (HC2, n = 6, 4 columns, `1 - 2.9e-9`, 3e-4 off). A 60-digit
+mpmath computation of the same quantities (OLS fit of the augmented design, the HC2/HC3 sandwich
+of statsmodels' formulas, the Wald statistic of the added columns) gave 0.08936725604702 and
+0.10553938541719; ferrometrics gave 0.0893672560469 and 0.1055393853675 (relative differences
+1.4e-12 and 4.7e-10), statsmodels 0.0940286 and 0.1055061. So statsmodels loses the digits,
+as the existing leverage rule (`models/regression.py`, `models/stats.py` anova) already assumes.
+The generator now sets `meta.gray` and `meta.leverage1` when a robust case has a largest leverage
+above `1 - 1e-6` (computed by QR of the augmented design, as in those models), and
+`tests/differential/stats.rs` widens the tolerance of HC2 and HC3 by `1 + k / (1 - h)`, like
+`tests/differential/regression.rs`. With these, seeds 2, 3 and 4 (1000 cases each) have no failure.
+
+What the model does not reach: about 30% of the `linear_reset` cases have a tolerance above 5%
+(the field is then only compared as NaN/inf; the count is printed as "field skipped"), because
+powers of the fitted values or of the columns make the augmented design ill-conditioned and the
+tolerance follows `cond2_tol` of that design. The parity fixtures (well-conditioned designs, all
+options, relative 1e-7) cover the numbers; the differential model covers the error behaviour
+(about 28% of the draws are inputs on which statsmodels raises: `cov_type="HAC"`, an invalid
+`power`, a design of constant and binary columns, no residual degrees of freedom) and gross
+errors. `het_arch` uses `cond2_tol` of its auxiliary design; its gray cases are series whose
+squares are constant in the rows used and auxiliary regressions with no residual degrees of
+freedom (Rust returns an error, statsmodels NaN or a nonsensical statistic).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,

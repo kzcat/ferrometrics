@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `stats::diagnostic::het_arch` (Engle's Lagrange multiplier test for ARCH effects, through
+  `acorr_lm` of statsmodels, with `nlags` and `ddof`) and `stats::diagnostic::linear_reset`
+  (Ramsey's RESET test: `power` as an integer or a list through `ResetPower`, `test_type` fitted
+  or exog through `ResetTestType`, `use_f`, and `cov_type` nonrobust or HC0-HC3), as in
+  statsmodels 0.14.6 (#115). `het_arch` returns `HetTestResult`; `linear_reset` takes the
+  response and the design of the OLS fit and returns `WaldTestResults`. Not implemented:
+  `test_type="princomp"`, `store=True`, and `acorr_lm` itself. `linear_reset` rejects
+  `CovType::Hac`, which statsmodels 0.14.6 fails on with a `KeyError`.
 - `wald_test_terms` (and `wald_test_terms_with`) and `t_test_pairwise` (and
   `t_test_pairwise_with`) on `RegressionResults`, `GlmResults` and `BinaryResults`, as
   statsmodels' `LikelihoodModelResults` has them (#77). `wald_test_terms` runs one Wald test per
