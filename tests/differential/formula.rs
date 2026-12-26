@@ -16,7 +16,7 @@ fn frame(c: &Case) -> Result<DataFrame, Error> {
     frame_of(c, "columns")
 }
 
-fn frame_of(c: &Case, key: &str) -> Result<DataFrame, Error> {
+pub(super) fn frame_of(c: &Case, key: &str) -> Result<DataFrame, Error> {
     let mut df = DataFrame::new();
     for col in c.get(key).as_array().unwrap() {
         let name = col["name"].as_str().unwrap();
