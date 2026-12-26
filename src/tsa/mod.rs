@@ -9,6 +9,8 @@
 //!   (`statsmodels.stats.diagnostic.acorr_ljungbox`).
 //! * [`hpfilter`]: the Hodrick-Prescott filter
 //!   (`statsmodels.tsa.filters.hp_filter.hpfilter`), a banded O(n) solve.
+//! * [`seasonal_decompose`]: seasonal decomposition by moving averages
+//!   (`statsmodels.tsa.seasonal.seasonal_decompose`).
 //! * [`Arima`], [`Sarimax`]: seasonal ARIMA models estimated by exact
 //!   maximum likelihood with the Kalman filter, with forecasts. Both take
 //!   exogenous regressors (`with_exog`) and `NaN` for missing observations;
@@ -54,6 +56,7 @@ mod filters;
 mod ljungbox;
 mod optimize;
 mod sarimax;
+mod seasonal;
 mod statespace;
 mod stattools;
 
@@ -63,6 +66,9 @@ pub use arima::Arima;
 pub use filters::hpfilter;
 pub use ljungbox::{LjungBoxLags, LjungBoxResult, acorr_ljungbox};
 pub use sarimax::{Forecast, Sarimax, SarimaxResults};
+pub use seasonal::{
+    DecomposeModel, DecomposeResult, ExtrapolateTrend, SeasonalDecomposeOptions, seasonal_decompose,
+};
 pub use stattools::{
     AcfOptions, AcfResult, AdfResult, AutoLag, KpssLags, KpssRegression, KpssResult, PacfMethod,
     PacfResult, acf, adfuller, kpss, pacf,

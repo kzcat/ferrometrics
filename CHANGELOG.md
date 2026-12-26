@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tsa::seasonal_decompose` (`statsmodels.tsa.seasonal.seasonal_decompose`, #113): seasonal
+  decomposition by moving averages with the additive and multiplicative models, an explicit
+  `period`, the default centered filter or a user filter, `two_sided` true and false, and
+  `extrapolate_trend` as an integer or `ExtrapolateTrend::Freq`, with the options in
+  `SeasonalDecomposeOptions` and the result `DecomposeResult` (`observed`, `seasonal`, `trend`,
+  `resid`, `weights`, `nobs`). The trend, and so the residual, is NaN at the ends where
+  statsmodels leaves NaN. Pandas index handling, multi-column input and `plot` are not
+  implemented. A period below 2, a filter that leaves a phase of the cycle without a trend
+  value and an extrapolation from fewer than two trend values are errors here; statsmodels
+  accepts them and returns a trivial result, NaN, or zeros.
 - `stats::anova::anova_lm_results` and `anova_terms`: the ANOVA table of a model fitted by the
   `formula` functions with the terms read from its design, as statsmodels'
   `anova_lm(res, typ=1|2|3, robust=...)` reads them from `res.model.data.design_info` (#106).
