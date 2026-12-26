@@ -652,20 +652,19 @@ impl Glm {
         // as for the other families. statsmodels returns NaN for `llf` there, or its IRLS fails
         // with "NaN, inf or invalid value detected in weights" when an iterate lands on `mu = 0`
         // exactly (the weight `1 / mu` is infinite).
-        if let Family::Tweedie { var_power, .. } = self.family {
-            if var_power >= 1.0 && !(r.llf.is_finite() && r.llnull.is_finite()) {
-                if let Some(i) = self
-                    .active_rows()
-                    .find(|&i| r.fittedvalues[i].is_nan() || r.fittedvalues[i] <= 0.0)
-                {
-                    return Err(Error::LinAlg(format!(
-                        "llf is not finite: the fitted mean of observation {i} is {}, outside the \
-                         domain (0, inf) of the Tweedie family with var_power {var_power}; the \
-                         maximum likelihood estimate is on the boundary of the parameter space",
-                        r.fittedvalues[i]
-                    )));
-                }
-            }
+        if let Family::Tweedie { var_power, .. } = self.family
+            && var_power >= 1.0
+            && !(r.llf.is_finite() && r.llnull.is_finite())
+            && let Some(i) = self
+                .active_rows()
+                .find(|&i| r.fittedvalues[i].is_nan() || r.fittedvalues[i] <= 0.0)
+        {
+            return Err(Error::LinAlg(format!(
+                "llf is not finite: the fitted mean of observation {i} is {}, outside the \
+                 domain (0, inf) of the Tweedie family with var_power {var_power}; the \
+                 maximum likelihood estimate is on the boundary of the parameter space",
+                r.fittedvalues[i]
+            )));
         }
         Ok(())
     }
