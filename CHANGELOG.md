@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `nonparametric::lowess`, statsmodels' `lowess` (`statsmodels.nonparametric.smoothers_lowess`), with
+  the options `LowessOptions` (`frac`, `it`, `delta`, `xvals`, `is_sorted`, `missing`,
+  `return_sorted`) (#114). It is a step by step port of the Cython routine `_lowess` and of the
+  Python wrapper (tricube weights, the local weighted linear fit, bisquare robustness weights
+  from the median absolute residual, `delta` skipping with linear interpolation, evaluation at
+  `xvals`), and agrees with statsmodels to 2.2e-16 relative on the fixtures. Equal `exog` values
+  are ordered stably; numpy's `argsort` is not stable and its order depends on the CPU, which
+  changes the statsmodels result only where a group of ties with different `endog` straddles the
+  edge of a window. Input for which statsmodels returns undefined numbers (NaN or infinity with
+  `missing="none"`, a negative `it`, `is_sorted` with unsorted data) is an error here; see the
+  documentation of `lowess`. New differential model `lowess`.
 - `wald_test_terms` (and `wald_test_terms_with`) and `t_test_pairwise` (and
   `t_test_pairwise_with`) on `RegressionResults`, `GlmResults` and `BinaryResults`, as
   statsmodels' `LikelihoodModelResults` has them (#77). `wald_test_terms` runs one Wald test per

@@ -10,7 +10,7 @@ widely used functions come before large models, and a row comes after the rows i
 builds on. Rows without an issue get one when they come close to the top. Each row
 is one pull request or, for a row whose issue is labeled `epic`, several.
 
-Coverage: 30 of 66 tracked statsmodels functions and models (45%). Coverage counts
+Coverage: 31 of 66 tracked statsmodels functions and models (47%). Coverage counts
 the Done rows against the Done rows plus the Planned rows that name a statsmodels
 function.
 
@@ -48,47 +48,47 @@ function.
 | `statsmodels.formula.api` formulas (patsy), `patsy.build_design_matrices` for new observations | `formula`, `formula::build_design_matrices` |
 | `t_test`, `f_test`, `wald_test` (matrix form `R`, `(R, q)`, constraint strings, dictionaries and lists as patsy parses them; `cov_p`, `invcov`, `df_constraints`; dependent rows lower `df_num`) on OLS, WLS, GLS, GLM, Logit and Probit results; `wald_test_terms` (`skip_single`, `combine_terms`, `extra_constraints`) and `t_test_pairwise` (every `multipletests` method, `factor_labels`) on formula models | `RegressionResults`, `GlmResults` and `BinaryResults` methods (`t_test_constraint`, `f_test_constraint`, `wald_test_constraint`, `linear_constraint`, `wald_test_terms`, `t_test_pairwise`), `stats::contrast` (`linear_constraint`) |
 | `multipletests`: bonferroni, sidak, holm-sidak, holm, simes-hochberg, hommel, fdr_bh, fdr_by, fdr_tsbh and fdr_tsbky (with `maxiter`), fdr_gbs | `stats::multitest::multipletests` |
+| `lowess`: `frac`, `it`, `delta`, `xvals`, `is_sorted`, `missing`, `return_sorted` | `nonparametric::lowess` |
 
 ## Planned
 
 | # | statsmodels | Issue | Notes |
 |---|---|---|---|
 | 1 | `seasonal_decompose` | [#113](https://github.com/kzcat/ferrometrics/issues/113) | |
-| 2 | `lowess` | [#114](https://github.com/kzcat/ferrometrics/issues/114) | |
-| 3 | `het_arch`, `linear_reset` | [#115](https://github.com/kzcat/ferrometrics/issues/115) | |
-| 4 | `BinaryResults.get_margeff` | | marginal effects of Logit and Probit |
-| 5 | `cov_type="cluster"` | | cluster-robust covariance |
-| 6 | `grangercausalitytests` | | |
-| 7 | `coint` | | |
-| 8 | `ccf` | | |
-| 9 | `Poisson`, `NegativeBinomial` (discrete) | | maximum likelihood, `alpha` estimated |
-| 10 | `RollingOLS` | | |
-| 11 | `linear_rainbow`, `normal_ad`, `lilliefors` | | |
-| 12 | `DescrStatsW` | | |
-| 13 | `TTestIndPower` and the other power classes | | |
-| 14 | `Table2x2`, `mcnemar` | | |
-| 15 | `RegressionResults.compare_lr_test` | | |
-| 16 | `RLM` | [#27](https://github.com/kzcat/ferrometrics/issues/27) | epic |
-| 17 | `QuantReg` | [#28](https://github.com/kzcat/ferrometrics/issues/28) | epic |
-| 18 | `ExponentialSmoothing`, `ETSModel` | [#29](https://github.com/kzcat/ferrometrics/issues/29) | epic |
-| 19 | `STL` | | |
-| 20 | `VAR` | [#30](https://github.com/kzcat/ferrometrics/issues/30) | epic |
-| 21 | `MNLogit` | | |
-| 22 | `OrderedModel` | | |
-| 23 | `GEE` | | |
-| 24 | `MixedLM` | [#31](https://github.com/kzcat/ferrometrics/issues/31) | epic |
-| 25 | `SurvfuncRight` | | Kaplan-Meier |
-| 26 | `PHReg` | | Cox proportional hazards |
-| 27 | `UnobservedComponents` | | |
-| 28 | `GLSAR`, `RecursiveLS` | | |
-| 29 | `arma_order_select_ic`, `zivot_andrews` | | |
-| 30 | `bkfilter`, `cffilter` | | |
-| 31 | `KDEUnivariate` | | |
-| 32 | spline terms `bs()`, `cr()` in formulas | | |
-| 33 | `het_goldfeldquandt` | [#23](https://github.com/kzcat/ferrometrics/issues/23) | good first issue, left for contributors |
-| 34 | `acorr_breusch_godfrey` | [#24](https://github.com/kzcat/ferrometrics/issues/24) | good first issue, left for contributors |
-| 35 | `OLSInfluence` | [#25](https://github.com/kzcat/ferrometrics/issues/25) | good first issue, left for contributors |
-| 36 | `RegressionResults.get_prediction` | [#26](https://github.com/kzcat/ferrometrics/issues/26) | good first issue, left for contributors |
+| 2 | `het_arch`, `linear_reset` | [#115](https://github.com/kzcat/ferrometrics/issues/115) | |
+| 3 | `BinaryResults.get_margeff` | | marginal effects of Logit and Probit |
+| 4 | `cov_type="cluster"` | | cluster-robust covariance |
+| 5 | `grangercausalitytests` | | |
+| 6 | `coint` | | |
+| 7 | `ccf` | | |
+| 8 | `Poisson`, `NegativeBinomial` (discrete) | | maximum likelihood, `alpha` estimated |
+| 9 | `RollingOLS` | | |
+| 10 | `linear_rainbow`, `normal_ad`, `lilliefors` | | |
+| 11 | `DescrStatsW` | | |
+| 12 | `TTestIndPower` and the other power classes | | |
+| 13 | `Table2x2`, `mcnemar` | | |
+| 14 | `RegressionResults.compare_lr_test` | | |
+| 15 | `RLM` | [#27](https://github.com/kzcat/ferrometrics/issues/27) | epic |
+| 16 | `QuantReg` | [#28](https://github.com/kzcat/ferrometrics/issues/28) | epic |
+| 17 | `ExponentialSmoothing`, `ETSModel` | [#29](https://github.com/kzcat/ferrometrics/issues/29) | epic |
+| 18 | `STL` | | |
+| 19 | `VAR` | [#30](https://github.com/kzcat/ferrometrics/issues/30) | epic |
+| 20 | `MNLogit` | | |
+| 21 | `OrderedModel` | | |
+| 22 | `GEE` | | |
+| 23 | `MixedLM` | [#31](https://github.com/kzcat/ferrometrics/issues/31) | epic |
+| 24 | `SurvfuncRight` | | Kaplan-Meier |
+| 25 | `PHReg` | | Cox proportional hazards |
+| 26 | `UnobservedComponents` | | |
+| 27 | `GLSAR`, `RecursiveLS` | | |
+| 28 | `arma_order_select_ic`, `zivot_andrews` | | |
+| 29 | `bkfilter`, `cffilter` | | |
+| 30 | `KDEUnivariate` | | |
+| 31 | spline terms `bs()`, `cr()` in formulas | | |
+| 32 | `het_goldfeldquandt` | [#23](https://github.com/kzcat/ferrometrics/issues/23) | good first issue, left for contributors |
+| 33 | `acorr_breusch_godfrey` | [#24](https://github.com/kzcat/ferrometrics/issues/24) | good first issue, left for contributors |
+| 34 | `OLSInfluence` | [#25](https://github.com/kzcat/ferrometrics/issues/25) | good first issue, left for contributors |
+| 35 | `RegressionResults.get_prediction` | [#26](https://github.com/kzcat/ferrometrics/issues/26) | good first issue, left for contributors |
 
 ## Decisions waiting for the maintainer
 

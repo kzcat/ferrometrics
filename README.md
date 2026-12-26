@@ -111,6 +111,7 @@ println!("{} {}", res.params, res.pvalues);
 | `discrete` | Logit, Probit (Newton), with perfect-separation flag; `t_test`, `f_test`, `wald_test` on the results |
 | `stats` | Breusch-Pagan, White, Durbin-Watson, Jarque-Bera, omnibus, VIF, `ttest_ind`, `ztest`, `multipletests` (Bonferroni, Sidak, Holm, Holm-Sidak, Simes-Hochberg, Hommel, FDR BH and BY, two-stage FDR BH and BKY (with `maxiter`), `fdr_gbs`), `proportion_confint` (normal, Agresti-Coull, Clopper-Pearson, Wilson, Jeffreys, `binom_test`), `proportions_ztest`, ANOVA types I-III (also robust) and nested-model comparison |
 | `tsa` | `acf`, `pacf`, `adfuller`, `kpss`, Ljung-Box, `hpfilter`, AutoReg, ARIMA and SARIMAX (state space, exog, missing values, forecasts) |
+| `nonparametric` | `lowess` (`frac`, `it`, `delta`, `xvals`, `is_sorted`, `missing`, `return_sorted`) |
 | `formula.api` (patsy) | formulas with interactions, `C()` with Treatment/Sum/Helmert/Poly/Diff contrasts, `center`, `standardize`, `np.log` etc.; `build_design_matrices` builds the rows of new observations from a fitted design (levels, contrasts and `center`/`standardize` statistics of the fitted data); the models fitted from a formula keep their design (`design_info`, with `term_names` and `term_name_slices`); optional Polars input |
 
 Not implemented yet, each tracked as an issue (contributions welcome, the
