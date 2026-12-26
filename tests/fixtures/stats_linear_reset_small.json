@@ -1,0 +1,245 @@
+{
+ "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
+ "y": [
+  0.6510838811759913,
+  2.1332229653392756,
+  1.8556763222278119,
+  3.3591320642206655,
+  3.8341796172586573,
+  4.718567749807141,
+  4.723736794301266,
+  5.254470221317803,
+  5.288480713324299,
+  7.563468932109371,
+  8.260407274416272,
+  8.988094760624122,
+  9.737871705543993,
+  11.340438575443072
+ ],
+ "exog": [
+  [
+   1.0,
+   0.5
+  ],
+  [
+   1.0,
+   0.9230769230769231
+  ],
+  [
+   1.0,
+   1.3461538461538463
+  ],
+  [
+   1.0,
+   1.7692307692307692
+  ],
+  [
+   1.0,
+   2.1923076923076925
+  ],
+  [
+   1.0,
+   2.6153846153846154
+  ],
+  [
+   1.0,
+   3.0384615384615383
+  ],
+  [
+   1.0,
+   3.4615384615384617
+  ],
+  [
+   1.0,
+   3.8846153846153846
+  ],
+  [
+   1.0,
+   4.3076923076923075
+  ],
+  [
+   1.0,
+   4.730769230769231
+  ],
+  [
+   1.0,
+   5.153846153846154
+  ],
+  [
+   1.0,
+   5.576923076923077
+  ],
+  [
+   1.0,
+   6.0
+  ]
+ ],
+ "calls": [
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": false,
+   "cov_type": "nonrobust",
+   "statistic": 8.177595257865802,
+   "pvalue": 0.016759372433470907,
+   "df_num": 2.0,
+   "df_denom": null
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": false,
+   "cov_type": "HC0",
+   "statistic": 11.506088041931333,
+   "pvalue": 0.003173107076009755,
+   "df_num": 2.0,
+   "df_denom": null
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": false,
+   "cov_type": "HC1",
+   "statistic": 8.218634315665222,
+   "pvalue": 0.01641898227273766,
+   "df_num": 2.0,
+   "df_denom": null
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": false,
+   "cov_type": "HC2",
+   "statistic": 8.866332489623158,
+   "pvalue": 0.011876825140711107,
+   "df_num": 2.0,
+   "df_denom": null
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": false,
+   "cov_type": "HC3",
+   "statistic": 6.782638404968966,
+   "pvalue": 0.03366423764788825,
+   "df_num": 2.0,
+   "df_denom": null
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": true,
+   "cov_type": "nonrobust",
+   "statistic": 4.088797628932901,
+   "pvalue": 0.050386924866816216,
+   "df_num": 2.0,
+   "df_denom": 10.0
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": true,
+   "cov_type": "HC0",
+   "statistic": 5.753044020965667,
+   "pvalue": 0.021736664542128446,
+   "df_num": 2.0,
+   "df_denom": 10.0
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": true,
+   "cov_type": "HC1",
+   "statistic": 4.109317157832611,
+   "pvalue": 0.04982197117565511,
+   "df_num": 2.0,
+   "df_denom": 10.0
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": true,
+   "cov_type": "HC2",
+   "statistic": 4.433166244811579,
+   "pvalue": 0.04183719702709446,
+   "df_num": 2.0,
+   "df_denom": 10.0
+  },
+  {
+   "power": 3,
+   "test_type": "fitted",
+   "use_f": true,
+   "cov_type": "HC3",
+   "statistic": 3.391319202484483,
+   "pvalue": 0.0751101817185409,
+   "df_num": 2.0,
+   "df_denom": 10.0
+  },
+  {
+   "power": 2,
+   "test_type": "fitted",
+   "use_f": false,
+   "cov_type": "nonrobust",
+   "statistic": 4.603809151371789,
+   "pvalue": 0.03190100187852776,
+   "df_num": 1.0,
+   "df_denom": null
+  },
+  {
+   "power": 4,
+   "test_type": "fitted",
+   "use_f": true,
+   "cov_type": "nonrobust",
+   "statistic": 2.8008583050108533,
+   "pvalue": 0.10085674767201334,
+   "df_num": 3.0,
+   "df_denom": 9.0
+  },
+  {
+   "power": [
+    2,
+    4
+   ],
+   "test_type": "fitted",
+   "use_f": false,
+   "cov_type": "HC1",
+   "statistic": 7.983073732018865,
+   "pvalue": 0.018471304374582054,
+   "df_num": 2.0,
+   "df_denom": null
+  },
+  {
+   "power": [
+    4,
+    2
+   ],
+   "test_type": "exog",
+   "use_f": true,
+   "cov_type": "nonrobust",
+   "statistic": 3.816526188521044,
+   "pvalue": 0.05866276273414221,
+   "df_num": 2.0,
+   "df_denom": 10.0
+  },
+  {
+   "power": [
+    3
+   ],
+   "test_type": "exog",
+   "use_f": false,
+   "cov_type": "HC3",
+   "statistic": 3.6474610144249566,
+   "pvalue": 0.05615475508541594,
+   "df_num": 1.0,
+   "df_denom": null
+  }
+ ]
+}
