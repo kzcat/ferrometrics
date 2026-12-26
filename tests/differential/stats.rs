@@ -9,7 +9,9 @@ use ferrometrics::stats::anova::{
     AnovaTerm, AnovaType, anova_lm, anova_lm_results, anova_lm_robust,
 };
 use ferrometrics::stats::contrast::{Constraint, ConstraintKey, linear_constraint};
-use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
+use ferrometrics::stats::diagnostic::{
+    ResetPower, ResetTestType, het_arch, het_breuschpagan, het_white, linear_reset,
+};
 use ferrometrics::stats::multitest::{MultiTestMethod, multipletests_with_maxiter};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
 use ferrometrics::stats::proportion::{ConfintMethod, proportion_confint, proportions_ztest};
@@ -31,6 +33,8 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("proportions_ztest", prop_ztest),
     ("het_breuschpagan", bp),
     ("het_white", white),
+    ("het_arch", arch),
+    ("linear_reset", reset),
     ("vif", vif),
     ("anova", anova),
     ("multipletests", multipletests_h),
@@ -210,6 +214,80 @@ fn bp(c: &Case) -> Result<Out, Error> {
 }
 fn white(c: &Case) -> Result<Out, Error> {
     het(c, true)
+}
+
+fn arch(c: &Case) -> Result<Out, Error> {
+    let e = c.dvec("resid");
+    let cond = c.meta_f64("cond").unwrap_or(1.0);
+    // The auxiliary regression of the squares on their lags, an OLS fit like Breusch-Pagan's.
+    let tol = clamp_tol(cond2_tol(cond));
+    let r = het_arch(&e, c.opt_usize("nlags"), c.usize("ddof"))?;
+    let mut o = Out::new();
+    o.scalar("lm", r.lm, tol)
+        .push_abs(
+            "lm_pvalue",
+            [r.lm_pvalue],
+            clamp_tol(tol * (1.0 + r.lm)),
+            1e-300,
+        )
+        .scalar("fvalue", r.fvalue, tol)
+        .push_abs(
+            "f_pvalue",
+            [r.f_pvalue],
+            clamp_tol(tol * (1.0 + r.fvalue)),
+            1e-300,
+        );
+    Ok(o)
+}
+
+fn reset(c: &Case) -> Result<Out, Error> {
+    let (y, x) = (c.dvec("y"), c.matrix("exog"));
+    let power = match c.get("power") {
+        Value::Array(a) => {
+            // A negative or non-integer entry cannot be passed as usize; statsmodels raises.
+            let list: Option<Vec<usize>> =
+                a.iter().map(|p| p.as_u64().map(|p| p as usize)).collect();
+            ResetPower::List(list.ok_or_else(|| Error::InvalidInput("power entry".into()))?)
+        }
+        p => ResetPower::Max(p.as_u64().unwrap_or(0) as usize),
+    };
+    let test_type = match c.str("test_type") {
+        "exog" => ResetTestType::Exog,
+        _ => ResetTestType::Fitted,
+    };
+    let cov = match c.str("cov_type") {
+        "HC0" => CovType::Hc0,
+        "HC1" => CovType::Hc1,
+        "HC2" => CovType::Hc2,
+        "HC3" => CovType::Hc3,
+        "HAC" => CovType::Hac {
+            maxlags: 2,
+            use_correction: false,
+        },
+        _ => CovType::NonRobust,
+    };
+    let cond = c.meta_f64("cond").unwrap_or(1.0);
+    // HC2 and HC3 divide by `(1 - h)^k`: a leverage error is amplified by `k / (1 - h)` (as in
+    // tests/differential/regression.rs).
+    let hmax = c.meta_f64("max_leverage").unwrap_or(0.0).min(1.0 - 1e-9);
+    let k_hc = match c.str("cov_type") {
+        "HC2" => 1.0,
+        "HC3" => 2.0,
+        _ => 0.0,
+    };
+    let tol = clamp_tol(cond2_tol(cond) * (1.0 + k_hc / (1.0 - hmax)));
+    let r = linear_reset(&y, &x, power, test_type, c.bool("use_f"), cov)?;
+    let mut o = Out::new();
+    o.scalar("statistic", r.statistic, tol)
+        .push_abs(
+            "pvalue",
+            [r.pvalue],
+            clamp_tol(tol * (1.0 + r.statistic)),
+            1e-300,
+        )
+        .scalar("df_num", r.df_num, TOL)
+        .scalar("df_denom", r.df_denom.unwrap_or(0.0), TOL);
+    Ok(o)
 }
 
 fn vif(c: &Case) -> Result<Out, Error> {

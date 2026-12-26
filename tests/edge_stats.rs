@@ -7,7 +7,9 @@ use ferrometrics::stats::Alternative;
 use ferrometrics::stats::anova::{
     AnovaTerm, AnovaType, anova_lm, anova_lm_models, anova_lm_robust,
 };
-use ferrometrics::stats::diagnostic::{het_breuschpagan, het_white};
+use ferrometrics::stats::diagnostic::{
+    ResetPower, ResetTestType, het_arch, het_breuschpagan, het_white, linear_reset,
+};
 use ferrometrics::stats::multitest::{MultiTestMethod, multipletests, multipletests_with_maxiter};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
 use ferrometrics::stats::stattools::{durbin_watson, jarque_bera, omni_normtest};
@@ -98,6 +100,124 @@ fn het_tests_inputs() {
     let mut bad_x = x.clone();
     bad_x[(2, 1)] = f64::INFINITY;
     assert!(het_white(&resid, &bad_x).is_err());
+}
+
+#[test]
+fn het_arch_inputs() {
+    let r = v(&[
+        0.8, -1.1, 0.3, 2.4, -2.9, 1.9, -0.4, 0.2, -0.1, 0.5, -0.7, 1.6, -2.2, 2.6, -1.3,
+    ]);
+    assert!(het_arch(&r, None, 0).is_ok());
+    assert!(het_arch(&r, Some(1), 0).is_ok());
+    // nlags of 0 (statsmodels: lm 0 and NaN p-value and F).
+    assert!(het_arch(&r, Some(0), 0).is_err());
+    // The default is min(10, nobs // 5): 0 for fewer than 5 residuals.
+    assert!(het_arch(&r.rows(0, 4).into_owned(), None, 0).is_err());
+    assert!(het_arch(&v(&[]), None, 0).is_err());
+    assert!(het_arch(&v(&[]), Some(1), 0).is_err());
+    // nlags >= nobs (statsmodels: ValueError "maxlag should be < nobs").
+    assert!(het_arch(&r, Some(15), 0).is_err());
+    assert!(het_arch(&r, Some(usize::MAX), 0).is_err());
+    // No residual degrees of freedom left in the auxiliary regression (14 rows, 14 columns).
+    assert!(het_arch(&r, Some(13), 0).is_err());
+    assert!(het_arch(&r, Some(8), 0).is_err());
+    // ddof above the rows of the auxiliary regression (nobs - nlags = 13): negative LM.
+    assert!(het_arch(&r, Some(2), 14).is_err());
+    assert!(het_arch(&r, Some(2), usize::MAX).is_err());
+    assert!(het_arch(&r, Some(2), 13).is_ok());
+    // Non-finite input, and squares that overflow.
+    for bad in [f64::NAN, f64::INFINITY, 1e200] {
+        let mut b = r.clone();
+        b[3] = bad;
+        assert!(het_arch(&b, None, 0).is_err(), "{bad}");
+    }
+    // Constant squared residuals: R-squared and F are 0/0 (statsmodels returns NaN).
+    assert!(het_arch(&DVector::zeros(20), None, 0).is_err());
+    assert!(het_arch(&v(&[1.0, -1.0].repeat(10)), None, 0).is_err());
+    assert!(het_arch(&v(&[2.0; 20]), Some(3), 0).is_err());
+}
+
+#[test]
+fn linear_reset_inputs() {
+    let x = DMatrix::from_fn(20, 1, |i, _| (i as f64 * 0.7).sin() + i as f64 * 0.1);
+    let exog = add_constant(&x);
+    let y = DVector::from_fn(20, |i, _| {
+        1.0 + 2.0 * x[(i, 0)] + 0.3 * x[(i, 0)].powi(2) + (i % 3) as f64 * 0.1
+    });
+    let nr = CovType::NonRobust;
+    let fitted = ResetTestType::Fitted;
+    let ok = |power: ResetPower, tt, use_f, cov| linear_reset(&y, &exog, power, tt, use_f, cov);
+    assert!(ok(3.into(), fitted, false, nr).is_ok());
+    assert!(ok(vec![2, 5].into(), ResetTestType::Exog, true, CovType::Hc2).is_ok());
+
+    // power below 2, an empty list, repeated entries, an entry below 2.
+    for bad in [
+        ResetPower::Max(0),
+        ResetPower::Max(1),
+        ResetPower::List(vec![]),
+        ResetPower::List(vec![2, 2]),
+        ResetPower::List(vec![3, 1]),
+        ResetPower::List(vec![0]),
+        ResetPower::List(vec![4, 2, 4]),
+    ] {
+        for tt in [fitted, ResetTestType::Exog] {
+            assert!(ok(bad.clone(), tt, false, nr).is_err(), "{bad:?}");
+        }
+    }
+    // A huge power is an error, not an allocation.
+    assert!(ok(usize::MAX.into(), fitted, false, nr).is_err());
+    assert!(ok(ResetPower::Max(21), fitted, false, nr).is_err());
+    assert!(ok(vec![2, usize::MAX].into(), fitted, false, nr).is_err());
+
+    // A design with only a constant column.
+    let only_const = DMatrix::from_element(20, 1, 1.0);
+    for tt in [fitted, ResetTestType::Exog] {
+        assert!(linear_reset(&y, &only_const, 3, tt, false, nr).is_err());
+    }
+    // Every column constant or binary under test_type="exog" (statsmodels: ValueError);
+    // test_type="fitted" still runs.
+    let binary = DMatrix::from_fn(20, 3, |i, j| match j {
+        0 => 1.0,
+        1 => (i % 2) as f64,
+        _ => 3.0 + 4.0 * ((i / 2) % 2) as f64,
+    });
+    assert!(linear_reset(&y, &binary, 3, ResetTestType::Exog, false, nr).is_err());
+    assert!(linear_reset(&y, &binary, 3, fitted, false, nr).is_ok());
+    // A design of dummies only (an implicit constant) is all binary too.
+    let dummies = DMatrix::from_fn(20, 3, |i, j| f64::from(i % 3 == j));
+    assert!(linear_reset(&y, &dummies, 3, ResetTestType::Exog, false, nr).is_err());
+
+    // The augmented regression has no residual degrees of freedom left (statsmodels:
+    // ValueError for the NaN covariance).
+    let small_y = v(&[1.0, 2.5, 2.0, 4.5, 5.0]);
+    let small_x = add_constant(&DMatrix::from_column_slice(
+        5,
+        1,
+        &[0.0, 1.0, 2.0, 3.0, 4.0],
+    ));
+    assert!(linear_reset(&small_y, &small_x, 4, fitted, false, nr).is_err());
+    assert!(linear_reset(&small_y, &small_x, 3, fitted, false, nr).is_ok());
+
+    // statsmodels 0.14.6 raises a KeyError for HAC.
+    let hac = CovType::Hac {
+        maxlags: 2,
+        use_correction: false,
+    };
+    assert!(ok(3.into(), fitted, false, hac).is_err());
+
+    // Mismatched, empty and non-finite input.
+    assert!(linear_reset(&v(&SAMPLE[..9]), &exog, 3, fitted, false, nr).is_err());
+    assert!(linear_reset(&v(&[]), &DMatrix::zeros(0, 2), 3, fitted, false, nr).is_err());
+    let mut bad_y = y.clone();
+    bad_y[4] = f64::NAN;
+    assert!(linear_reset(&bad_y, &exog, 3, fitted, false, nr).is_err());
+    // Powers that overflow.
+    let big = DMatrix::from_fn(
+        20,
+        2,
+        |i, j| if j == 0 { 1.0 } else { 1e100 * (i + 1) as f64 },
+    );
+    assert!(linear_reset(&y, &big, 4, ResetTestType::Exog, false, nr).is_err());
 }
 
 // ---- outliers_influence ----------------------------------------------------

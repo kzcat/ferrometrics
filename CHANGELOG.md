@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `stats::diagnostic::het_arch` (Engle's Lagrange multiplier test for ARCH effects, through
+  `acorr_lm` of statsmodels, with `nlags` and `ddof`) and `stats::diagnostic::linear_reset`
+  (Ramsey's RESET test: `power` as an integer or a list through `ResetPower`, `test_type` fitted
+  or exog through `ResetTestType`, `use_f`, and `cov_type` nonrobust or HC0-HC3), as in
+  statsmodels 0.14.6 (#115). `het_arch` returns `HetTestResult`; `linear_reset` takes the
+  response and the design of the OLS fit and returns `WaldTestResults`. Not implemented:
+  `test_type="princomp"`, `store=True`, and `acorr_lm` itself. `linear_reset` rejects
+  `CovType::Hac`, which statsmodels 0.14.6 fails on with a `KeyError`.
 - `tsa::seasonal_decompose` (`statsmodels.tsa.seasonal.seasonal_decompose`, #113): seasonal
   decomposition by moving averages with the additive and multiplicative models, an explicit
   `period`, the default centered filter or a user filter, `two_sided` true and false, and
