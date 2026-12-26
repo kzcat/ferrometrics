@@ -155,7 +155,12 @@ impl Glm {
             let row = self.x.row(i);
             hessian -= row.transpose() * row * oim[i];
         }
+        // LU with partial pivoting, as `numpy.linalg.inv` in statsmodels. Not `try_inverse`:
+        // for 2 to 4 rows nalgebra uses the explicit cofactor formulas, which lose far more
+        // digits than LU (a 4 x 4 Hessian of condition 2.9e6 came out with `H^-1 H - I` at 2.4e-4
+        // and every `bse` 3.4e-6 too large; tools/differential/findings/README.md (p)).
         let hessian_inv = hessian
+            .lu()
             .try_inverse()
             .ok_or_else(|| Error::LinAlg("singular Hessian in robust covariance".into()))?;
 

@@ -40,13 +40,14 @@ the other models take milliseconds. The Rust side takes seconds.
 | `tools/differential/common.py` | JSONL format, random designs, conditioning |
 | `tools/differential/models/<area>.py` | generators: `MODELS = {name: builder(rng, index)}` |
 | `tools/differential/mpref.py` | 60-digit mpmath reference for linear regressions (triage only) |
+| `tools/differential/tweedie_llf_ref.py` | 50-digit mpmath check of statsmodels' Tweedie log-likelihood series and of `meta.wright_bessel_llf_error` (triage only) |
 | `tools/differential/kalman_mpref.py` | 100-digit Kalman filter of SARIMAX without trend, exactly initialized (triage and test reference) |
 | `tools/differential/findings/` | triage log of what the harness found |
 | `tests/differential.rs`, `tests/differential/<area>.rs` | Rust side: one handler per model |
 
 Models: `ols wls gls` (nonrobust, HC0-HC3, HAC), `glm` (all families and links, offset, exposure,
 freq/var weights, scale options, HC/HAC), `logit probit`, `durbin_watson jarque_bera omni_normtest
-ttest_ind ztest het_breuschpagan het_white vif anova` (types 1-3, robust) `multipletests` (all methods, aliases, `maxiter`, `is_sorted`, `returnsorted`), `constraint` (patsy `linear_constraint`: random and corrupted strings, lists, dictionaries and tuples; `R`, `q` and whether it fails), `acf pacf adfuller kpss
+ttest_ind ztest het_breuschpagan het_white vif anova` (types 1-3, robust; each case also runs `anova_lm_results` on the formula fit against the same table) `multipletests` (all methods, aliases, `maxiter`, `is_sorted`, `returnsorted`), `constraint` (patsy `linear_constraint`: random and corrupted strings, lists, dictionaries and tuples; `R`, `q` and whether it fails), `acf pacf adfuller kpss
 ljungbox autoreg hpfilter seasonal_decompose arima sarimax`, `formula` (patsy design matrices and OLS through the formula API), `formula_reuse` (a design fitted on one random frame and applied to another, `patsy.build_design_matrices`), `formula_terms` (term names and column slices of random formulas, `wald_test_terms` with `skip_single` and `combine_terms`, and `t_test_pairwise` with the corrections whose p-values are continuous).
 
 ## Case format and verdicts

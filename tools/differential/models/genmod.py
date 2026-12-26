@@ -295,6 +295,64 @@ def fitted_ref_spread(fit, n, k, fitted):
     return v.max(axis=0) - v.min(axis=0), failed
 
 
+def ln_wright_bessel_series(rho, x):
+    """`ln Phi(rho, 0; x) = ln sum_{k >= 1} x^k / (k! Gamma(rho k))` for `rho > 0`, `x > 0`, summed
+    in log space in float64 with `gammaln`, from `k = 1` until the terms are past their maximum and
+    below `exp(-60)` of it (the same series and stopping rule as `ln_wright_bessel` in
+    src/genmod/families.rs, written independently). NaN if that takes more than 2e6 terms. Against
+    50-digit mpmath its error was at most 4.6e-13 relative to `ln Phi` over the 251 Tweedie cases
+    of glm seeds 401-416 (tools/differential/tweedie_llf_ref.py; findings/README.md (q))."""
+    from scipy.special import gammaln
+    lx = np.log(x)
+    best, terms, start = -np.inf, [], 1
+    while start <= 2_000_000:
+        k = np.arange(start, start + 4096, dtype=float)
+        t = k * lx - gammaln(k + 1.0) - gammaln(rho * k)
+        if not np.all(np.isfinite(t)):
+            return float("nan")
+        terms.append(t)
+        best = max(best, float(t.max()))
+        tail = t[-1]
+        if tail < best - 60.0 and t[-1] < t[-2]:
+            v = np.concatenate(terms)
+            return best + float(np.log(np.sum(np.exp(v - best))))
+        start += 4096
+    return float("nan")
+
+
+def wright_bessel_llf_error(y, scale, var_weights, freq_weights, var_power):
+    """The error of statsmodels' Tweedie log-likelihood for `1 < var_power < 2` without `eql`, which
+    adds `log(wright_bessel(-alpha, 0, x) / y)` for every row with `y > 0`
+    (`Tweedie.loglike_obs`, `scipy.special.wright_bessel`): the absolute difference between
+    `sum(freq_weights * log(wright_bessel(...)))` and the same sum with
+    `ln_wright_bessel_series`. The terms depend on `y`, `scale / var_weights` and `var_power` only,
+    not on the fitted mean, so `llnull` (which statsmodels evaluates with the fit's scale) carries
+    the same error as `llf`. scipy's `wright_bessel(4, 0, x)` was 4.7e-6 (relative) below a 50-digit
+    mpmath value at x = 1.8e5 (seed 406 index 879). Rows of weight 0 are left out. Returns `(error, None)`, or `(None, reason)` when
+    a term is not finite. findings/README.md (q)."""
+    try:
+        from scipy import special
+        p = float(var_power)
+        alpha = (2.0 - p) / (1.0 - p)
+        n = len(y)
+        sc = scale / (np.ones(n) * np.asarray(var_weights if var_weights is not None else 1.0, float))
+        fw = np.ones(n) * np.asarray(freq_weights if freq_weights is not None else 1.0, float)
+        diff = 0.0
+        with np.errstate(all="ignore"):
+            vw = np.ones(n) * np.asarray(var_weights if var_weights is not None else 1.0, float)
+            # a row of weight 0 takes no part (and is left out of a refit, ZERO_WEIGHT_REFIT_ERRORS)
+            for i in np.flatnonzero((y > 0) & (fw * vw != 0)):
+                x = ((p - 1.0) * sc[i] / y[i]) ** alpha / ((2.0 - p) * sc[i])
+                a = float(np.log(special.wright_bessel(-alpha, 0.0, x)))
+                b = ln_wright_bessel_series(-alpha, x)
+                if not (np.isfinite(a) and np.isfinite(b)):
+                    return None, f"non-finite term at row {i} (x = {x!r})"
+                diff += fw[i] * (a - b)
+        return abs(diff), None
+    except Exception as e:  # noqa: BLE001 - a failed measurement leaves the comparison strict
+        return None, f"{type(e).__name__}: {str(e)[:200]}"
+
+
 def build_glm(rng, index):
     fam, link = draw_spec(rng)
     p = min(draw_p(rng), 8)
@@ -446,6 +504,14 @@ def build_glm(rng, index):
             for k in ("llf", "llnull", "aic", "bic_llf"):
                 expected.pop(k, None)
             meta["tweedie_llf_dropped"] = True
+        elif 1.0 < float(fam["var_power"]) < 2.0 and not fam.get("eql") and counts is None:
+            # scipy's `wright_bessel` in statsmodels' log-likelihood series (findings/README.md (q))
+            err_wb, why = wright_bessel_llf_error(y, float(expected["scale"]), inp.get("var_weights"),
+                                                  inp.get("freq_weights"), fam["var_power"])
+            if err_wb is not None:
+                meta["wright_bessel_llf_error"] = err_wb
+            else:
+                meta["wright_bessel_llf_error_failed"] = why
     if errors:
         meta["sm_field_errors"] = errors
     if expected is not None and float(np.max(np.abs(expected["params"]))) > 1e8:

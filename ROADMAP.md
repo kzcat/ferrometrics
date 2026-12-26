@@ -35,7 +35,7 @@ function.
 | `ttest_ind` | `stats::weightstats::ttest_ind` |
 | `ztest` | `stats::weightstats::ztest` |
 | `proportion_confint`, `proportions_ztest` | `stats::proportion::proportion_confint`, `stats::proportion::proportions_ztest` |
-| `anova_lm`: types I-III, robust, nested models | `stats::anova` |
+| `anova_lm`: types I-III, robust, nested models; the terms of a formula model read from its design (`anova_lm(res, typ=...)`) | `stats::anova` (`anova_lm_results`, `anova_terms`) |
 | `acf` | `tsa::acf` |
 | `pacf` | `tsa::pacf` |
 | `adfuller` | `tsa::adfuller` |
