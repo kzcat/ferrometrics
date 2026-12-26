@@ -300,8 +300,8 @@ def ln_wright_bessel_series(rho, x):
     in log space in float64 with `gammaln`, from `k = 1` until the terms are past their maximum and
     below `exp(-60)` of it (the same series and stopping rule as `ln_wright_bessel` in
     src/genmod/families.rs, written independently). NaN if that takes more than 2e6 terms. Against
-    50-digit mpmath its error was at most 1.1e-13 relative to `ln Phi` over the Tweedie cases of glm
-    seeds 401-416 (tools/differential/tweedie_llf_ref.py; findings/README.md (q))."""
+    50-digit mpmath its error was at most 4.6e-13 relative to `ln Phi` over the 251 Tweedie cases
+    of glm seeds 401-416 (tools/differential/tweedie_llf_ref.py; findings/README.md (q))."""
     from scipy.special import gammaln
     lx = np.log(x)
     best, terms, start = -np.inf, [], 1

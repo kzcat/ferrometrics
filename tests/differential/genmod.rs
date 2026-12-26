@@ -114,10 +114,10 @@ const FV_SPREAD_FACTOR: f64 = 10.0;
 /// How many times the measured error of statsmodels' Tweedie log-likelihood terms
 /// (`meta.wright_bessel_llf_error`: scipy's `wright_bessel` against the float64 log-space series
 /// of the generator) a Tweedie `llf` is allowed to differ by, as an absolute floor. That measurement
-/// is the error of the reference itself, not a spread: the generator's series was within 1.1e-13
-/// (relative to `ln Phi`) of 50-digit mpmath over the Tweedie cases of glm seeds 401-416
+/// is the error of the reference itself, not a spread: the generator's series was within 4.6e-13
+/// (relative to `ln Phi`) of 50-digit mpmath over the 251 Tweedie cases of glm seeds 401-416
 /// (tools/differential/tweedie_llf_ref.py), and in seed 406 index 879 the difference of
-/// ferrometrics' `llf` from statsmodels' (1.69984e-5) equals the measured error (1.69984e-5) to 4e-15.
+/// ferrometrics' `llf` from statsmodels' (1.69984e-5) equals the measured error (1.69984e-5) to 1.7e-13.
 /// Two leaves room for ferrometrics' own series to be off by as much as statsmodels' measured
 /// error. findings/README.md (q).
 const WRIGHT_BESSEL_ERR_FACTOR: f64 = 2.0;
