@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `stats::anova::anova_lm_results` and `anova_terms`: the ANOVA table of a model fitted by the
+  `formula` functions with the terms read from its design, as statsmodels'
+  `anova_lm(res, typ=1|2|3, robust=...)` reads them from `res.model.data.design_info` (#106).
+  `anova_terms(res, typ)` builds the `AnovaTerm` list (names, columns and factor names; the
+  `Intercept` term only for type III, as in the statsmodels table) and `anova_lm_results` runs
+  the table on it, with the covariance of `res` for the Wald tests of type II and III when
+  `robust` is not given (so a result from `get_robustcov_results` is tested with its own
+  covariance, as after `fit(cov_type=...)`). `DesignInfo::term_factors` gives the factor names
+  of each term. Both functions return `Err` for a result without a formula design. Type I of a
+  `wls` fit is an `Err`: statsmodels sums the squares of the unweighted effects there and
+  divides by the weighted residual scale. The existing `anova_lm` functions are unchanged.
 - `wald_test_terms` (and `wald_test_terms_with`) and `t_test_pairwise` (and
   `t_test_pairwise_with`) on `RegressionResults`, `GlmResults` and `BinaryResults`, as
   statsmodels' `LikelihoodModelResults` has them (#77). `wald_test_terms` runs one Wald test per

@@ -1,9 +1,12 @@
 //! Analysis of variance tables for OLS fits (`statsmodels.stats.anova`).
 //!
 //! statsmodels derives the terms from a patsy formula. Here the caller lists
-//! each term explicitly as a group of design-matrix columns.
+//! each term explicitly as a group of design-matrix columns, or takes them from a
+//! model fitted with the [`formula`](crate::formula) functions.
 //!
 //! * [`anova_lm`] / [`anova_lm_robust`]: one model, type I, II or III sums of squares.
+//! * [`anova_lm_results`] / [`anova_terms`]: the same for a formula-fitted
+//!   [`RegressionResults`], with the terms read from its design.
 //! * [`anova_lm_models`]: nested F tests across several fitted models.
 //!
 //! ```
@@ -234,6 +237,168 @@ pub fn anova_lm_robust(
     typ: AnovaType,
     robust: Option<CovType>,
 ) -> Result<AnovaTable> {
+    anova_core(y, x, terms, typ, robust, None)
+}
+
+/// The terms of a formula-fitted result, in the order of its design, as [`anova_lm`] takes
+/// them: names, columns and factor names come from
+/// [`RegressionResults::design_info`], like statsmodels reads them from
+/// `res.model.data.design_info`.
+///
+/// The list is the set of rows of statsmodels' table for `typ`: the `Intercept` term (the
+/// term without factors) is left out for [`AnovaType::I`] and [`AnovaType::II`] and comes
+/// first for [`AnovaType::III`], as in `anova_lm(res, typ=...)`. A formula without an
+/// intercept has no such term.
+///
+/// Returns [`Error::InvalidInput`] if `res` has no design (it was not fitted from a
+/// formula) or the design does not match the parameters of `res`.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, ols};
+/// use ferrometrics::regression::Ols;
+/// use ferrometrics::stats::anova::{AnovaType, anova_terms};
+/// use ferrometrics::tools::add_constant;
+/// use nalgebra::{DMatrix, DVector};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: smf.ols("y ~ C(g) * x", df).fit().model.data.design_info.terms
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1])),
+///     ("x", Column::float([0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1])),
+///     ("g", Column::categorical(["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c", "c"])),
+/// ])?;
+/// let res = ols("y ~ C(g) * x", &df)?.fit()?;
+///
+/// let terms = anova_terms(&res, AnovaType::II)?;
+/// assert_eq!(terms.len(), 3);
+/// assert_eq!(terms[2].name, "C(g):x");
+/// assert_eq!(terms[2].columns, [4, 5]);
+/// assert_eq!(terms[2].factors, ["C(g)", "x"]);
+/// // Type III also has the Intercept row.
+/// assert_eq!(anova_terms(&res, AnovaType::III)?[0].name, "Intercept");
+///
+/// // A result without a formula has no terms.
+/// let x = DMatrix::from_column_slice(4, 1, &[1.0, 2.0, 3.0, 5.0]);
+/// let y = DVector::from_vec(vec![1.0, 2.0, 4.0, 3.0]);
+/// let plain = Ols::new(y, add_constant(&x))?.fit()?;
+/// assert!(anova_terms(&plain, AnovaType::I).is_err());
+/// # Ok(())
+/// # }
+/// ```
+pub fn anova_terms(res: &RegressionResults, typ: AnovaType) -> Result<Vec<AnovaTerm>> {
+    let Some(info) = res.design_info.as_ref() else {
+        return Err(Error::InvalidInput(
+            "the result has no formula design (design_info is None); fit the model with the \
+             formula functions, or pass the terms to anova_lm"
+                .into(),
+        ));
+    };
+    let slices = info.term_name_slices();
+    let k = res.params.len();
+    if slices.last().map_or(0, |(_, r)| r.end) != k {
+        return Err(Error::InvalidInput(format!(
+            "the design of the result covers {} columns but the model has {k} parameters",
+            slices.last().map_or(0, |(_, r)| r.end)
+        )));
+    }
+    let mut terms = Vec::with_capacity(slices.len());
+    for ((name, range), (_, factors)) in slices.into_iter().zip(info.term_factors()) {
+        // patsy's INTERCEPT is the term without factors.
+        if factors.is_empty() && typ != AnovaType::III {
+            continue;
+        }
+        terms.push(AnovaTerm {
+            name: name.to_string(),
+            columns: range.collect(),
+            factors: factors.into_iter().map(str::to_string).collect(),
+        });
+    }
+    Ok(terms)
+}
+
+/// ANOVA table of a formula-fitted regression, like `sm.stats.anova_lm(res, typ=...,
+/// robust=...)`: the terms are read from the design of `res` ([`anova_terms`]), so
+/// nothing is listed by hand.
+///
+/// The table has a row per term in the order of the formula's design, then `Residual`;
+/// the `Intercept` row appears for type III only. `res` can come from `ols` or `wls` of
+/// [`formula`](crate::formula) (a weighted fit is tested on the whitened data, as in
+/// statsmodels).
+///
+/// Type I of a weighted fit (`wls`) is an `Err`: statsmodels computes its sums of squares
+/// from the unweighted data but divides by the weighted residual scale, so the table is
+/// not the table of any weighted model. Types II and III of a weighted fit follow
+/// statsmodels (whitened data).
+///
+/// `robust` is as in [`anova_lm_robust`]. Without it, the Wald tests of type II and III use
+/// the covariance of `res` (`res.cov_params()`), so a result from
+/// [`get_robustcov_results`](RegressionResults::get_robustcov_results) is tested with its
+/// own covariance, as statsmodels does after `fit(cov_type=...)`. Type I does not use a
+/// covariance.
+///
+/// Returns [`Error::InvalidInput`] if `res` has no design, for type I of a weighted fit,
+/// and in the cases of [`anova_lm`] (a rank-deficient design, a perfect fit).
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::formula::{Column, DataFrame, ols};
+/// use ferrometrics::stats::anova::{AnovaType, anova_lm_results};
+///
+/// # fn main() -> ferrometrics::Result<()> {
+/// // Python: sm.stats.anova_lm(smf.ols("y ~ C(g) + x", df).fit(), typ=2)
+/// let df = DataFrame::from_columns([
+///     ("y", Column::float([4.1, 5.0, 4.6, 5.3, 6.2, 6.8, 7.1, 6.5, 5.2, 5.9, 5.5, 6.1])),
+///     ("x", Column::float([0.5, 1.5, 2.5, 1.0, 2.0, 0.8, 1.2, 2.2, 1.8, 0.6, 2.4, 1.1])),
+///     ("g", Column::categorical(["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c", "c"])),
+/// ])?;
+/// let res = ols("y ~ C(g) + x", &df)?.fit()?;
+/// let table = anova_lm_results(&res, AnovaType::II, None)?;
+///
+/// let names: Vec<&str> = table.rows.iter().map(|r| r.name.as_str()).collect();
+/// assert_eq!(names, ["C(g)", "x", "Residual"]);
+/// assert!((table.rows[0].f_value - 19.019_652).abs() < 1e-5);
+/// assert!((table.rows[0].pvalue - 0.000_912).abs() < 1e-6);
+/// # Ok(())
+/// # }
+/// ```
+pub fn anova_lm_results(
+    res: &RegressionResults,
+    typ: AnovaType,
+    robust: Option<CovType>,
+) -> Result<AnovaTable> {
+    let terms = anova_terms(res, typ)?;
+    if typ == AnovaType::I && res.model != "OLS" {
+        return Err(Error::InvalidInput(format!(
+            "type I of a {} fit is not supported: statsmodels sums the squares of the \
+             unweighted effects and divides them by the weighted residual scale, so its \
+             table matches no weighted model (anova1_lm_single: \"these need to take \
+             into account weights\")",
+            res.model
+        )));
+    }
+    // A weighted fit is an OLS fit of the whitened data, and `wexog` is the design the
+    // fit used: statsmodels' effects, ssr and covariances all refer to it.
+    let x = &res.wexog;
+    let y = x * &res.params + &res.wresid;
+    let fitted_cov = (res.cov_type != CovType::NonRobust).then_some(&res.cov_params);
+    anova_core(&y, x, &terms, typ, robust, fitted_cov)
+}
+
+/// The table of [`anova_lm_robust`]. `fitted_cov` is the covariance of a fitted result
+/// that is not the classical one: statsmodels' type II and III tests use
+/// `res.cov_params()` when `robust` is not given, so a result fitted with `cov_type="HC1"`
+/// is tested with HC1.
+fn anova_core(
+    y: &DVector<f64>,
+    x: &DMatrix<f64>,
+    terms: &[AnovaTerm],
+    typ: AnovaType,
+    robust: Option<CovType>,
+    fitted_cov: Option<&DMatrix<f64>>,
+) -> Result<AnovaTable> {
     if let Some(c) = robust
         && !matches!(
             c,
@@ -306,7 +471,7 @@ pub fn anova_lm_robust(
                 prev = cur;
             }
         }
-        AnovaType::II if robust.is_none() => {
+        AnovaType::II if robust.is_none() && fitted_cov.is_none() => {
             for (i, t) in terms.iter().enumerate() {
                 let mut with = base.clone();
                 for (j, o) in terms.iter().enumerate() {
@@ -327,7 +492,7 @@ pub fn anova_lm_robust(
         AnovaType::II | AnovaType::III => {
             let cov = match robust {
                 Some(c) => full.get_robustcov_results(c, None)?.cov_params,
-                None => full.cov_params.clone(),
+                None => fitted_cov.unwrap_or(&full.cov_params).clone(),
             };
             for t in terms {
                 let (df, f) = if typ == AnovaType::III {
