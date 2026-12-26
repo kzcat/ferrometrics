@@ -61,6 +61,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- GLM robust covariance (`HC0` to `HC3`, `HAC`) with 2 to 4 parameters: the observed Hessian
+  was inverted with nalgebra's explicit cofactor formulas, which lose many more digits than the LU
+  factorization of `numpy.linalg.inv` that statsmodels uses. An inverse Gaussian fit with four
+  parameters and a Hessian of condition 2.9e6 had every `bse` 3.4e-6 (relative) too large; it now
+  matches statsmodels within the parity tolerance of 1e-8 (#120).
+- `Glm::fit` returned `Ok` with a NaN `llf`, `aic` and `bic_llf` for a Tweedie fit with
+  `var_power >= 1` whose fitted mean ended a rounding error below 0 (a maximum on the boundary
+  `mu = 0`). It now returns an error, as it already did for the Poisson family; statsmodels
+  returns a NaN `llf` there, or raises when an iterate lands on 0 exactly (#120).
 - `Sarimax::fit` / `Arima::fit`: the complex-step objective of the fit did not notice a
   breakdown of the Kalman filter. Where the conventional filter gives a negative forecast error
   variance (near a double AR unit root, where the doubling solution of the stationary
