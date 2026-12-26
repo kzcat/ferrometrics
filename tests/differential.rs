@@ -51,7 +51,8 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// because of a row with weight 0, compared with its refit without that row; the second sarimax
 /// line is the CI runner's input of seed 20261224 index 259, (n): statsmodels' approximate
 /// diffuse filter is off by 2.7e-5 in the log-likelihood terms at an innovation variance of
-/// 8.4e-7; `meta.source` says which is which). Runs on
+/// 8.4e-7; the seventh and eighth glm lines are fitted values that are rounding noise, (p), with
+/// the measurement `meta.fv_ref_spread`; `meta.source` says which is which). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]
@@ -61,7 +62,7 @@ fn differential_regressions() {
     let (summary, report, failures) = run_dir(&dir, &handlers());
     for (model, cases) in [
         ("arima", "2"),
-        ("glm", "6"),
+        ("glm", "8"),
         ("het_white", "2"),
         ("sarimax", "2"),
     ] {
