@@ -857,3 +857,36 @@ fn total_frequency_weight_just_above_the_rank_fits() {
         .unwrap();
     assert_eq!(model.fit().unwrap().df_resid, 0.5);
 }
+
+/// A Tweedie fit with `var_power >= 1` whose maximum is on the boundary `mu = 0` (four rows with
+/// `y = 0` and a dummy of their own) ends with a fitted mean a rounding error below 0, so its
+/// log-likelihood is NaN. That is an error, as for the Poisson family with the same input
+/// (statsmodels returns NaN for `llf` here, and raises "NaN, inf or invalid value detected in
+/// weights" when an iterate lands on 0 exactly; differential glm seed 409 index 595).
+#[test]
+fn tweedie_fit_with_a_mean_outside_the_domain_is_an_error() {
+    let n = 8;
+    let x = DMatrix::from_fn(n, 3, |i, j| match j {
+        0 => 1.0,
+        1 => f64::from(u8::from(i >= 4)),
+        _ => i as f64 / (n - 1) as f64,
+    });
+    let y = DVector::from_vec(vec![1.0, 3.0, 2.0, 4.0, 0.0, 0.0, 0.0, 0.0]);
+    for family in [
+        Family::tweedie_eql(1.0),
+        Family::tweedie(1.0),
+        Family::Poisson,
+    ] {
+        let res = Glm::new(y.clone(), x.clone(), family)
+            .unwrap()
+            .link(Link::Identity)
+            .unwrap()
+            .fit();
+        match res {
+            Err(Error::LinAlg(msg)) => {
+                assert!(msg.contains("llf is not finite"), "{family:?}: {msg}")
+            }
+            other => panic!("{family:?}: expected an error, got {other:?}"),
+        }
+    }
+}

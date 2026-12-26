@@ -2,9 +2,12 @@
 //! t and z tests, ANOVA.
 
 use ferrometrics::Error;
+use ferrometrics::formula::ols;
 use ferrometrics::regression::CovType;
 use ferrometrics::stats::Alternative;
-use ferrometrics::stats::anova::{AnovaTerm, AnovaType, anova_lm, anova_lm_robust};
+use ferrometrics::stats::anova::{
+    AnovaTerm, AnovaType, anova_lm, anova_lm_results, anova_lm_robust,
+};
 use ferrometrics::stats::contrast::{Constraint, ConstraintKey, linear_constraint};
 use ferrometrics::stats::diagnostic::{
     ResetPower, ResetTestType, het_arch, het_breuschpagan, het_white, linear_reset,
@@ -363,6 +366,16 @@ fn anova(c: &Case) -> Result<Out, Error> {
     let _ = fmax;
     let mut o = Out::new();
     o.push("table", flat, tol);
+
+    // The same table with the terms read from the design of the formula fit.
+    let df = super::formula::frame_of(c, "columns")?;
+    let res = ols(c.str("formula"), &df)?.fit()?;
+    let t = anova_lm_results(&res, at, robust)?;
+    let mut flat = Vec::new();
+    for r in &t.rows {
+        flat.extend([r.df, r.sum_sq, r.f_value, r.pvalue]);
+    }
+    o.push("table_formula", flat, tol);
     Ok(o)
 }
 

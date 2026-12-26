@@ -4,9 +4,10 @@
 //! Panics are not caught here: a panic fails the test directly.
 
 use ferrometrics::tsa::{
-    AcfOptions, AdfRegression, Arima, AutoLag, AutoReg, KpssLags, KpssRegression, LjungBoxLags,
-    PacfMethod, Sarimax, SarimaxResults, Trend, acf, acorr_ljungbox, adfuller, hpfilter, kpss,
-    mackinnoncrit, mackinnonp, pacf,
+    AcfOptions, AdfRegression, Arima, AutoLag, AutoReg, DecomposeModel, ExtrapolateTrend, KpssLags,
+    KpssRegression, LjungBoxLags, PacfMethod, Sarimax, SarimaxResults, SeasonalDecomposeOptions,
+    Trend, acf, acorr_ljungbox, adfuller, hpfilter, kpss, mackinnoncrit, mackinnonp, pacf,
+    seasonal_decompose,
 };
 use nalgebra::DMatrix;
 
@@ -987,5 +988,193 @@ fn sarimax_fit_on_huge_scale_data_stays_finite() {
             .fit()
             .unwrap_or_else(|e| panic!("{order:?}: {e}"));
         assert!(r.llf.is_finite() && r.aic.is_finite() && r.bic.is_finite() && r.hqic.is_finite());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// seasonal_decompose
+// ---------------------------------------------------------------------------
+
+/// A positive series with a seasonal pattern of period 4.
+fn seasonal_series(n: usize) -> Vec<f64> {
+    (0..n)
+        .map(|t| {
+            10.0 + 0.1 * t as f64 + [1.0, -2.0, 0.5, 0.5][t % 4] + (t as f64 * 1.3).sin() * 0.1
+        })
+        .collect()
+}
+
+fn decompose(
+    x: &[f64],
+    period: usize,
+    opts: &SeasonalDecomposeOptions,
+) -> ferrometrics::Result<()> {
+    seasonal_decompose(x, period, opts).map(|_| ())
+}
+
+#[test]
+fn seasonal_decompose_rejects_small_periods() {
+    let x = seasonal_series(24);
+    let opts = SeasonalDecomposeOptions::new();
+    for period in [0, 1] {
+        assert!(decompose(&x, period, &opts).is_err(), "period = {period}");
+    }
+    assert!(decompose(&x, 2, &opts).is_ok());
+}
+
+#[test]
+fn seasonal_decompose_needs_two_complete_cycles() {
+    let opts = SeasonalDecomposeOptions::new();
+    assert!(decompose(&seasonal_series(7), 4, &opts).is_err());
+    assert!(decompose(&seasonal_series(8), 4, &opts).is_ok());
+    assert!(decompose(&[], 4, &opts).is_err());
+    // A period that would overflow `2 * period`.
+    assert!(decompose(&seasonal_series(8), usize::MAX, &opts).is_err());
+    assert!(decompose(&seasonal_series(8), usize::MAX / 2 + 1, &opts).is_err());
+}
+
+#[test]
+fn seasonal_decompose_rejects_non_finite_values() {
+    let opts = SeasonalDecomposeOptions::new();
+    for model in [DecomposeModel::Additive, DecomposeModel::Multiplicative] {
+        let opts = opts.clone().model(model);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut x = seasonal_series(24);
+            x[5] = bad;
+            assert!(decompose(&x, 4, &opts).is_err(), "{model:?} {bad}");
+        }
+    }
+}
+
+#[test]
+fn seasonal_decompose_multiplicative_needs_positive_values() {
+    let opts = SeasonalDecomposeOptions::new().model(DecomposeModel::Multiplicative);
+    for bad in [0.0, -1.0, -0.0, -f64::MIN_POSITIVE] {
+        let mut x = seasonal_series(24);
+        x[10] = bad;
+        assert!(decompose(&x, 4, &opts).is_err(), "{bad}");
+    }
+    // The additive model accepts them.
+    let mut x = seasonal_series(24);
+    x[10] = -1.0;
+    assert!(decompose(&x, 4, &SeasonalDecomposeOptions::new()).is_ok());
+}
+
+#[test]
+fn seasonal_decompose_rejects_bad_filters() {
+    let x = seasonal_series(24);
+    let base = SeasonalDecomposeOptions::new();
+    // Longer than the series (statsmodels fails with a broadcasting error), empty, non-finite.
+    assert!(decompose(&x, 4, &base.clone().filt(vec![1.0 / 25.0; 25])).is_err());
+    assert!(
+        decompose(
+            &x,
+            4,
+            &base.clone().filt(vec![1.0 / 30.0; 30]).two_sided(false)
+        )
+        .is_err()
+    );
+    assert!(decompose(&x, 4, &base.clone().filt(vec![])).is_err());
+    for bad in [f64::NAN, f64::INFINITY] {
+        assert!(decompose(&x, 4, &base.clone().filt(vec![0.25, bad, 0.25])).is_err());
+    }
+}
+
+#[test]
+fn seasonal_decompose_rejects_a_filter_that_leaves_a_phase_empty() {
+    // 24 observations and a filter of 17 leave 8 trend values; with period 12, four phases of
+    // the cycle have no value, and statsmodels returns NaN for the whole seasonal component.
+    let x = seasonal_series(24);
+    let opts = SeasonalDecomposeOptions::new().filt(vec![1.0 / 17.0; 17]);
+    assert!(decompose(&x, 12, &opts).is_err());
+    // With extrapolation no NaN is left, and the same call works.
+    assert!(
+        decompose(
+            &x,
+            12,
+            &opts.clone().extrapolate_trend(ExtrapolateTrend::Points(3))
+        )
+        .is_ok()
+    );
+    // A filter as long as the series leaves one trend value.
+    let opts = SeasonalDecomposeOptions::new().filt(vec![1.0 / 24.0; 24]);
+    assert!(decompose(&x, 12, &opts).is_err());
+}
+
+#[test]
+fn seasonal_decompose_extrapolation_needs_two_trend_values() {
+    // Filters of 24 and 23 on 24 observations leave 1 and 2 values; statsmodels fits no point
+    // (and returns zeros) for the first.
+    let x = seasonal_series(24);
+    let one = SeasonalDecomposeOptions::new()
+        .filt(vec![1.0 / 24.0; 24])
+        .extrapolate_trend(ExtrapolateTrend::Points(2));
+    assert!(decompose(&x, 12, &one).is_err());
+    assert!(decompose(&x, 12, &one.clone().two_sided(false)).is_err());
+    let two = SeasonalDecomposeOptions::new()
+        .filt(vec![1.0 / 23.0; 23])
+        .extrapolate_trend(ExtrapolateTrend::Points(2));
+    assert!(decompose(&x, 12, &two).is_ok());
+}
+
+#[test]
+fn seasonal_decompose_rejects_results_that_are_not_finite() {
+    // A trend of exactly 0 in the multiplicative model: the filter [1, -1] on a constant series.
+    let opts = SeasonalDecomposeOptions::new()
+        .model(DecomposeModel::Multiplicative)
+        .filt(vec![1.0, -1.0]);
+    assert!(decompose(&[2.0; 24], 4, &opts).is_err());
+    // Overflow in the convolution and in the seasonal means.
+    let opts = SeasonalDecomposeOptions::new().filt(vec![1e300]);
+    assert!(decompose(&[1e10; 24], 4, &opts).is_err());
+    // `x - trend` overflows (the trend of the filter [-1] is -x), and so does the sum of the
+    // period averages (each is 1.5e308) while every value is finite.
+    let opts = SeasonalDecomposeOptions::new().filt(vec![-1.0]);
+    assert!(decompose(&[f64::MAX; 24], 4, &opts).is_err());
+    let opts = SeasonalDecomposeOptions::new().filt(vec![-0.5]);
+    assert!(decompose(&[1e308; 24], 4, &opts).is_err());
+}
+
+#[test]
+fn seasonal_decompose_ok_results_are_finite_except_at_the_ends() {
+    let x = seasonal_series(30);
+    for model in [DecomposeModel::Additive, DecomposeModel::Multiplicative] {
+        for period in [2, 3, 4, 7, 15] {
+            for two_sided in [true, false] {
+                for extra in [
+                    ExtrapolateTrend::Points(0),
+                    ExtrapolateTrend::Points(1),
+                    ExtrapolateTrend::Points(usize::MAX),
+                    ExtrapolateTrend::Freq,
+                ] {
+                    let opts = SeasonalDecomposeOptions::new()
+                        .model(model)
+                        .two_sided(two_sided)
+                        .extrapolate_trend(extra);
+                    let r = seasonal_decompose(&x, period, &opts).unwrap();
+                    assert_eq!(r.nobs, 30);
+                    assert!(r.seasonal.iter().all(|v| v.is_finite()));
+                    let nan = r.trend.iter().filter(|v| v.is_nan()).count();
+                    assert_eq!(nan, r.resid.iter().filter(|v| v.is_nan()).count());
+                    if extra != ExtrapolateTrend::Points(0) {
+                        assert_eq!(nan, 0, "{model:?} {period} {two_sided} {extra:?}");
+                    }
+                    assert!(
+                        r.trend
+                            .iter()
+                            .chain(&r.resid)
+                            .all(|v| v.is_nan() || v.is_finite())
+                    );
+                    assert!(
+                        r.resid
+                            .iter()
+                            .chain(&r.trend)
+                            .filter(|v| v.is_infinite())
+                            .count()
+                            == 0
+                    );
+                }
+            }
+        }
     }
 }

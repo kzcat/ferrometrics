@@ -376,6 +376,53 @@ impl DesignInfo {
             .collect()
     }
 
+    /// The factors of each term, patsy's `[f.name() for f in term.factors]` for every term of
+    /// `design_info.terms`: the term names of [`DesignInfo::term_names`] with the names of
+    /// their factors in the order of the formula. The intercept has no factor, and an
+    /// interaction lists each of its factors (`x:C(g)` gives `["x", "C(g)"]`).
+    ///
+    /// `anova_lm` uses it to find the terms that contain another one (type II).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::formula::{Column, DataFrame, dmatrix};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// // Python: [(t.name(), [f.name() for f in t.factors])
+    /// //          for t in patsy.dmatrix("x * C(g)", df).design_info.terms]
+    /// let df = DataFrame::from_columns([
+    ///     ("x", Column::float([1.0, 2.0, 4.0, 7.0])),
+    ///     ("g", Column::categorical(["a", "b", "c", "a"])),
+    /// ])?;
+    /// let d = dmatrix("x * C(g)", &df)?;
+    /// assert_eq!(
+    ///     d.design_info.term_factors(),
+    ///     [
+    ///         ("Intercept", vec![]),
+    ///         ("C(g)", vec!["C(g)"]),
+    ///         ("x", vec!["x"]),
+    ///         ("x:C(g)", vec!["x", "C(g)"]),
+    ///     ]
+    /// );
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn term_factors(&self) -> Vec<(&str, Vec<&str>)> {
+        self.terms
+            .iter()
+            .map(|t| {
+                let factors = t
+                    .factors
+                    .iter()
+                    .filter_map(|&f| self.factors.get(f)?.as_ref())
+                    .map(|f| f.code.as_str())
+                    .collect();
+                (t.name.as_str(), factors)
+            })
+            .collect()
+    }
+
     /// The coding of a term that is one categorical factor, as statsmodels'
     /// `t_test_pairwise` reads it from the design: an `Err` for a name that is not a term,
     /// for an interaction and for a numeric term.

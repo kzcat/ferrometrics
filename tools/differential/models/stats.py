@@ -14,6 +14,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 import binom_roots
 from common import Skip, collect_fields, design_info, draw_column, draw_n, log_uniform_int, make_design, run_sm
+from models.formula import frame_json
 from models.regression import draw_p
 
 ALTS = ["two-sided", "larger", "smaller"]
@@ -404,7 +405,9 @@ def build_anova(rng, index):
                          float(tab.loc[nm, "F"]), float(tab.loc[nm, "PR(>F)"])])
         holder["terms"], holder["intercept"], holder["x"], holder["y"] = terms, intercept, np.asarray(res.model.exog), np.asarray(res.model.endog)
         holder["names"] = names
-        return {"table": np.asarray(rows)}
+        # The same table is the reference of anova_lm_results, which reads the terms from
+        # the design of the formula fit instead of the lists above.
+        return {"table": np.asarray(rows), "table_formula": np.asarray(rows)}
 
     holder = {}
     expected, err = run_sm(go)
@@ -414,7 +417,7 @@ def build_anova(rng, index):
     X = holder["x"]
     info = design_info(X)
     inp = {"x": X, "y": holder["y"], "terms": holder["terms"], "intercept": holder["intercept"], "typ": typ,
-           "robust": robust, "names": holder["names"], "formula": formula}
+           "robust": robust, "names": holder["names"], "formula": formula, "columns": frame_json(df)}
     meta = {"n": n, "p": X.shape[1], "cond": info["cond"], "rank": info["rank"], "gray": info["gray"],
             "formula": formula, "unbalanced": unbalanced}
     if robust:
