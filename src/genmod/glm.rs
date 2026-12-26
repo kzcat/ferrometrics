@@ -188,8 +188,9 @@ pub struct GlmResults {
     /// with `var_power` outside `[1, 2]` unless `eql` is set (statsmodels has no
     /// exact likelihood there), and infinite for the Tweedie EQL likelihood at
     /// `y = 0`. The exact Tweedie likelihood is also NaN where its series does not
-    /// converge. For every other family fitting returns an error instead of a
-    /// non-finite log-likelihood. Observations with a zero weight add nothing to it.
+    /// converge. For every other family, and for a Tweedie fit with `var_power >= 1`
+    /// whose fitted mean is not positive (statsmodels returns NaN or raises there), fitting
+    /// returns an error instead of a non-finite log-likelihood. Observations with a zero weight add nothing to it.
     pub llf: f64,
     /// Log-likelihood of the intercept-only model, evaluated at the estimated
     /// `scale`. Non-finite in the same cases as `llf`.
@@ -644,6 +645,27 @@ impl Glm {
         if !matches!(self.family, Family::Tweedie { .. }) {
             finite("llf", &[r.llf])?;
             finite("llnull", &[r.llnull])?;
+        }
+        // Those are properties of the input. A Tweedie fit with `var_power >= 1` whose fitted mean
+        // is not positive (the maximum is on the boundary, `mu -> 0`, and IRLS ends a rounding
+        // error beyond it) has a log-likelihood that is not finite because of the fit: reject it,
+        // as for the other families. statsmodels returns NaN for `llf` there, or its IRLS fails
+        // with "NaN, inf or invalid value detected in weights" when an iterate lands on `mu = 0`
+        // exactly (the weight `1 / mu` is infinite).
+        if let Family::Tweedie { var_power, .. } = self.family {
+            if var_power >= 1.0 && !(r.llf.is_finite() && r.llnull.is_finite()) {
+                if let Some(i) = self
+                    .active_rows()
+                    .find(|&i| r.fittedvalues[i].is_nan() || r.fittedvalues[i] <= 0.0)
+                {
+                    return Err(Error::LinAlg(format!(
+                        "llf is not finite: the fitted mean of observation {i} is {}, outside the \
+                         domain (0, inf) of the Tweedie family with var_power {var_power}; the \
+                         maximum likelihood estimate is on the boundary of the parameter space",
+                        r.fittedvalues[i]
+                    )));
+                }
+            }
         }
         Ok(())
     }
