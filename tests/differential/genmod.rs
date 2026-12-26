@@ -5,8 +5,8 @@ use ferrometrics::genmod::{CovType, Family, FitOptions, Glm, HacKernel, Link, Sc
 use serde_json::Value;
 
 use super::common::{
-    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, flatten, max_abs,
-    parse_f64, t_abs_from_bse,
+    ABS_FLOOR, Case, Handler, MAX_TOL, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, flatten,
+    max_abs, parse_f64, t_abs_from_bse,
 };
 
 pub const HANDLERS: &[(&str, Handler)] = &[("glm", glm)];
@@ -103,6 +103,13 @@ fn rel_as_abs(r: f64, g: f64) -> f64 {
 /// the measurement (it failed, non-robust) is compared as strictly as before. See
 /// tools/differential/findings/README.md (h).
 const REF_SPREAD_FACTOR: f64 = 10.0;
+
+/// Multiple of the spread of statsmodels' own fitted value over its presentations of the same input
+/// (`meta.fv_ref_spread`, tools/differential/models/genmod.py `fitted_ref_spread`) that is allowed
+/// as the absolute difference. Seed 7707 index 79: Rust differs from statsmodels by 3.4 times the
+/// spread. Ten, as for the other spreads (`REF_SPREAD_FACTOR`), leaves room for a machine whose
+/// rounding is further off than the one measured. tools/differential/findings/README.md (p).
+const FV_SPREAD_FACTOR: f64 = 10.0;
 
 fn glm(c: &Case) -> Result<Out, Error> {
     let x = c.matrix("x");
@@ -250,6 +257,33 @@ fn glm(c: &Case) -> Result<Out, Error> {
         1e-8,
         ABS_FLOOR * max_abs(res.bse.as_slice()),
     );
+    // A fitted value whose linear predictor cancels is determined by rounding. For such a case the
+    // generator measured how far statsmodels' own fitted values move over ten presentations of the
+    // same input (`meta.fv_ref_spread`, absolute, per value; findings/README.md (p)). Each value
+    // gets `FV_SPREAD_FACTOR` times its spread as an absolute allowance, and is skipped (the rule
+    // of `clamp_tol`) when that is above 5% of the value. Without the measurement the allowance is
+    // the field's usual floor.
+    let fv_floor = default_floor("fittedvalues");
+    let fv_abs: Vec<f64> = {
+        let v = &c.meta["fv_ref_spread"];
+        let spread = if v.is_array() { flatten(v) } else { Vec::new() };
+        if spread.len() == res.fittedvalues.len() {
+            spread
+                .iter()
+                .zip(res.fittedvalues.iter())
+                .map(|(s, f)| {
+                    let a = FV_SPREAD_FACTOR * s;
+                    if a > MAX_TOL * f.abs() {
+                        f64::INFINITY
+                    } else {
+                        a.max(fv_floor)
+                    }
+                })
+                .collect()
+        } else {
+            vec![fv_floor; res.fittedvalues.len()]
+        }
+    };
     let mut o = Out::new();
     // The stopping rule (deviance change < 1e-8, absolute) limits the absolute accuracy of
     // coefficients that are close to zero.
@@ -320,7 +354,8 @@ fn glm(c: &Case) -> Result<Out, Error> {
             })
             .collect()
     })
-    .push("fittedvalues", res.fittedvalues.iter().copied(), tol);
+    .push("fittedvalues", res.fittedvalues.iter().copied(), tol)
+    .with_abs_each(fv_abs);
     for (name, v) in [
         ("llf", res.llf),
         ("llnull", res.llnull),

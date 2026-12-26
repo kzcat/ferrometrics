@@ -960,6 +960,55 @@ such as `"3413.938..."` taken as an exact decimal moves the log-likelihood by ab
   noise): the added work is one comparison and one pass over the log-likelihood terms per
   evaluation.
 
+## (p) GLM: a fitted value whose linear predictor is rounding noise
+
+[Issue #112](https://github.com/kzcat/ferrometrics/issues/112), from the differential run of seed
+7707 on the branch of PR #107 (run 51789953491; the failure is on main). Inverse Gaussian /
+inverse_power / nonrobust, index 79 (8 rows, 6 columns, `cond` 14): `fittedvalues[4]` is -9.007e15
+in ferrometrics and 1.0008e15 in statsmodels. Every other field agrees, `llf` and `params` included.
+
+* Not a parity defect. Row 4 has the linear predictor `eta_4 = 8.65e-16`, while
+  `sum_j |x_4j b_j|` is 1.77, a cancellation of 2.05e15. In double arithmetic `eta_4` is the
+  rounding of that sum and nothing else: ferrometrics gets -2^-53 (so `mu_4 = 1 / eta_4 = -2^53`),
+  statsmodels 9.99e-16. The optimum sends `mu_4` to infinity, the edge of the inverse_power
+  domain, and the likelihood does not see it: its term `(y - mu)^2 / (y mu^2)` tends to `1 / y`.
+* statsmodels does not determine the value either. Ten presentations of the same input (rows
+  reversed and in six fixed random orders, columns reversed, the design times 3 and times 0.7;
+  the fit is the same in exact arithmetic): five of them are rejected by statsmodels' IRLS
+  ("NaN, inf or invalid value detected in weights", the same boundary), and over the other five
+  and the case's own fit `fittedvalues[4]` ranges over 2.9e15. The difference between the two
+  libraries, 1.0e16, is 3.4 times that spread.
+* Rule, a per-case measurement (as (j) and (h)). The generator screens each case with
+  `eps * sum_j |x_ij b_j| * |d g^-1 / d eta| / |mu_i|` at statsmodels' parameters
+  (`fitted_value_screen`, models/genmod.py): above `FV_NOISE_MIN = 1e-9` for some row, it records
+  `meta.fv_ref_spread`, the absolute range of each fitted value over those presentations
+  (`fitted_ref_spread`; presentations that raise or are not finite are left out, and counted in
+  `meta.fv_ref_spread_runs_failed`; fewer than two runs left: no key, the comparison stays as
+  strict as before). `tests/differential/genmod.rs` allows each fitted value `FV_SPREAD_FACTOR`
+  (10) times its spread as an absolute allowance, and skips it (the rule of `clamp_tol`) when that
+  is above 5% of the value. No gray rule, and no other field changes. Seed 7707 index 79: the allowance for row 4 is 2.9e16, above 5% of 1.0e15,
+  so that entry is skipped, the other seven keep the usual tolerance (their spreads are below
+  1e-8, absolute).
+* A milder case of the same kind: seed 412 index 253 of a local run (inverse Gaussian /
+  inverse_power / nonrobust, 14 rows, 8 columns, `cond` 6078): `fittedvalues[10]` 3.3515865e6
+  against 3.3515827e6 (relative 1.13e-6, tolerance 1e-6); the row's screen value is 2.7e-9; the
+  spread over the presentations is 3.8, the difference 3.8 (1.0 times it).
+* Measurement. Glm seeds 401-416, 1000 cases each: 1,046 cases have the measurement and 2 more
+  pass the screen but fail to measure; 676 of the 1,046 reach the comparison of the fields, and 674
+  of those are gray already (diverging or chaotic IRLS paths), two are not (seed 401 index 132, within the tolerance without any allowance, and
+  seed 412 index 253 above). Before the change the two non-gray ones were: 1 failure (412/253);
+  after: none. A full local run of glm seed 7707 (1,000 cases, index 79 included): 759 pass,
+  241 gray, no failure. The only other failures of the 16,000 cases (406/879, 407/383, 409/595) do not
+  involve `fittedvalues`, are the same on main, and are not changed by this rule.
+* Other fields built from `mu` at such a row (`pearson_chi2`, `deviance`, `llf`) agree to the
+  usual tolerance in seed 7707 index 79 (the report lists no other field).
+* Open, a behaviour question for the maintainer: ferrometrics returns `Ok` with a negative fitted
+  mean (-9.0e15) for an inverse Gaussian model, outside the family's domain. statsmodels' positive
+  value is luck of the same rounding. Parity with statsmodels is kept until the maintainer
+  decides whether such a boundary result is flagged or rejected.
+* Both lines are the seventh and eighth of `tests/differential/regressions/glm.jsonl`;
+  `differential_regressions` fails on both without the allowance (`FV_SPREAD_FACTOR` 0).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
