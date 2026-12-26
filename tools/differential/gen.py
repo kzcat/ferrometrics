@@ -32,7 +32,7 @@ import pinned_env  # noqa: E402
 
 from common import Skip, case_rng, enc, nonfinite_fields  # noqa: E402
 
-AREAS = ["regression", "genmod", "discrete", "stats", "tsa", "formula"]
+AREAS = ["regression", "genmod", "discrete", "stats", "tsa", "formula", "nonparametric"]
 MAX_REDRAWS = 20
 ENV = pinned_env.check()
 

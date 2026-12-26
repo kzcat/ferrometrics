@@ -20,6 +20,7 @@ mod differential {
     pub mod discrete;
     pub mod formula;
     pub mod genmod;
+    pub mod nonparametric;
     pub mod regression;
     pub mod stats;
     pub mod tsa;
@@ -36,6 +37,7 @@ fn handlers() -> Vec<(&'static str, Handler)> {
         differential::stats::HANDLERS,
         differential::tsa::HANDLERS,
         differential::formula::HANDLERS,
+        differential::nonparametric::HANDLERS,
     ]
     .concat()
 }
