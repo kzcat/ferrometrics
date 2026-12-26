@@ -19,6 +19,35 @@ All notable changes to this project are documented here. The format follows
   edge of a window. Input for which statsmodels returns undefined numbers (NaN or infinity with
   `missing="none"`, a negative `it`, `is_sorted` with unsorted data) is an error here; see the
   documentation of `lowess`. New differential model `lowess`.
+- `stats::diagnostic::het_arch` (Engle's Lagrange multiplier test for ARCH effects, through
+  `acorr_lm` of statsmodels, with `nlags` and `ddof`) and `stats::diagnostic::linear_reset`
+  (Ramsey's RESET test: `power` as an integer or a list through `ResetPower`, `test_type` fitted
+  or exog through `ResetTestType`, `use_f`, and `cov_type` nonrobust or HC0-HC3), as in
+  statsmodels 0.14.6 (#115). `het_arch` returns `HetTestResult`; `linear_reset` takes the
+  response and the design of the OLS fit and returns `WaldTestResults`. Not implemented:
+  `test_type="princomp"`, `store=True`, and `acorr_lm` itself. `linear_reset` rejects
+  `CovType::Hac`, which statsmodels 0.14.6 fails on with a `KeyError`.
+- `tsa::seasonal_decompose` (`statsmodels.tsa.seasonal.seasonal_decompose`, #113): seasonal
+  decomposition by moving averages with the additive and multiplicative models, an explicit
+  `period`, the default centered filter or a user filter, `two_sided` true and false, and
+  `extrapolate_trend` as an integer or `ExtrapolateTrend::Freq`, with the options in
+  `SeasonalDecomposeOptions` and the result `DecomposeResult` (`observed`, `seasonal`, `trend`,
+  `resid`, `weights`, `nobs`). The trend, and so the residual, is NaN at the ends where
+  statsmodels leaves NaN. Pandas index handling, multi-column input and `plot` are not
+  implemented. A period below 2, a filter that leaves a phase of the cycle without a trend
+  value and an extrapolation from fewer than two trend values are errors here; statsmodels
+  accepts them and returns a trivial result, NaN, or zeros.
+- `stats::anova::anova_lm_results` and `anova_terms`: the ANOVA table of a model fitted by the
+  `formula` functions with the terms read from its design, as statsmodels'
+  `anova_lm(res, typ=1|2|3, robust=...)` reads them from `res.model.data.design_info` (#106).
+  `anova_terms(res, typ)` builds the `AnovaTerm` list (names, columns and factor names; the
+  `Intercept` term only for type III, as in the statsmodels table) and `anova_lm_results` runs
+  the table on it, with the covariance of `res` for the Wald tests of type II and III when
+  `robust` is not given (so a result from `get_robustcov_results` is tested with its own
+  covariance, as after `fit(cov_type=...)`). `DesignInfo::term_factors` gives the factor names
+  of each term. Both functions return `Err` for a result without a formula design. Type I of a
+  `wls` fit is an `Err`: statsmodels sums the squares of the unweighted effects there and
+  divides by the weighted residual scale. The existing `anova_lm` functions are unchanged.
 - `wald_test_terms` (and `wald_test_terms_with`) and `t_test_pairwise` (and
   `t_test_pairwise_with`) on `RegressionResults`, `GlmResults` and `BinaryResults`, as
   statsmodels' `LikelihoodModelResults` has them (#77). `wald_test_terms` runs one Wald test per
@@ -61,6 +90,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- GLM robust covariance (`HC0` to `HC3`, `HAC`) with 2 to 4 parameters: the observed Hessian
+  was inverted with nalgebra's explicit cofactor formulas, which lose many more digits than the LU
+  factorization of `numpy.linalg.inv` that statsmodels uses. An inverse Gaussian fit with four
+  parameters and a Hessian of condition 2.9e6 had every `bse` 3.4e-6 (relative) too large; it now
+  matches statsmodels within the parity tolerance of 1e-8 (#120).
+- `Glm::fit` returned `Ok` with a NaN `llf`, `aic` and `bic_llf` for a Tweedie fit with
+  `var_power >= 1` whose fitted mean ended a rounding error below 0 (a maximum on the boundary
+  `mu = 0`). It now returns an error, as it already did for the Poisson family; statsmodels
+  returns a NaN `llf` there, or raises when an iterate lands on 0 exactly (#120).
 - `Sarimax::fit` / `Arima::fit`: the complex-step objective of the fit did not notice a
   breakdown of the Kalman filter. Where the conventional filter gives a negative forecast error
   variance (near a double AR unit root, where the doubling solution of the stationary

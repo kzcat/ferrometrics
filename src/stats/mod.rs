@@ -2,7 +2,7 @@
 //!
 //! | module | statsmodels counterpart |
 //! |---|---|
-//! | [`diagnostic`] | `statsmodels.stats.diagnostic` (`het_breuschpagan`, `het_white`) |
+//! | [`diagnostic`] | `statsmodels.stats.diagnostic` (`het_breuschpagan`, `het_white`, `het_arch`, `linear_reset`) |
 //! | [`stattools`] | `statsmodels.stats.stattools` (`durbin_watson`, `jarque_bera`, `omni_normtest`) |
 //! | [`outliers_influence`] | `statsmodels.stats.outliers_influence` (`variance_inflation_factor`) |
 //! | [`weightstats`] | `statsmodels.stats.weightstats` (`ttest_ind`, `ztest`) |

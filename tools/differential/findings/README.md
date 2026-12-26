@@ -1009,7 +1009,104 @@ in ferrometrics and 1.0008e15 in statsmodels. Every other field agrees, `llf` an
 * Both lines are the seventh and eighth of `tests/differential/regressions/glm.jsonl`;
   `differential_regressions` fails on both without the allowance (`FV_SPREAD_FACTOR` 0).
 
-## (q) `lowess`: the result depends on the order of equal `exog`, which numpy's `argsort` does not fix
+## (q) Three glm failures of a local run of seeds 401-416
+
+[Issue #120](https://github.com/kzcat/ferrometrics/issues/120), from the local run of glm seeds 401-416
+(16,000 cases, pinned environment, Linux) in (p). Two were ferrometrics bugs, one is statsmodels'
+reference.
+
+* Seed 407 index 383, inverse Gaussian / identity / HC2 (n = 873, 4 columns, `cond` 3.2, freq
+  weights): every `bse` 3.39e-6 (relative) above statsmodels', every `cov_params` entry 6.78e-6.
+  ferrometrics was wrong. The sandwich `H^-1 S H^-1` evaluated in numpy on statsmodels' own factors
+  (`hessian_factor`, `score_factor`) is within 3.5e-11 of statsmodels' `bse`; on ferrometrics' own
+  factors (dumped from `robust_cov`, the same to 1.6e-9 relative) it is within 3.4e-11 of
+  statsmodels' too, so the factors were right and the inverse was not. ferrometrics' `H^-1` was
+  3.4e-6 (relative) off `numpy.linalg.inv` of its own `H`, and `H^-1 H - I` was 2.4e-4, at a Hessian
+  condition of 2.9e6 (`eps * cond(H)` is 6e-10). For square matrices of 2 to 4 rows nalgebra's
+  `try_inverse` uses explicit cofactor formulas (`do_inverse4` for 4 x 4) instead of a factorization.
+  Fix: `robust_cov` inverts with LU and partial pivoting (`hessian.lu().try_inverse()`), as
+  `numpy.linalg.inv` does (statsmodels' `_get_sandwich_arrays`). Parity fixture
+  `tools/fixtures/genmod_diff_hessian_inverse.py` (this draw), which fails without the fix
+  (`bse[0]` 0.04567586 against 0.04567601 at tolerance 1e-8). The same call in Logit/Probit is
+  [issue #121](https://github.com/kzcat/ferrometrics/issues/121).
+* Seed 409 index 595, Tweedie (`var_power` 1, `eql`) / identity / HAC, n = 16, a fixed scale and an
+  offset: statsmodels raises "NaN, inf or invalid value detected in weights", ferrometrics returned
+  `Ok` with NaN `llf`, `aic` and `bic_llf`. Six rows have `y = 0` and the maximum is on the
+  boundary `mu = 0` for three of them: ferrometrics' IRLS ended with fitted means -6.9e-17,
+  -2.5e-16 and -2.1e-15 there, so `y ln mu` (the Poisson likelihood, which Tweedie with
+  `var_power` 1 is) is NaN. statsmodels' 22nd weighted least-squares step put one of them on 0
+  exactly, the weight
+  `1 / mu` is `inf`, and `_MinimalWLS(check_weights=True)` raises. On a smaller input of the same
+  kind (8 rows, a dummy for four rows with `y = 0`) statsmodels returns `Ok` with a fitted mean of
+  -2.3e-10 (Tweedie) or -1.4e-9 (Poisson) and `llf` NaN. `check_results` exempted the Tweedie
+  family from the finiteness check of `llf` because statsmodels documents NaN outside `[1, 2]`
+  and an infinite EQL likelihood at `y = 0`; the exemption also let this through, which the
+  Poisson family with the same input rejected. Fix: a Tweedie fit with `var_power >= 1` whose `llf`
+  or `llnull` is not finite and whose fitted mean is not positive in some row returns an error
+  (`tests/edge_genmod.rs`, `tweedie_fit_with_a_mean_outside_the_domain_is_an_error`, fails without
+  it). Over the 16,000 cases the new error is returned in 4 (two in seed 407, two in seed 409, 409
+  index 595 among them); the other three passed before (statsmodels raised or gave a NaN `llf`)
+  and pass after.
+* Seed 406 index 879, Tweedie (`var_power` 1.2) / log / HAC (n = 10, 7 columns, freq and var
+  weights, `scale="X2"`): `llf` and `llnull` 1.6998e-5 above statsmodels' (relative 2.3e-6 and
+  2.0e-6), `aic` and `bic_llf` 3.3997e-5 below, against the 1e-6 the harness allows Tweedie
+  likelihoods for `1 < var_power < 2`. statsmodels is off. Its log-likelihood adds
+  `log(wright_bessel(-alpha, 0, x) / y)` for every row with `y > 0`; those terms depend on `y`,
+  `scale / var_weights` and `var_power` only, so `llf` and `llnull` carry the same error. Against a
+  50-digit mpmath sum of the series, scipy's `wright_bessel(4, 0, x)` is 4.70e-6 and 4.73e-6
+  (relative) too small at x = 1.82e5 and 1.80e5 (rows 6 and 9) and within 2.5e-9 elsewhere; the
+  weighted sum of the logarithms is 1.69984e-5 below the mpmath one, which is the difference of the
+  two libraries' `llf` to 1.7e-13. ferrometrics' log-space series (`ln_wright_bessel`) is right.
+* Rule, a per-case measurement of the reference's error. The generator evaluates the same terms
+  with an independent float64 log-space series (`ln_wright_bessel_series` in models/genmod.py,
+  `gammaln`) and records `meta.wright_bessel_llf_error`, the absolute difference of
+  `sum(freq_weights * ln Phi)` between scipy and that series, for every Tweedie case with
+  `1 < var_power < 2`, no `eql`, a finite `llf` and a response (`wright_bessel_llf_error_failed`
+  says why when a term is not finite; none failed in seeds 401-416). The harness allows `llf` and
+  `llnull` `WRIGHT_BESSEL_ERR_FACTOR` (2) times it as an absolute floor, `aic` and `bic_llf` twice
+  that. Two, not ten: this is the error of the reference, measured, not a spread; the factor leaves
+  room for ferrometrics' own series to be off by as much. Validation
+  (`tools/differential/tweedie_llf_ref.py`): over the 251 non-gray cases of seeds 401-416 with the
+  measurement (577 with gray ones), the generator's series is within 4.6e-13 of mpmath (relative to
+  `ln Phi`, largest over all rows), and the measurement equals statsmodels' error against mpmath to
+  that accuracy in every case. statsmodels' `llf` error is above 1e-10 in 52 of them, up to 7.6e-4
+  (absolute), almost always inside the existing relative 1e-6. The rule loosens one case of the
+  16,000, seed 406 index 879 (allowance 3.4e-5 against the earlier 1.6e-5). No other field changes.
+  The case is the ninth line of `tests/differential/regressions/glm.jsonl`; `differential_regressions`
+  fails on it with the factor set to 0.
+* Effect. With the three changes the 16,000 glm cases of seeds 401-416 run with no failure (the
+  issue counted 3 before). Differential runs of the whole harness on the branch (400 cases per model):
+  seed 406 passed; seed 409 had no glm failure and one wls failure (index 116, HAC with n = 4 and
+  a leverage of 1 - 3.7e-6, `cov_params` off-diagonal entries of 6.7e-22 against 2.9e-23) in code this
+  change does not touch; it is [issue #125](https://github.com/kzcat/ferrometrics/issues/125).
+## (r) `linear_reset` (issue #115): HC2 and HC3 at a leverage close to 1, and what the harness does not reach
+
+The first local run of the new `linear_reset` model (seed 2, 1000 cases) had two mismatches, both
+with a robust covariance on an augmented design that is almost saturated (the refit has 1 or 2
+residual degrees of freedom): index 57 (HC3, n = 5, 4 columns, largest leverage `1 - 1.4e-14`,
+statistic 5% off) and index 777 (HC2, n = 6, 4 columns, `1 - 2.9e-9`, 3e-4 off). A 60-digit
+mpmath computation of the same quantities (OLS fit of the augmented design, the HC2/HC3 sandwich
+of statsmodels' formulas, the Wald statistic of the added columns) gave 0.08936725604702 and
+0.10553938541719; ferrometrics gave 0.0893672560469 and 0.1055393853675 (relative differences
+1.4e-12 and 4.7e-10), statsmodels 0.0940286 and 0.1055061. So statsmodels loses the digits,
+as the existing leverage rule (`models/regression.py`, `models/stats.py` anova) already assumes.
+The generator now sets `meta.gray` and `meta.leverage1` when a robust case has a largest leverage
+above `1 - 1e-6` (computed by QR of the augmented design, as in those models), and
+`tests/differential/stats.rs` widens the tolerance of HC2 and HC3 by `1 + k / (1 - h)`, like
+`tests/differential/regression.rs`. With these, seeds 2, 3 and 4 (1000 cases each) have no failure.
+
+What the model does not reach: about 30% of the `linear_reset` cases have a tolerance above 5%
+(the field is then only compared as NaN/inf; the count is printed as "field skipped"), because
+powers of the fitted values or of the columns make the augmented design ill-conditioned and the
+tolerance follows `cond2_tol` of that design. The parity fixtures (well-conditioned designs, all
+options, relative 1e-7) cover the numbers; the differential model covers the error behaviour
+(about 28% of the draws are inputs on which statsmodels raises: `cov_type="HAC"`, an invalid
+`power`, a design of constant and binary columns, no residual degrees of freedom) and gross
+errors. `het_arch` uses `cond2_tol` of its auxiliary design; its gray cases are series whose
+squares are constant in the rows used and auxiliary regressions with no residual degrees of
+freedom (Rust returns an error, statsmodels NaN or a nonsensical statistic).
+
+## (s) `lowess`: the result depends on the order of equal `exog`, which numpy's `argsort` does not fix
 
 `lowess` sorts the data with `np.argsort(x)`, which is not stable, and the window of a local fit
 is a range of positions. A group of equal `exog` with different `endog` that straddles the edge

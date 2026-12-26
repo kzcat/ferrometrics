@@ -14,6 +14,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 import binom_roots
 from common import Skip, collect_fields, design_info, draw_column, draw_n, log_uniform_int, make_design, run_sm
+from models.formula import frame_json
 from models.regression import draw_p
 
 ALTS = ["two-sided", "larger", "smaller"]
@@ -200,6 +201,148 @@ def build_het(rng, index, which):
             "sm_error": err, "meta": meta}
 
 
+def arch_series(rng, n):
+    """A residual series: white noise, heavy tails, ARCH(1), or a constant (all squares equal)."""
+    kind = str(rng.choice(["normal", "t3", "arch", "cauchy", "constant", "zero_runs"],
+                          p=[0.35, 0.2, 0.25, 0.05, 0.05, 0.1]))
+    if kind == "constant":
+        e = np.full(n, float(rng.choice([-1.0, 1.0]) * rng.uniform(0.1, 3.0)))
+    elif kind == "arch":
+        a0, a1 = rng.uniform(0.1, 1.0), rng.uniform(0.0, 0.9)
+        z = rng.normal(size=n)
+        e = np.zeros(n)
+        prev = 0.0
+        for t in range(n):
+            e[t] = np.sqrt(a0 + a1 * prev * prev) * z[t]
+            prev = e[t]
+    elif kind == "zero_runs":
+        e = rng.normal(size=n) * (rng.random(n) < 0.7)
+    else:
+        e = draw_column(rng, n, {"normal": "normal", "t3": "t3", "cauchy": "cauchy"}[kind])
+    if kind != "constant" and rng.random() < 0.3:
+        e = e * 10.0 ** rng.uniform(-6, 6)
+    return kind, e
+
+
+def build_het_arch(rng, index):
+    n = int(draw_n(rng, 0, lo_extra=1, hi=1200))
+    kind, e = arch_series(rng, n)
+    r = rng.random()
+    if r < 0.4:
+        nlags = None
+    elif r < 0.9:
+        nlags = int(rng.integers(1, max(2, min(n - 1, 25)) + 1))
+    else:
+        nlags = int(rng.choice([0, 1, n - 1, n, n + 3]))
+    ddof = 0 if rng.random() < 0.6 else int(rng.integers(0, 9))
+    inp = {"resid": e, "nlags": nlags, "ddof": ddof}
+
+    def go():
+        lm, lmp, f, fp = dg.het_arch(e, nlags=nlags, ddof=ddof)
+        return {"lm": np.asarray(lm), "lm_pvalue": np.asarray(lmp), "fvalue": np.asarray(f), "f_pvalue": np.asarray(fp)}
+
+    expected, err = run_sm(go)
+    maxlag = nlags if nlags is not None else min(10, n // 5)
+    meta = {"n": n, "maxlag": maxlag, "series": kind, "gray": False}
+    divergence = None
+    if 1 <= maxlag < n:
+        from statsmodels.tsa.tsatools import lagmat
+        sq = e ** 2
+        m = n - maxlag
+        aux = np.c_[np.ones(m), lagmat(sq[:, None], maxlag, trim="both")]
+        info = design_info(aux)
+        meta.update({"m": m, "cond": info["cond"], "rank": info["rank"], "gray": info["gray"]})
+        if np.ptp(sq[maxlag:]) == 0:
+            # the squares are constant in the rows used: R-squared and F are 0/0 or rounding noise
+            meta["gray"] = True
+        if ddof > m:
+            divergence = "het_arch rejects a ddof above the observations of the auxiliary regression (documented)"
+    return {"kind": f"het_arch-{kind}", "input": inp, "expected": expected, "sm_error": err, "meta": meta,
+            "divergence": divergence}
+
+
+def reset_aug_design(X, y, power, test_type):
+    """The augmented design of linear_reset, as statsmodels builds it (None when it raises)."""
+    res = sm.OLS(y, X).fit()
+    if test_type == "fitted":
+        aug = np.asarray(res.fittedvalues)[:, None]
+    else:
+        binary = ((X == X.max(axis=0)) | (X == X.min(axis=0))).all(axis=0)
+        if binary.all():
+            return None
+        aug = X[:, ~binary]
+    powers = np.arange(2, power + 1) if isinstance(power, int) else np.asarray(power)
+    return np.hstack([X] + [aug ** p for p in powers])
+
+
+def build_linear_reset(rng, index):
+    # Powers of the fitted values or of the columns make the augmented design ill-conditioned by
+    # themselves, so most designs are well scaled and not collinear: the fields stay comparable.
+    p = max(2, draw_p(rng))
+    n = draw_n(rng, p, hi=800)
+    X, tags = make_design(rng, n, p, const="explicit" if rng.random() < 0.8 else None,
+                          collinear=str(rng.choice(["none", "none", "none", "none", "near", "dup", "int"])),
+                          scales=str(rng.choice(["unit", "unit", "unit", "mixed"])))
+    k = X.shape[1]
+    beta = rng.normal(size=k)
+    curv = float(rng.choice([0.0, 0.0, 0.3, 1.0]))
+    sd = float(10.0 ** rng.uniform(-2, 1))
+    y = X @ beta + curv * (X[:, -1] / (np.abs(X[:, -1]).max() or 1.0)) ** 2 * np.abs(X @ beta).max() + sd * rng.normal(size=n)
+    r = rng.random()
+    if r < 0.45:
+        power = 3
+    elif r < 0.6:
+        power = int(rng.integers(2, 6))
+    elif r < 0.95:
+        power = [int(p) for p in rng.permutation(np.arange(2, 7))[: int(rng.integers(1, 4))]]
+    else:
+        power = [[2, 2], [1, 3], [], 1, 0][int(rng.integers(0, 5))]  # invalid: statsmodels raises
+    test_type = str(rng.choice(["fitted", "exog"]))
+    use_f = bool(rng.random() < 0.5)
+    cov_type = str(rng.choice(["nonrobust", "HC0", "HC1", "HC2", "HC3", "HAC"], p=[0.3, 0.14, 0.14, 0.14, 0.14, 0.14]))
+    inp = {"y": y, "exog": X, "power": power, "test_type": test_type, "use_f": use_f, "cov_type": cov_type}
+
+    def go():
+        res = sm.OLS(y, X).fit()
+        kwargs = {"cov_kwargs": {"maxlags": 2}} if cov_type == "HAC" else {}
+        t = dg.linear_reset(res, power=power, test_type=test_type, use_f=use_f, cov_type=cov_type, **kwargs)
+        return {"statistic": np.asarray(t.statistic), "pvalue": np.asarray(t.pvalue),
+                "df_num": np.asarray(t.df_num if use_f else t.df_denom),
+                "df_denom": np.asarray(t.df_denom if use_f else 0.0)}
+
+    expected, err = run_sm(go)
+    meta = {"n": n, "p": k, "gray": False, **tags}
+    divergence = None
+    valid_power = isinstance(power, int) and power >= 2 or (isinstance(power, list) and len(power) > 0
+                                                            and len(set(power)) == len(power) and min(power) >= 2)
+    if expected is not None and valid_power:
+        aug = reset_aug_design(X, y, power, test_type)
+        if aug is not None:
+            info = design_info(aug)
+            meta.update({"cond": info["cond"], "rank": info["rank"], "cols": aug.shape[1],
+                         "gray": bool(info["gray"] or info["rank"] < aug.shape[1])})
+            if cov_type != "nonrobust":
+                # An observation with leverage close to 1 has a rounding-noise residual and the
+                # sandwich divides by (1 - h) or (1 - h)^2 (as in models/regression.py and anova
+                # above). seed 2: index 57 (HC3, 1 - h = 1.4e-14, statistic 5% off), index 777
+                # (HC2, 1 - h = 2.9e-9, 3e-4 off): a 60-digit computation (mpmath, the same
+                # formulas) agrees with ferrometrics to 1e-10 and 1e-11 there, so statsmodels is the
+                # one that lost the digits.
+                Q, R = np.linalg.qr(aug)
+                keep = np.abs(np.diag(R)) > 1e-12 * np.abs(R).max()
+                h = np.sum(Q[:, keep] ** 2, axis=1)
+                meta["max_leverage"] = float(h.max())
+                if h.max() > 1 - 1e-6:
+                    meta["gray"] = True
+                    meta["leverage1"] = True
+            if aug.shape[1] > n:
+                divergence = "linear_reset rejects an augmented design with more columns than observations (documented)"
+            elif info["rank"] >= n:
+                divergence = "linear_reset rejects a refit with no residual degrees of freedom (documented)"
+    return {"kind": f"linear_reset-{test_type}-{cov_type}", "input": inp, "expected": expected, "sm_error": err,
+            "meta": meta, "divergence": divergence}
+
+
 def build_vif(rng, index):
     n, X, tags = design_for_tests(rng, n_hi=600)
     k = X.shape[1]
@@ -262,7 +405,9 @@ def build_anova(rng, index):
                          float(tab.loc[nm, "F"]), float(tab.loc[nm, "PR(>F)"])])
         holder["terms"], holder["intercept"], holder["x"], holder["y"] = terms, intercept, np.asarray(res.model.exog), np.asarray(res.model.endog)
         holder["names"] = names
-        return {"table": np.asarray(rows)}
+        # The same table is the reference of anova_lm_results, which reads the terms from
+        # the design of the formula fit instead of the lists above.
+        return {"table": np.asarray(rows), "table_formula": np.asarray(rows)}
 
     holder = {}
     expected, err = run_sm(go)
@@ -272,7 +417,7 @@ def build_anova(rng, index):
     X = holder["x"]
     info = design_info(X)
     inp = {"x": X, "y": holder["y"], "terms": holder["terms"], "intercept": holder["intercept"], "typ": typ,
-           "robust": robust, "names": holder["names"], "formula": formula}
+           "robust": robust, "names": holder["names"], "formula": formula, "columns": frame_json(df)}
     meta = {"n": n, "p": X.shape[1], "cond": info["cond"], "rank": info["rank"], "gray": info["gray"],
             "formula": formula, "unbalanced": unbalanced}
     if robust:
@@ -640,6 +785,8 @@ MODELS = {
     "proportions_ztest": build_proportions_ztest,
     "het_breuschpagan": lambda rng, i: build_het(rng, i, "het_breuschpagan"),
     "het_white": lambda rng, i: build_het(rng, i, "het_white"),
+    "het_arch": build_het_arch,
+    "linear_reset": build_linear_reset,
     "vif": build_vif,
     "anova": build_anova,
     "multipletests": build_multipletests,
