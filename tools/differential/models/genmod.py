@@ -301,7 +301,7 @@ def ln_wright_bessel_series(rho, x):
     below `exp(-60)` of it (the same series and stopping rule as `ln_wright_bessel` in
     src/genmod/families.rs, written independently). NaN if that takes more than 2e6 terms. Against
     50-digit mpmath its error was at most 1.1e-13 relative to `ln Phi` over the Tweedie cases of glm
-    seeds 401-416 (tools/differential/tweedie_llf_ref.py; findings/README.md (p))."""
+    seeds 401-416 (tools/differential/tweedie_llf_ref.py; findings/README.md (q))."""
     from scipy.special import gammaln
     lx = np.log(x)
     best, terms, start = -np.inf, [], 1
@@ -329,7 +329,7 @@ def wright_bessel_llf_error(y, scale, var_weights, freq_weights, var_power):
     not on the fitted mean, so `llnull` (which statsmodels evaluates with the fit's scale) carries
     the same error as `llf`. scipy's `wright_bessel(4, 0, x)` was 4.7e-6 (relative) below a 50-digit
     mpmath value at x = 1.8e5 (seed 406 index 879). Rows of weight 0 are left out. Returns `(error, None)`, or `(None, reason)` when
-    a term is not finite. findings/README.md (p)."""
+    a term is not finite. findings/README.md (q)."""
     try:
         from scipy import special
         p = float(var_power)
@@ -505,7 +505,7 @@ def build_glm(rng, index):
                 expected.pop(k, None)
             meta["tweedie_llf_dropped"] = True
         elif 1.0 < float(fam["var_power"]) < 2.0 and not fam.get("eql") and counts is None:
-            # scipy's `wright_bessel` in statsmodels' log-likelihood series (findings/README.md (p))
+            # scipy's `wright_bessel` in statsmodels' log-likelihood series (findings/README.md (q))
             err_wb, why = wright_bessel_llf_error(y, float(expected["scale"]), inp.get("var_weights"),
                                                   inp.get("freq_weights"), fam["var_power"])
             if err_wb is not None:

@@ -111,6 +111,17 @@ const REF_SPREAD_FACTOR: f64 = 10.0;
 /// rounding is further off than the one measured. tools/differential/findings/README.md (p).
 const FV_SPREAD_FACTOR: f64 = 10.0;
 
+/// How many times the measured error of statsmodels' Tweedie log-likelihood terms
+/// (`meta.wright_bessel_llf_error`: scipy's `wright_bessel` against the float64 log-space series
+/// of the generator) a Tweedie `llf` is allowed to differ by, as an absolute floor. That measurement
+/// is the error of the reference itself, not a spread: the generator's series was within 1.1e-13
+/// (relative to `ln Phi`) of 50-digit mpmath over the Tweedie cases of glm seeds 401-416
+/// (tools/differential/tweedie_llf_ref.py), and in seed 406 index 879 the difference of
+/// ferrometrics' `llf` from statsmodels' (1.69984e-5) equals the measured error (1.69984e-5) to 4e-15.
+/// Two leaves room for ferrometrics' own series to be off by as much as statsmodels' measured
+/// error. findings/README.md (q).
+const WRIGHT_BESSEL_ERR_FACTOR: f64 = 2.0;
+
 fn glm(c: &Case) -> Result<Out, Error> {
     let x = c.matrix("x");
     let family = family_of(c.get("family"));
@@ -219,6 +230,14 @@ fn glm(c: &Case) -> Result<Out, Error> {
     // tests/parity_genmod_glm_families.rs, WRIGHT_BESSEL_LLF_TOL).
     let wright = matches!(family, Family::Tweedie { var_power, eql: false } if var_power > 1.0 && var_power < 2.0);
     let tol_llf = if wright { tol.max(1e-6) } else { tol };
+    // Beyond that, the generator measures the error of scipy's `wright_bessel` terms in this case
+    // (`meta.wright_bessel_llf_error`, absolute, in `llf`; the terms do not depend on the fitted
+    // mean, so `llnull` carries the same error, and `aic` and `bic_llf` twice it). Zero for every
+    // other case. findings/README.md (q).
+    let wb_err = c
+        .meta_f64("wright_bessel_llf_error")
+        .filter(|e| e.is_finite())
+        .map_or(0.0, |e| WRIGHT_BESSEL_ERR_FACTOR * e);
     // A cloglog fit with a fitted mean at 1: the generator measures how far statsmodels' own
     // parameters move over eight row orders (`meta.params_ref_spread`, absolute, per parameter;
     // tools/differential/models/genmod.py, findings/README.md (j)). Each parameter gets
@@ -374,7 +393,17 @@ fn glm(c: &Case) -> Result<Out, Error> {
         } else {
             tol
         };
-        o.push_abs(name, [v], t, t * (res.llnull.abs() + res.llf.abs()));
+        let wb = match name {
+            "llf" | "llnull" => wb_err,
+            "aic" | "bic_llf" => 2.0 * wb_err,
+            _ => 0.0,
+        };
+        o.push_abs(
+            name,
+            [v],
+            t,
+            (t * (res.llnull.abs() + res.llf.abs())).max(wb),
+        );
     }
     o.scalar("df_model", res.df_model, 0.0)
         .scalar("df_resid", res.df_resid, 0.0)
