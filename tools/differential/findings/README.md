@@ -1106,6 +1106,28 @@ errors. `het_arch` uses `cond2_tol` of its auxiliary design; its gray cases are 
 squares are constant in the rows used and auxiliary regressions with no residual degrees of
 freedom (Rust returns an error, statsmodels NaN or a nonsensical statistic).
 
+## (s) `lowess`: the result depends on the order of equal `exog`, which numpy's `argsort` does not fix
+
+`lowess` sorts the data with `np.argsort(x)`, which is not stable, and the window of a local fit
+is a range of positions. A group of equal `exog` with different `endog` that straddles the edge
+of a window therefore gives a result that depends on the order of the group. Measurements, in
+the pinned environment on the machine that generated the fixtures (AVX-512):
+
+* `np.argsort(x)` and `np.argsort(x, kind="stable")` differ already for 10 values with ties
+  (numpy 2 uses a SIMD sort on AVX-512 and AVX2 CPUs, so the order of ties depends on the CPU,
+  and not only above the 16 elements of the insertion sort).
+* Of 300 random samples (n = 8 to 59, 3 to 14 distinct values, random `frac`, `it` 0 to 2) the
+  statsmodels fit changes with the order of the ties (stable against reversed, 1e-12) in 62.
+* The Rust port sorts stably. The 4 order-dependent calls of the parity fixture
+  `nonparametric_lowess_ties` take the statsmodels result for the stable order
+  (`lowess(y[order], x[order], is_sorted=True)`, which involves no `argsort`).
+
+Generator rule (`tools/differential/models/nonparametric.py`, `order_dependent`): a case with
+ties and `is_sorted=False` is `meta.gray` when the statsmodels fit differs between the stable
+order, the reversed order and two random orders of the ties (all through `is_sorted=True`),
+at 1e-9. The gray cases are printed but do not fail: statsmodels' own number is not defined
+there. The cases without a dependence are compared strictly, ties included. Local runs of seeds
+1 and 2 (400 cases): 0 failures, 6 and 9 gray mismatches.
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 

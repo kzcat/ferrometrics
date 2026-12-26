@@ -60,6 +60,7 @@
 //! | `acf`, `pacf`, `adfuller`, `kpss`, `acorr_ljungbox` | [`tsa`] |
 //! | `AutoReg`, `ARIMA`, `SARIMAX` | [`tsa::AutoReg`], [`tsa::Arima`], [`tsa::Sarimax`] |
 //! | `statsmodels.formula.api`, `patsy.dmatrices` | [`formula`] |
+//! | `lowess` | [`nonparametric::lowess`] |
 //! | `sm.add_constant` | [`tools::add_constant`] |
 //!
 //! # Array API and formula API
@@ -162,6 +163,7 @@ pub mod error;
 pub mod formula;
 pub mod genmod;
 mod linalg;
+pub mod nonparametric;
 pub mod regression;
 pub mod stats;
 pub mod tools;
