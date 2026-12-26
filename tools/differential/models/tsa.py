@@ -1,11 +1,13 @@
-"""Time series: acf, pacf, adfuller, kpss, Ljung-Box, AutoReg, hpfilter (ARIMA/SARIMAX in tsa_ss.py)."""
+"""Time series: acf, pacf, adfuller, kpss, Ljung-Box, AutoReg, hpfilter, seasonal_decompose
+(ARIMA/SARIMAX below)."""
 import numpy as np
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.filters.hp_filter import hpfilter
+from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 
-from common import collect_fields, draw_n, run_sm
+from common import collect_fields, draw_n, log_uniform_int, run_sm
 
 
 def draw_series(rng, n, kind=None):
@@ -246,9 +248,91 @@ def build_hpfilter(rng, index):
             "meta": {"n": n, "series": kind, "lamb": lamb}, "divergence": divergence}
 
 
+def build_seasonal_decompose(rng, index):
+    """seasonal_decompose: period 2..13, length from two cycles up to about 150 observations
+    beyond them, additive and multiplicative models (some series have non-positive values, which
+    statsmodels rejects for the multiplicative model), the default filter or a random one of any
+    length up to the series (asymmetric, with negative coefficients, even and odd), two_sided
+    both ways, and extrapolate_trend as 0, a random integer (also more points than the series
+    has) or "freq". The NaN positions are compared exactly: NaN is sent as 0 and the position as
+    a separate 0/1 field, so that a Rust `Err` is not taken for "statsmodels returned NaN".
+
+    Documented divergences (the generator sets `divergence`, Rust must return `Err`): period 1
+    (drawn rarely), a filter that leaves some phase of the cycle without a trend value
+    (statsmodels returns NaN for the whole seasonal and residual), and extrapolation with fewer
+    than two trend values (statsmodels fits no point and returns 0)."""
+    period = 1 if rng.random() < 0.02 else int(rng.integers(2, 14))
+    nmin = max(2 * period, 2)
+    n = nmin if rng.random() < 0.1 else int(nmin + log_uniform_int(rng, 1, 150) - 1)
+    t = np.arange(n)
+    pattern = rng.normal(size=period) * 10.0 ** rng.uniform(-1, 1)
+    scale = 10.0 ** rng.uniform(-2, 3)
+    x = scale * (10.0 + rng.normal() * t / n * 5 + pattern[t % period]
+                 + rng.normal(size=n) * 10.0 ** rng.uniform(-2, 0.5))
+    if rng.random() < 0.15:
+        x = x + 10.0 ** rng.uniform(2, 6)
+    if rng.random() < 0.1:
+        x = x - x.min()  # a zero and non-negative values
+    model = "multiplicative" if rng.random() < 0.4 else "additive"
+    if model == "multiplicative" and rng.random() < 0.9:
+        x = np.abs(x) + 10.0 ** rng.uniform(-1, 1) * np.abs(x).max() * 0.1
+    filt = None
+    if rng.random() < 0.45:
+        flen = int(rng.integers(1, n + 1)) if rng.random() < 0.9 else n + int(rng.integers(1, 4))
+        kind = rng.choice(["mean", "random", "signed"])
+        if kind == "mean":
+            filt = np.ones(flen) / flen
+        elif kind == "random":
+            filt = rng.random(flen)
+            filt = filt / filt.sum()
+        else:
+            filt = rng.normal(size=flen)
+    two_sided = bool(rng.random() < 0.6)
+    u = rng.random()
+    if u < 0.4:
+        extra = 0
+    elif u < 0.55:
+        extra = "freq"
+    elif u < 0.9:
+        extra = int(rng.integers(1, 3 * period + 2))
+    else:
+        extra = int(rng.integers(n, 3 * n + 2))
+    inp = {"x": x, "period": period, "model": model, "two_sided": two_sided,
+           "extrapolate_trend": extra}
+    if filt is not None:
+        inp["filt"] = filt
+
+    def go():
+        kw = {"model": model, "period": period, "two_sided": two_sided, "extrapolate_trend": extra}
+        if filt is not None:
+            kw["filt"] = filt
+        res = seasonal_decompose(x, **kw)
+        out = {}
+        for name in ("trend", "seasonal", "resid"):
+            v = np.asarray(getattr(res, name), float)
+            out[name] = np.where(np.isnan(v), 0.0, v)
+            out[name + "_nan"] = np.isnan(v).astype(float)
+        return out
+
+    expected, err = run_sm(go)
+    nfilt = len(filt) if filt is not None else (period + 1 if period % 2 == 0 else period)
+    nvalid = n - nfilt + 1
+    divergence = None
+    if period < 2:
+        divergence = "period 1: statsmodels accepts it (the trend is x); seasonal_decompose requires period >= 2, as the issue asks"
+    elif expected is not None and expected["seasonal_nan"].any():
+        divergence = "the filter leaves a phase of the cycle without a trend value: statsmodels returns NaN for the seasonal component and the residual, seasonal_decompose rejects it"
+    elif expected is not None and extra != 0 and nvalid < 2:
+        divergence = "extrapolate_trend with fewer than 2 trend values: statsmodels fits no point and returns zeros, seasonal_decompose rejects it"
+    return {"kind": "seasonal_decompose", "input": inp, "expected": expected, "sm_error": err,
+            "meta": {"n": n, "period": period, "nfilt": nfilt, "model": model},
+            "divergence": divergence}
+
+
 MODELS = {
     "acf": build_acf, "pacf": build_pacf, "adfuller": build_adf, "kpss": build_kpss,
     "ljungbox": build_ljungbox, "autoreg": build_autoreg, "hpfilter": build_hpfilter,
+    "seasonal_decompose": build_seasonal_decompose,
 }
 
 

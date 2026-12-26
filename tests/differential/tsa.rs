@@ -2,8 +2,9 @@
 
 use ferrometrics::Error;
 use ferrometrics::tsa::{
-    AcfOptions, AdfRegression, AutoLag, AutoReg, KpssLags, KpssRegression, LjungBoxLags,
-    PacfMethod, Trend, acf, acorr_ljungbox, adfuller, hpfilter, kpss, pacf,
+    AcfOptions, AdfRegression, AutoLag, AutoReg, DecomposeModel, ExtrapolateTrend, KpssLags,
+    KpssRegression, LjungBoxLags, PacfMethod, SeasonalDecomposeOptions, Trend, acf, acorr_ljungbox,
+    adfuller, hpfilter, kpss, pacf, seasonal_decompose,
 };
 use serde_json::Value;
 
@@ -17,6 +18,7 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("ljungbox", lb_h),
     ("autoreg", ar_h),
     ("hpfilter", hp_h),
+    ("seasonal_decompose", sd_h),
     ("arima", ss_h),
     ("sarimax", ss_h),
 ];
@@ -570,5 +572,58 @@ fn hp_h(c: &Case) -> Result<Out, Error> {
     let mut o = Out::new();
     o.push_abs("trend", trend, TOL.max(1e-15 * lamb), abs)
         .push_abs("cycle", cycle, TOL, abs);
+    Ok(o)
+}
+
+/// `seasonal_decompose`. The NaN of the ends is compared as a 0/1 field (`<name>_nan`) and
+/// sent as 0 in the values, so the positions are exact. Trend, seasonal and residual are sums
+/// and differences of numbers of the size of `x`, so they get a relative `TOL` and an absolute
+/// `5e-14 * max|x|` (`5e-14 * 1` for the multiplicative seasonal and residual, which are of the
+/// size 1): rounding, and the different order of the additions in numpy's BLAS dot product, leave
+/// up to about 15 `eps * max|x|` (3.2e-15 in the parity fixtures,
+/// `tests/parity_tsa_seasonal_decompose.rs`).
+fn sd_h(c: &Case) -> Result<Out, Error> {
+    let x = c.vec("x");
+    let multiplicative = c.str("model") == "multiplicative";
+    let mut opts = SeasonalDecomposeOptions::new()
+        .model(if multiplicative {
+            DecomposeModel::Multiplicative
+        } else {
+            DecomposeModel::Additive
+        })
+        .two_sided(c.bool("two_sided"))
+        .extrapolate_trend(match c.get("extrapolate_trend") {
+            Value::String(s) if s == "freq" => ExtrapolateTrend::Freq,
+            v => ExtrapolateTrend::Points(v.as_u64().expect("extrapolate_trend") as usize),
+        });
+    if c.has("filt") {
+        opts = opts.filt(c.vec("filt"));
+    }
+    let r = seasonal_decompose(&x, c.usize("period"), &opts)?;
+    let scale = max_abs(&x);
+    let mut o = Out::new();
+    for (name, vals) in [
+        ("trend", &r.trend),
+        ("seasonal", &r.seasonal),
+        ("resid", &r.resid),
+    ] {
+        let abs = 5e-14
+            * if multiplicative && name != "trend" {
+                1.0
+            } else {
+                scale
+            };
+        o.push_abs(
+            name,
+            vals.iter().map(|v| if v.is_nan() { 0.0 } else { *v }),
+            TOL,
+            abs,
+        );
+        o.push(
+            &format!("{name}_nan"),
+            vals.iter().map(|v| if v.is_nan() { 1.0 } else { 0.0 }),
+            TOL,
+        );
+    }
     Ok(o)
 }
