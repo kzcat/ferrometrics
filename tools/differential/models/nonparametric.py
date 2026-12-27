@@ -1,5 +1,6 @@
 """Nonparametric smoothers: LOWESS (statsmodels.nonparametric.smoothers_lowess.lowess)."""
 import numpy as np
+from statsmodels.nonparametric import _smoothers_lowess as _sl
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
 from common import draw_n, run_sm
@@ -50,13 +51,86 @@ def draw_y(rng, x, n):
     return y, kind
 
 
+# A local fit whose positive-weight points all have (nearly) the same x has a weighted variance of x
+# that is rounding noise, below the clamp `max(., 1e-12)` of `calculate_y_fit`. The projection weights
+# p_j = w_j * (1 + (xval - swx) * (x_j - swx) / sq) then multiply one unit in the last place of the
+# weighted mean `swx` by |xval - swx| / 1e-12, and whether `swx` is off by that unit depends on the
+# rounding of the robustness weights, that is on the order of the ties (findings (u): seed 20261229
+# index 47 gave -1.7e4 for 2.996). `noise_gain` estimates that amplification for a case.
+# NOISE_GAIN_MIN: in 1,027 cases with ties (seeds 101 to 106) the smallest gain with a measured spread
+# above 1e-9 over 100 orders of the ties was 2.8e-10, and the spread of the cases between 1e-11 and
+# 2.8e-10 was at most 4 times the gain; the 116 order-dependent cases with a gain below 1e-11 and
+# n <= 40 are order-dependent in 50-digit arithmetic too (findings (s)), so none of them is noise.
+NOISE_GAIN_MIN = 1e-11
+# Random orders of the ties tried by the order check, in addition to the stable and the reversed one.
+# How many orders expose the noise varies from case to case: the share of random orders with a
+# spread above 1e-9 was 0.03 to 0.99 in the 32 cases above NOISE_GAIN_MIN where it appeared at all.
+# The reversed order and 2 random ones missed a share of 0.28 (index 47) with probability 0.37; 300
+# random orders miss a share of 0.03 with probability 1e-4.
+N_ORDERS = 2
+N_ORDERS_NOISY = 300
+
+
+def noise_gain(y, x, frac, it, delta, xvals):
+    """Largest amplification of one ulp of `swx` over all local fits of `lowess(y, x, ...)`.
+
+    `x` is sorted, `xvals` (sorted, finite) is None unless given. Replays every pass of the Cython
+    `_lowess` with its own `update_neighborhood` and `update_indices`; for each local fit it computes
+    |xval - swx| * eps * max|x_j| / max(sq, 1e-12) over the points with positive weight, the factor
+    by which a rounding error of `swx` changes the projection weights relative to `w_j`.
+    """
+    y = np.ascontiguousarray(y, float)
+    x = np.ascontiguousarray(x, float)
+    n = len(x)
+    k = max(2, min(int(frac * n + 1e-10), n))
+    eps = np.finfo(float).eps
+    ones = np.ones(n)
+    given = xvals is not None
+    if given and len(xvals) == 0:
+        return 0.0  # no local fit
+    worst = 0.0
+
+    def one_pass(xv, rw):
+        nonlocal worst
+        out_n = len(xv)
+        scratch = np.zeros(out_n)
+        i, last, left, right = 0, -1, 0, k
+        while True:
+            xval = xv[i]
+            left, right, radius = _sl.update_neighborhood(x, xval, n, left, right)
+            xj = x[left:right]
+            w = np.abs(xj - xval) / radius
+            w = 1.0 - w * w * w
+            w = w * w * w * rw[left:right]
+            if np.count_nonzero(w > 1e-12) >= 2:
+                w = w / np.sum(w)
+                swx = float(np.dot(w, xj))
+                sq = float(np.dot(w, (xj - swx) ** 2))
+                gain = abs(xval - swx) * eps * np.max(np.abs(xj[w > 0])) / max(sq, 1e-12)
+                if not gain <= worst:  # also true for NaN
+                    worst = gain
+            i, last = _sl.update_indices(xv, scratch, delta, i, out_n, last)
+            if last >= out_n - 1:
+                break
+
+    rw = ones
+    for p in range(it if given else it + 1):
+        one_pass(x, rw)
+        rw = _sl.lowess(y, x, x, ones, frac=frac, it=p, delta=delta, given_xvals=False)[1]
+    if given:
+        one_pass(np.ascontiguousarray(xvals, float), rw)
+    return worst
+
+
 def order_dependent(rng, y, x, kw, xvals):
     """Whether the statsmodels result depends on the order of equal `x`.
 
     numpy's argsort is not stable and its order of ties depends on the CPU; the Rust port uses
     the stable order. The result changes with the order only where a group of ties with different
-    y straddles a window edge. Compared: the stable order, the reverse one and two random
-    orders within the groups (all through `is_sorted=True`, which does not sort).
+    y straddles a window edge (findings (s)), or where a local fit has a weighted variance of x
+    that is rounding noise (findings (u)). Compared: the stable order, the reverse one and random
+    orders within the groups (all through `is_sorted=True`, which does not sort); N_ORDERS_NOISY
+    random orders instead of N_ORDERS when `noise_gain` of the stable order is above NOISE_GAIN_MIN.
     """
     n = len(x)
     if n < 2 or len(np.unique(x)) == n:
@@ -66,19 +140,23 @@ def order_dependent(rng, y, x, kw, xvals):
         xv = np.sort(np.asarray(xvals, float)[np.isfinite(xvals)])
         keep["xvals"] = xv
         keep["is_sorted"] = True
-    orders = [np.lexsort((np.arange(n), x)), np.lexsort((-np.arange(n), x)),
-              np.lexsort((rng.random(n), x)), np.lexsort((rng.random(n), x))]
-    outs = []
+    stable = np.lexsort((np.arange(n), x))
+    with np.errstate(all="ignore"):
+        gain = noise_gain(y[stable], x[stable], keep["frac"], keep["it"], keep["delta"], keep.get("xvals"))
+    n_random = N_ORDERS_NOISY if not gain <= NOISE_GAIN_MIN else N_ORDERS
+    orders = [stable, np.lexsort((-np.arange(n), x))]
+    orders += [np.lexsort((rng.random(n), x)) for _ in range(n_random)]
+    ref = None
     for o in orders:
         res = lowess(y[o], x[o], **({"is_sorted": True} | keep))
-        outs.append(res if xvals is not None else res[:, 1])
-    ref = np.asarray(outs[0], float)
-    for other in outs[1:]:
-        other = np.asarray(other, float)
-        if not np.array_equal(np.isnan(ref), np.isnan(other)):
+        cur = np.asarray(res if xvals is not None else res[:, 1], float)
+        if ref is None:
+            ref = cur
+            continue
+        if not np.array_equal(np.isnan(ref), np.isnan(cur)):
             return True
         m = ~np.isnan(ref)
-        if not np.allclose(ref[m], other[m], rtol=1e-9, atol=1e-9 * (np.abs(ref[m]).max() if m.any() else 1.0)):
+        if not np.allclose(ref[m], cur[m], rtol=1e-9, atol=1e-9 * (np.abs(ref[m]).max() if m.any() else 1.0)):
             return True
     return False
 
@@ -201,7 +279,7 @@ def build_lowess(rng, index):
         dep = run_sm(lambda: {"d": np.asarray(float(order_dependent(rng, yin, xin, sm_kw, xvals)))})[0]
         if dep is not None and float(dep["d"]) == 1.0:
             meta["gray"] = True
-            meta["gray_reason"] = "depends on the order of equal exog (numpy's argsort is not stable)"
+            meta["gray_reason"] = "depends on the order of equal exog (numpy's argsort is not stable; findings (s), (u))"
     return {"kind": f"lowess-{ykind}", "input": inp, "expected": expected, "sm_error": err,
             "meta": meta, "divergence": "; ".join(divergence) or None}
 
