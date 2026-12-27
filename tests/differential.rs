@@ -54,7 +54,10 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// 8.4e-7; the seventh and eighth glm lines are fitted values that are rounding noise, (p), with
 /// the measurement `meta.fv_ref_spread`; the ninth, from a local run, (q): statsmodels' Tweedie
 /// log-likelihood is off by 1.7e-5 because of `scipy.special.wright_bessel`, with the
-/// measurement `meta.wright_bessel_llf_error`; `meta.source` says which is which). Runs on
+/// measurement `meta.wright_bessel_llf_error`; the Breusch-Pagan line is the CI runner's input of
+/// seed 20261227 index 285, (t): an auxiliary R-squared of 2.1e-10, where `lm` and `fvalue` of both
+/// libraries are off by 1e-6 because `ess` is the cancellation of `tss - ssr`; `meta.source`
+/// says which is which). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]
@@ -65,6 +68,7 @@ fn differential_regressions() {
     for (model, cases) in [
         ("arima", "2"),
         ("glm", "9"),
+        ("het_breuschpagan", "1"),
         ("het_white", "2"),
         ("sarimax", "2"),
     ] {

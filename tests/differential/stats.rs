@@ -10,7 +10,7 @@ use ferrometrics::stats::anova::{
 };
 use ferrometrics::stats::contrast::{Constraint, ConstraintKey, linear_constraint};
 use ferrometrics::stats::diagnostic::{
-    ResetPower, ResetTestType, het_arch, het_breuschpagan, het_white, linear_reset,
+    HetTestResult, ResetPower, ResetTestType, het_arch, het_breuschpagan, het_white, linear_reset,
 };
 use ferrometrics::stats::multitest::{MultiTestMethod, multipletests_with_maxiter};
 use ferrometrics::stats::outliers_influence::variance_inflation_factor;
@@ -170,27 +170,120 @@ fn ztest_h(c: &Case) -> Result<Out, Error> {
 /// A case without `ref_spread` (the measurement failed) is compared as strictly as before.
 const REF_SPREAD_FACTOR: f64 = 10.0;
 
-fn het(c: &Case, white: bool) -> Result<Out, Error> {
-    let (e, x) = (c.dvec("resid"), c.matrix("exog"));
+/// The three tests that regress the squared residuals (or the squares of a series) on an
+/// auxiliary design and report `lm` and `fvalue` of that regression.
+#[derive(Clone, Copy, PartialEq)]
+enum Het {
+    BreuschPagan,
+    White,
+    Arch,
+}
+
+/// Factors between `eps * tss / ess` and the tolerance of the Breusch-Pagan and ARCH tests: both
+/// libraries compute the explained sum of squares of the auxiliary regression as the difference
+/// `centered_tss - ssr` (or `lm = nobs * (1 - ssr / tss)`) of two numbers that agree in all but
+/// the digits of `ess`, so `lm` and `fvalue` carry a relative error of about
+/// `eps * tss / ess = eps / R^2` that the condition number of the design does not predict
+/// (seed 20261227, index 285: R^2 2.1e-10, 1.1e-6 off the truth on one side and 0.9e-6 on the
+/// other; findings/README.md (t)).
+///
+/// Measured against a 50-digit reference (`tools/differential/het_ess_ref.py`) over 9,800
+/// Breusch-Pagan, 6,100 ARCH and 240 White cases of the generator plus cases made to have a tiny
+/// R^2 (`tools/differential/het_ess_stress.py`), in units of `eps * tss / ess`. Where the
+/// cancellation matters (R^2 below 2e-7 and a condition number small enough for an old tolerance
+/// of at most 1e-5), the largest error of ferrometrics was 7.7 for Breusch-Pagan (261 cases,
+/// 99th percentile 3.6; statsmodels at most 3.4) and 12.6 for ARCH (873 cases, 99th percentile
+/// 8.8; statsmodels at most 3.5). The factors are ten times that, rounded. A real error in these
+/// statistics is many orders of magnitude above the floors they give; the floor passes 5% only
+/// for an R^2 below 3.6e-13 (Breusch-Pagan) or 5.8e-13 (ARCH), where the field is skipped as for any
+/// tolerance above `MAX_TOL`. White's test has no floor: no error beyond its old tolerance was
+/// found.
+const BP_ESS_FACTOR: f64 = 80.0;
+const ARCH_ESS_FACTOR: f64 = 130.0;
+
+/// R-squared of the auxiliary regression of Breusch-Pagan from ferrometrics' `lm`: `lm / nobs` of
+/// the robust test, `ess / tss = 2 lm / tss` of the classic one with `tss` the centered sum of
+/// squares of the squared residuals divided by their mean.
+fn bp_r2(c: &Case, lm: f64) -> f64 {
+    let e = c.vec("resid");
+    let n = e.len() as f64;
+    if c.bool("robust") {
+        return lm / n;
+    }
+    let y: Vec<f64> = e.iter().map(|r| r * r).collect();
+    let mean = y.iter().sum::<f64>() / n;
+    let y: Vec<f64> = y.iter().map(|v| v / mean).collect();
+    let ymean = y.iter().sum::<f64>() / n;
+    let tss: f64 = y.iter().map(|v| (v - ymean).powi(2)).sum();
+    2.0 * lm / tss
+}
+
+/// R-squared of the auxiliary regression of ARCH from ferrometrics' `fvalue` (`lm` also has
+/// `ddof` in it): `F = R^2 / (1 - R^2) * df_resid / df_model`.
+fn arch_r2(c: &Case, fvalue: f64) -> f64 {
+    let n = c.vec("resid").len();
+    let maxlag = c.opt_usize("nlags").unwrap_or_else(|| (n / 5).min(10));
+    let dfr = n as f64 - 2.0 * maxlag as f64 - 1.0;
+    let r = fvalue * maxlag as f64 / dfr;
+    if dfr > 0.0 && r.is_finite() {
+        r / (1.0 + r)
+    } else {
+        f64::NAN
+    }
+}
+
+/// The old tolerance (condition numbers, `ref_spread`, not clamped) and the floor of the
+/// cancellation of `ess` (`0` for White's test, where the measurement found no error beyond the
+/// old tolerance; infinite when the R-squared is not positive).
+fn het_tols(c: &Case, kind: Het, r: &HetTestResult) -> (f64, f64) {
     let cond = c.meta_f64("cond").unwrap_or(1.0);
-    // The auxiliary regression of White's test has the squares and cross products of the columns:
-    // its condition number is about cond^2.
-    let tol = if white {
-        // statsmodels solves that regression with `pinv` and loses digits the condition number
-        // does not predict (about 1e-6 at cond 128 against the 1e-15 * cond^4 above, and a
-        // different amount on another machine: seed 20261222, index 47). The generator measures
-        // how far its own answer moves under a reordering of the same input (`ref_spread`); the
-        // comparison is no tighter than ten times that, see findings/README.md (g).
-        cond2_tol(cond * cond).max(REF_SPREAD_FACTOR * c.meta_f64("ref_spread").unwrap_or(0.0))
-    } else {
-        cond2_tol(cond)
+    let floor = |factor: f64, r2: f64| {
+        if r2 > 0.0 {
+            factor * f64::EPSILON / r2
+        } else {
+            f64::INFINITY
+        }
     };
-    let tol = clamp_tol(tol);
-    let r = if white {
-        het_white(&e, &x)?
-    } else {
-        het_breuschpagan(&e, &x, c.bool("robust"))?
-    };
+    match kind {
+        // The auxiliary regression of White's test has the squares and cross products of the
+        // columns: its condition number is about cond^2. statsmodels solves that regression with
+        // `pinv` and loses digits the condition number does not predict (about 1e-6 at cond 128
+        // against the 1e-15 * cond^4 above, and a different amount on another machine: seed
+        // 20261222, index 47). The generator measures how far its own answer moves under a
+        // reordering of the same input (`ref_spread`); the comparison is no tighter than ten
+        // times that, see findings/README.md (g).
+        Het::White => (
+            cond2_tol(cond * cond).max(REF_SPREAD_FACTOR * c.meta_f64("ref_spread").unwrap_or(0.0)),
+            0.0,
+        ),
+        Het::BreuschPagan => (cond2_tol(cond), floor(BP_ESS_FACTOR, bp_r2(c, r.lm))),
+        // The auxiliary regression of the squares on their lags, an OLS fit like Breusch-Pagan's.
+        Het::Arch => (
+            cond2_tol(cond),
+            floor(ARCH_ESS_FACTOR, arch_r2(c, r.fvalue)),
+        ),
+    }
+}
+
+fn het_run(c: &Case, kind: Het) -> Result<HetTestResult, Error> {
+    match kind {
+        Het::White => het_white(&c.dvec("resid"), &c.matrix("exog")),
+        Het::BreuschPagan => {
+            het_breuschpagan(&c.dvec("resid"), &c.matrix("exog"), c.bool("robust"))
+        }
+        Het::Arch => het_arch(&c.dvec("resid"), c.opt_usize("nlags"), c.usize("ddof")),
+    }
+}
+
+fn het(c: &Case, kind: Het) -> Result<Out, Error> {
+    let r = het_run(c, kind)?;
+    let (old, floor) = het_tols(c, kind, &r);
+    // The p-values follow from the statistics: the relative change of a tail probability for a
+    // relative change `rho` of the statistic x is `rho * x * pdf(x) / sf(x)`, at most `rho (1 + x)
+    // / 2` for the chi-squared tail (checked for 1 to 55 degrees of freedom), and for the F tail
+    // `x * pdf / sf` is at most 0.007 (1 + x) wherever a floor above the old tolerance applies
+    // (x = F below 3e-4: R^2 below 2e-7), so `tol * (1 + x)` of the statistic covers them.
+    let tol = clamp_tol(old.max(floor));
     let mut o = Out::new();
     o.scalar("lm", r.lm, tol)
         .push_abs(
@@ -207,37 +300,49 @@ fn het(c: &Case, white: bool) -> Result<Out, Error> {
             1e-300,
         );
     Ok(o)
+}
+
+/// Measurement probe for findings/README.md (t): writes `index lm fvalue old_tol floor` of
+/// ferrometrics for every case of `$FERROMETRICS_DIFF_DIR/<model>.jsonl`
+/// (`$FERROMETRICS_PROBE_MODEL`, one of `het_breuschpagan`, `het_white`, `het_arch`) to
+/// `$FERROMETRICS_PROBE_OUT`, `lm` and `fvalue` as shortest round-trip decimals, for
+/// `tools/differential/het_ess_ref.py` to compare with its mpmath reference, and the tolerances
+/// the harness uses (the old one and the floor of the cancellation, before `clamp_tol`), to count
+/// the cases that the floor loosens. Run with
+/// `cargo test --release --test differential het_ess_probe -- --ignored`.
+#[test]
+#[ignore = "measurement probe, needs FERROMETRICS_DIFF_DIR, FERROMETRICS_PROBE_MODEL and FERROMETRICS_PROBE_OUT"]
+fn het_ess_probe() {
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
+    let model = var("FERROMETRICS_PROBE_MODEL");
+    let kind = match model.as_str() {
+        "het_breuschpagan" => Het::BreuschPagan,
+        "het_white" => Het::White,
+        "het_arch" => Het::Arch,
+        m => panic!("unknown model {m}"),
+    };
+    let path = std::path::Path::new(&var("FERROMETRICS_DIFF_DIR")).join(format!("{model}.jsonl"));
+    let mut out = String::new();
+    for c in super::common::load_cases(&path) {
+        if let Ok(r) = het_run(&c, kind) {
+            let (old, floor) = het_tols(&c, kind, &r);
+            out.push_str(&format!(
+                "{} {:e} {:e} {old:e} {floor:e}\n",
+                c.index, r.lm, r.fvalue
+            ));
+        }
+    }
+    std::fs::write(var("FERROMETRICS_PROBE_OUT"), out).expect("write probe output");
 }
 
 fn bp(c: &Case) -> Result<Out, Error> {
-    het(c, false)
+    het(c, Het::BreuschPagan)
 }
 fn white(c: &Case) -> Result<Out, Error> {
-    het(c, true)
+    het(c, Het::White)
 }
-
 fn arch(c: &Case) -> Result<Out, Error> {
-    let e = c.dvec("resid");
-    let cond = c.meta_f64("cond").unwrap_or(1.0);
-    // The auxiliary regression of the squares on their lags, an OLS fit like Breusch-Pagan's.
-    let tol = clamp_tol(cond2_tol(cond));
-    let r = het_arch(&e, c.opt_usize("nlags"), c.usize("ddof"))?;
-    let mut o = Out::new();
-    o.scalar("lm", r.lm, tol)
-        .push_abs(
-            "lm_pvalue",
-            [r.lm_pvalue],
-            clamp_tol(tol * (1.0 + r.lm)),
-            1e-300,
-        )
-        .scalar("fvalue", r.fvalue, tol)
-        .push_abs(
-            "f_pvalue",
-            [r.f_pvalue],
-            clamp_tol(tol * (1.0 + r.fvalue)),
-            1e-300,
-        );
-    Ok(o)
+    het(c, Het::Arch)
 }
 
 fn reset(c: &Case) -> Result<Out, Error> {

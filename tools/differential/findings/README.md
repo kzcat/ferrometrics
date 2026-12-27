@@ -1129,6 +1129,82 @@ at 1e-9. The gray cases are printed but do not fail: statsmodels' own number is 
 there. The cases without a dependence are compared strictly, ties included. Local runs of seeds
 1 and 2 (400 cases): 0 failures, 6 and 9 gray mismatches.
 
+## (t) `het_breuschpagan` and `het_arch`: `lm` and `fvalue` are the cancellation of `tss - ssr` at a tiny R-squared
+
+[Issue #130](https://github.com/kzcat/ferrometrics/issues/130), nightly seed 20261227, `het_breuschpagan`
+index 285 (classic, n = 84, design `[100, dummy]`, `cond` 235). The auxiliary regression of the
+squared residuals (divided by their mean) explains 2.8e-8 of a centered `tss` of 135: R-squared
+2.1e-10. Both libraries compute `ess` as `centered_tss - ssr` (statsmodels' `RegressionResults.ess`;
+ferrometrics ports it; the robust test has `lm = nobs * (1 - ssr / tss)`), so `lm = ess / 2` and
+`fvalue` carry a relative error of about `eps * tss / ess = eps / R^2` = 1.07e-6, whatever the
+condition number of the design. Against a 50-digit mpmath solution ferrometrics is 1.13e-6 above
+(1.06 times that unit), statsmodels 8.9e-7 below (0.84 times); they differ by 2.02e-6 and the
+harness compared at 1e-7. Not a ferrometrics bug and no library change: the formula is
+statsmodels'. The CI input is `tests/differential/regressions/het_breuschpagan.jsonl`; it fails
+with the floor at 0 and passes with it.
+
+Measurement (`tools/differential/het_ess_ref.py`, mpmath at 60 digits: the pinv fit of the very
+doubles both libraries see, `ess` as the sum of squares of the fitted values about their mean, so
+without cancellation; ferrometrics' values from the ignored test `het_ess_probe` in
+`tests/differential/stats.rs`, statsmodels' from the case's `expected`). The unit is `eps * tss / ess`
+with `ess` of the reference. The relevant cases are those where the cancellation is not hidden by
+the error the design condition allows: unit above 1e-9 (R-squared below 2e-7) and an old tolerance
+(`cond2_tol(cond)`) of at most 1e-5 ("regime" below).
+
+* The generator rarely draws such a case: 5 seeds of 2,000 `het_breuschpagan` cases (10,000; 8,941
+  non-gray with a finite statsmodels result and a reference that kept its digits) have 6 cases with
+  unit above 1e-9, one above 1e-7 (index 759 of seed 1301, unit 1.55e-7, ferrometrics 2.84 units off,
+  4.4e-7 against the old 1e-7: it fails the old harness too). One such failure in 10,000 cases is
+  about one night in 25 for 400 cases per model. `het_arch` has none (5 seeds, 4,979 comparable cases,
+  largest unit 9.4e-10), `het_white` none (913 comparable cases of seeds 1311-1313 give R-squared
+  above 5e-4; unit at most 1.8e-12).
+* So `tools/differential/het_ess_stress.py` makes cases with a tiny R-squared on the real statsmodels:
+  for Breusch-Pagan and White the explained part of `resid ** 2` (its fit on the auxiliary design)
+  is multiplied by `t` between 1e-5 and 1e-1 (R-squared falls by `t ** 2`; design and conditioning are
+  those of the drawn case); for ARCH normal series with one lag whose R-squared is below 3e-7
+  (rejection sampling). 853 Breusch-Pagan (of 1,601 written; the rest have a rank-deficient design
+  for which statsmodels gives NaN), 242 White and 1,164 ARCH comparable cases, units up to 0.2, 1e-4
+  and 6.5e-3.
+* Error in units, ferrometrics and statsmodels, `lm` and `fvalue` taken together:
+
+  | test | cases in the regime | ferrometrics max / p99 | statsmodels max / p99 | error beyond the old tolerance |
+  |---|---|---|---|---|
+  | Breusch-Pagan, generator + stress | 261 | 7.7 / 3.6 | 3.4 / 2.7 | ferrometrics 80 `lm` values, at most 3.9 units |
+  | ARCH, stress | 873 | 12.6 / 8.8 | 3.5 / 2.5 | ferrometrics 116 `lm` values, at most 10.5 units |
+  | White, stress | 43 | 7.4 / 5.9 | 7.4 / 5.3 | none |
+
+  (The 7.7 is index 933 of seed 1303, unit 2.5e-9, error 1.9e-8, below the old tolerance. The
+  nightly case is 1.06 and 0.84.) ferrometrics is further off than statsmodels in the ARCH stress
+  cases (median 2.1 against 0.5 units); the cause was not investigated, both are within the same
+  order of the unit.
+* Factors: ten times the largest observed, rounded: `BP_ESS_FACTOR` 80, `ARCH_ESS_FACTOR` 130
+  (`tests/differential/stats.rs`). White's test gets none: no error beyond its old tolerance
+  (`cond2_tol(cond^2)` and ten times `ref_spread`, (g)) in 242 stress cases and 913 generator cases.
+* Rule: `lm`, `fvalue` and both p-values of Breusch-Pagan and ARCH are compared no tighter than
+  `factor * eps * tss / ess`, with `tss / ess = 1 / R^2` taken from ferrometrics' result: Breusch-Pagan
+  `lm / nobs` (robust) or `2 lm / tss` with `tss` of the normalized squares (classic), ARCH from
+  `fvalue` (`F = R^2 / (1 - R^2) * df_resid / df_model`; `lm` has `ddof` in it). A result with
+  R-squared not above 0 has an infinite floor, the field is only compared as NaN/inf, as for every
+  tolerance above 5% (`MAX_TOL`); the floor passes 5% for R-squared below 3.6e-13 (Breusch-Pagan)
+  or 5.8e-13 (ARCH).
+* The p-values keep their formulas `tol * (1 + lm)` and `tol * (1 + fvalue)`. A relative error `rho`
+  of the statistic changes a tail probability by `rho * x * pdf(x) / sf(x)` (relative). For the
+  chi-squared tail `x * pdf / sf` is at most `(1 + x) / 2` for 1 to 55 degrees of freedom (scipy,
+  x from 1e-12 to 1e4). For the F tail it is not bounded by `1 + x` for many degrees of freedom
+  (up to 17 times at 55 and 1,500, x near 6), but a floor above the old tolerance exists only
+  where R-squared is below 2e-7, i.e. `F` below 3e-4 for the degrees of freedom of the draws, and
+  there the largest ratio to `1 + x` over 1 to 59 numerator and 1 to 20,000 denominator degrees of
+  freedom is 0.007.
+* One White stress case (seed 7, index 217: n = 4, `cond` 2.2e7, `ref_spread` 1.6) makes ferrometrics
+  return its documented error for an auxiliary statistic that is negative rounding noise where
+  statsmodels returns a number. It comes from the stress construction, not from the generator, and
+  is not changed here.
+* Cases the floor loosens (a floor above the old tolerance), by seed, 400 cases per model, regenerated
+  locally from the same seeds as the CI runs: Breusch-Pagan 1 of 360 comparable cases for 20261227
+  (index 285, the case of this finding), 0 for 20261228, 20261229 and 20261230; ARCH and White 0.
+  In the 10,000 generator cases of seeds 1301-1305: 4 (Breusch-Pagan, one of them failing before) and
+  0 (ARCH).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
