@@ -75,3 +75,26 @@ fn robust_f_test_on_a_rank_deficient_design_hac() {
         },
     );
 }
+
+fn high_leverage(name: &str, cov: CovType) {
+    let f = load(name);
+    // 1 - h of about 2e-4 on a design of condition about 1e2: far above the rounding error of h
+    // (about 1e-14), so HC2 and HC3 keep dividing by it.
+    assert!(f["one_minus_h"].as_f64().unwrap() > 1e-4);
+    let res = Ols::new(vector(&f, "y"), matrix(&f, "x"))
+        .unwrap()
+        .fit_cov(cov)
+        .unwrap();
+    check_fields(&res, &f, TOL);
+    check_vec("bse", &res.bse, &floats(&f["bse"]), TOL);
+}
+
+#[test]
+fn hc2_keeps_a_leverage_that_is_far_from_1_in_rounding() {
+    high_leverage("diff_ols_hc2_high_leverage", CovType::Hc2);
+}
+
+#[test]
+fn hc3_keeps_a_leverage_that_is_far_from_1_in_rounding() {
+    high_leverage("diff_ols_hc3_high_leverage", CovType::Hc3);
+}

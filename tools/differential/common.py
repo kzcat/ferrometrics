@@ -266,6 +266,20 @@ def design_info(Xw):
     return {"rank": rank_pinv, "cond": cond, "gray": gray, "rank_cut": float(cut)}
 
 
+def leverage_one(hmax, cond):
+    """True when the largest leverage of a design is 1 within rounding.
+
+    ferrometrics divides by `1 - h` in HC2/HC3 and treats `1 - h <= 2 * eps * cond` as 0
+    (LEVERAGE_ROUNDING in src/regression/linear_model.rs); statsmodels' own `h` carries the
+    same error, about eps * cond (findings (w)). The cut-off here is twice that, so that a
+    leverage the two QR/SVD computations place on different sides of it is still gray, and is
+    never below the 1e-6 the harness used before.
+    """
+    eps = float(np.finfo(float).eps)
+    cut = max(1e-6, 4.0 * eps * min(float(cond), 1e300))
+    return bool(hmax > 1.0 - cut)
+
+
 # ---------------------------------------------------------------- driver helpers
 def finite_or_none(x):
     return x if x is not None and np.all(np.isfinite(np.asarray(x, float))) else None

@@ -10,6 +10,10 @@
 * diff_ols_hc3_rankdef / diff_ols_hac_rankdef: robust F test on a rank-deficient design. The
   covariance of the slopes is singular; inverting it gave F = 1e16 or NaN, statsmodels uses
   pinv and the rank as the number of restrictions.
+* diff_ols_hc2_high_leverage / diff_ols_hc3_high_leverage: one row of a well-conditioned design
+  with `1 - h` of about 2e-4, far above the rounding error of `h` (about 1e-14 there), so HC2 and
+  HC3 divide by it as usual. They guard the rule that treats a leverage as 1 only within its
+  rounding error (`LEVERAGE_ROUNDING` in src/regression/linear_model.rs).
 """
 import sys
 from pathlib import Path
@@ -74,3 +78,14 @@ def _cases():
     yield robust_case("diff_ols_hc3_rankdef", sm.OLS(y, X), y, X, "HC3", extra={"model": "ols"})
     yield robust_case("diff_ols_hac_rankdef", sm.OLS(y, X), y, X, "HAC", extra={"model": "ols"},
                       cov_kwds={"maxlags": 3, "use_correction": True})
+
+    rng = np.random.default_rng(20261228)
+    n = 30
+    X = np.column_stack([np.ones(n), rng.normal(size=n), rng.normal(size=n)])
+    X[0, 1:] *= 150.0
+    y = X @ np.array([1.0, 0.3, -0.2]) + rng.normal(size=n)
+    h = np.sum(np.linalg.qr(X)[0] ** 2, axis=1)
+    assert 1e-4 < 1.0 - h[0] < 1e-3, 1.0 - h[0]
+    for cov in ("HC2", "HC3"):
+        yield robust_case(f"diff_ols_{cov.lower()}_high_leverage", sm.OLS(y, X), y, X, cov,
+                          extra={"model": "ols", "one_minus_h": float(1.0 - h[0])})

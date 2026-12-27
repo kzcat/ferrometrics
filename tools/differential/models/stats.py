@@ -13,7 +13,8 @@ from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 import binom_roots
-from common import Skip, collect_fields, design_info, draw_column, draw_n, log_uniform_int, make_design, run_sm
+from common import (Skip, collect_fields, design_info, draw_column, draw_n, leverage_one, log_uniform_int,
+                    make_design, run_sm)
 from models.formula import frame_json
 from models.regression import draw_p
 
@@ -332,7 +333,7 @@ def build_linear_reset(rng, index):
                 keep = np.abs(np.diag(R)) > 1e-12 * np.abs(R).max()
                 h = np.sum(Q[:, keep] ** 2, axis=1)
                 meta["max_leverage"] = float(h.max())
-                if h.max() > 1 - 1e-6:
+                if leverage_one(h.max(), info["cond"]):
                     meta["gray"] = True
                     meta["leverage1"] = True
             if aug.shape[1] > n:
@@ -425,7 +426,7 @@ def build_anova(rng, index):
         keep = np.abs(np.diag(R)) > 1e-12 * np.abs(R).max()
         h = np.sum(Q[:, keep] ** 2, axis=1)
         meta["max_leverage"] = float(h.max())
-        if h.max() > 1 - 1e-6:
+        if leverage_one(h.max(), info["cond"]):
             meta["gray"] = True  # leverage 1: rounding-noise residual, HC2/HC3 infinite in theory
             meta["leverage1"] = True
     if n - X.shape[1] <= 2 and (robust or typ != 1):
