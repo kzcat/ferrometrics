@@ -41,6 +41,7 @@ the other models take milliseconds. The Rust side takes seconds.
 | `tools/differential/models/<area>.py` | generators: `MODELS = {name: builder(rng, index)}` |
 | `tools/differential/mpref.py` | 60-digit mpmath reference for linear regressions (triage only) |
 | `tools/differential/tweedie_llf_ref.py` | 50-digit mpmath check of statsmodels' Tweedie log-likelihood series and of `meta.wright_bessel_llf_error` (triage only) |
+| `tools/differential/het_ess_ref.py`, `het_ess_stress.py` | 60-digit reference of `lm` and `fvalue` of the Breusch-Pagan, White and ARCH tests and cases with a tiny auxiliary R-squared, for the factors of findings (t) (measurement only) |
 | `tools/differential/kalman_mpref.py` | 100-digit Kalman filter of SARIMAX without trend, exactly initialized (triage and test reference) |
 | `tools/differential/findings/` | triage log of what the harness found |
 | `tests/differential.rs`, `tests/differential/<area>.rs` | Rust side: one handler per model |
@@ -72,6 +73,8 @@ in `tests/differential/common.rs` (`cond_tol`, `cond2_tol`), each with the measu
 justifies it; a tolerance above 5% is not applied: the field is skipped and the case counted as
 "field skipped" in the summary. Iterative estimators (IRLS, Newton, MLE) say why they are looser
 next to their constants. Never loosen one without a cause.
+The Breusch-Pagan and ARCH tests compare `lm`, `fvalue` and their p-values no tighter than a measured
+multiple of `eps * tss / ess` (the cancellation in `ess = tss - ssr` at a tiny auxiliary R-squared, findings (t)).
 
 ## Adding a model
 
