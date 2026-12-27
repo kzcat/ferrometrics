@@ -1268,6 +1268,133 @@ the generator did not measure for this case.
   `tests/differential/regressions/sarimax.jsonl` keeps the CI line of index 89 with the new
   measurements (`skip_end_to_end`, `source`); with main's meta it fails (9 mismatches).
 
+## (v) `lowess`: a local fit whose weighted variance of `exog` is rounding noise (issue #131)
+
+Seed 20261229, lowess index 47 (n 137, `exog` integers times 1613.92 with ties, `endog` step
+functions, `frac` 0.092, `it` 3, `xvals` given): `fitted[29]` was 2.996112730897993 in ferrometrics and
+-1.7178521126395874e4 in statsmodels. The Rust port is not wrong here; statsmodels' number is rounding
+noise that depends on the order numpy's `argsort` gives the ties, and the tie-order check of (s) missed
+the case. Measured in the pinned environment:
+
+* The window of the fit at `xvals[29]` = 41136.18 is the points 103 to 114 of the sorted data: 8 tied
+  points at x = 40348.02 and 4 tied points at 41961.94. The 4 are exactly at the radius (825.76), so
+  their tricube weight is 0, and the 8 positive weights belong to one value of x. The weighted
+  variance of x is 0 in exact arithmetic and `calculate_y_fit` clamps it to `1e-12`; `swx`, the
+  weighted mean of x, is then x or one unit in the last place (7.3e-12) away from it, and the
+  projection weights `p_j = w_j * (1 + (xval - swx) * (x_j - swx) / 1e-12)` multiply that unit by
+  `(xval - swx) / 1e-12` = 788 / 1e-12: a fit of about 3 becomes 3 * (1 -/+ 5.7e3 * k), the
+  values -1.7178e4, +1.7184e4, -3.436e4, +3.437e4 seen below. The robustness weights of the tied
+  points differ with the order of the ties (their `y_fit` changes in the last digits), and with
+  them the rounding of `swx`.
+* Exact arithmetic: a 50-digit port of the Cython routine (same steps, `mpmath` at 50 digits; all
+  passes, the neighborhood, the clamp and the `1e-12` counts included; the new
+  `tools/differential/lowess_mpref.py <dir>/lowess.jsonl 1`) gives 2.996112730897993 at index 29, the Rust
+  value to all 16 digits, and the same for the stable order statsmodels run through
+  `is_sorted=True`. Over all 37 `xvals` the stable-order statsmodels values agree with the exact
+  ones to 7.2e-12 relative or better (median 7e-14); the values of numpy's own order do so at
+  2.2e-11 relative at the worst, except index 29.
+* The Rust port follows the arithmetic step by step (a pairwise `np_sum`, the same loops): for the
+  same order of the data it gives the same number, noise included. Checked: index 47 with the data
+  in numpy's own order and `is_sorted=True` (statsmodels -1.7178521126395874e4 at index 29) passes
+  the harness, so Rust reproduces the -1.7e4 within 1e-7. The only difference between the two is
+  the order of the ties, which is the case of (s).
+* Of 300 random orders of the ties (`is_sorted=True`, same data), 85 gave a fit of index 29 above
+  1e4 in absolute value (a share of 0.28); the numpy `argsort` order is one of them. The check of
+  (s) compared the stable order, the reversed one and 2 random orders, which all miss a share
+  of 0.28 with probability 0.72^3 = 0.37: the case was missed by chance, not by its construction.
+
+Why not a rule on the input alone: the noise is only present where `swx` rounds away from x, so
+it comes and goes with the order of the ties. Other weights do not show it: a window whose tied
+weights are equal powers of two (0.125 each) has an exact `swx`. The generator therefore measures
+it, as for (s), and makes the measurement more reliable where it is needed:
+
+* `noise_gain` (`tools/differential/models/nonparametric.py`) replays every pass of the Cython
+  `_lowess` (its own `update_neighborhood` and `update_indices`, the weights as in
+  `calculate_weights`) and returns the largest `|xval - swx| * eps * max|x_j| / max(sq, 1e-12)` of
+  the local fits of the case: the factor by which one unit in the last place of `swx` changes the
+  projection weights. Index 47 has 7.1e3.
+* `order_dependent` compares the stable order, the reversed one and `N_ORDERS` = 2 random orders as
+  before, and `N_ORDERS_NOISY` = 300 random orders when the gain of the stable order is above
+  `NOISE_GAIN_MIN` = 1e-11. Cases without ties or with `is_sorted=True` are not affected (the order is
+  fixed, and the Rust arithmetic is the same).
+
+Measurement behind the two constants (seeds 101 to 106, 1,000 lowess cases each; 1,027 cases with
+ties, `is_sorted=False` and a statsmodels result; for each, 100 orders of the ties through
+`is_sorted=True`, the stable order as the reference, a spread above 1e-9 of the largest |fit|
+counted):
+
+* 61 cases have a gain above 1e-11; in 32 of them some order gives a spread above 1e-9. The
+  share of random orders that do is 0.03 to 0.99 (index 47: 0.28). The smallest gain with a spread
+  above 1e-9 is 2.8e-10 (share 0.96, spread 6.8e-3); between 1e-11 and 2.8e-10 the spread is
+  at most 4 times the gain (6e-12 to 2e-10), which does not reach the check's 1e-9. Above 2.8e-10 the
+  spread is not a function of the gain: a noisy fit changes the robustness weights of the next
+  pass, which are not continuous in the residuals: spreads of 0.2 to 6 occur at gains of 1.9e-4 and
+  3.5e-4, 7e-3 at 4.3e-4, and gains up to 1.5e6 occur with no spread at all, where `swx` stays
+  exact. The gain is therefore used only to decide how many orders to try.
+* 966 cases have a gain of at most 8.7e-12; 314 of them are order-dependent (all `meta.gray` through the
+  check of (s)). For the 116 of them with n <= 40 that the 50-digit port could run, the result
+  differs between the stable and the reversed order in exact arithmetic as well, in all 116 (the
+  window edge splits a group of ties, as in (s)): none is rounding noise.
+* Two random orders are not enough where the share is small, and 100 may not be: the smallest
+  share, 0.03 (seed 103, index 818, gain 3.8e-9), has a spread of 1.2e-9 of the largest fit, at the
+  1e-9 of the check (`rtol` and `atol` together), so it is not gray either way; for a share of
+  0.03, 100 random orders miss with probability 0.97^100 = 0.05 and 300 with 1e-4. The check
+  stops at the first difference, so the full cost is paid by the cases without noise: 1.8 s for a
+  case of n = 400, `it` 5 and 300 orders, in which the order does not matter.
+
+Effect: seed 20261229 index 47 is `meta.gray`. Of the cases of seeds 101 to 104 (4,000 cases) 4
+become gray (101: 38 and 422, 103: 594, 104: 289) and none leaves it; the 4 are printed and not
+failing.
+
+### The second case of the family: seed 20261231 index 8 (a smaller noise, no tie-order dependence)
+
+The whole-harness run of seed 20261231 (run 52128461073, on the branch of #132) failed on lowess
+index 8 (n 47, `exog` = 54112.785 + 0 to 7, 8 distinct values, `frac` 0.271, `it` 2, no `xvals`):
+`fitted[3]`, `[12]`, `[22]` and 4 more entries are 2.4745335951816207e-3 in ferrometrics and
+2.4745339527592223e-3 in statsmodels, relative 1.45e-7 against the tolerance of 1e-7.
+
+* Same mechanism, second order. In the second pass the fits at the data points 44 to 46 have a
+  window of 12 points with positive weight on one value of x only (54119.785, tied), so the
+  weighted variance is 2.1e-22 and clamped to `1e-12`. Here `xval` is itself that tied x, so
+  `xval - swx` is the rounding error of `swx` (1.46e-11, two ulps), and the product of two rounding
+  errors over `1e-12` is 1.7e-10 (the `noise_gain` of the case), not the 7e3 of index 47. The noise
+  of the fits at the points, about 1e-10, enters the robustness weights of the next pass.
+* statsmodels' two orders differ, and so do both from the exact value: 50-digit
+  `lowess_mpref.py` gives 2.4745339526418e-3 at `fitted[3]`; statsmodels in numpy's order is off by
+  1.2e-13 (4.7e-11 relative) and in the stable order, the one of Rust, by 3.6e-10 (1.4e-7 relative).
+  The largest fit is 4.0, so the difference is 9e-11 of it. The other fits, near 1 to 4, agree to
+  1.2e-10 or better, and 300 random orders of the ties give 35 distinct values of `fitted[3]` and a
+  spread of 3.0e-10 of the largest fit, never above the 1e-9 of the order check: it is not `meta.gray`.
+* The comparison, not the case, is what is too strict: a relative 1e-7 of a fit of 2.5e-3 is
+  2.5e-10, below the rounding noise of the reference (9e-11 of the largest fit and up to 3.0e-10).
+  Rule: `meta.lowess_noise` (generator) is an absolute floor of the fits as a fraction of the
+  largest |fit|, and `tests/differential/nonparametric.rs` compares with `max(lowess_noise,
+  1e-12) * max|fit|` as the absolute floor. For a case with ties, `is_sorted=False` and a
+  statsmodels result that is not gray: `10 * noise_gain` if the gain is at most `NOISE_GAIN_MIN`,
+  otherwise `3 *` the largest difference to the stable order over the orders tried (the stable and the reversed
+  order and 2 random ones, or 300 random ones), which has to be below 1e-9, since it would be gray otherwise. Case 8 gets 9.1e-10, an
+  absolute floor of 3.6e-9: the statsmodels difference of 3.6e-10 is a tenth of it.
+* Measurement (19 seeds, 1,000 lowess cases each: 101 to 106, 201 to 210, 20261229 to 20261231; 19,000
+  cases, 1,572 non-gray ones with ties, `is_sorted=False` and a nonzero gain, 167 of them with a floor
+  above the default 1e-12): the largest difference between statsmodels in numpy's own order and in
+  the stable order (what the harness sees: the Rust port gives the stable one) over the largest
+  |fit| is at most 0.33 of the floor in every case where it exceeds 1e-13; the floor is the 3 x the largest difference
+  over the orders tried, which numpy's order is one more draw of, and 10 x the gain where that is
+  small (the ratio of the observed differences to the gain was at most 3.7 above). Of the 19,000, one
+  case fails the comparison without the floor (this one: tie cases, numpy's order against the
+  stable one, relative 1e-7 and absolute 1e-12 of the largest fit), and none with it.
+* The gain cannot be used as the floor for gains above `NOISE_GAIN_MIN`: it reaches 1e6 with no
+  spread, and the floor would then compare nothing; there the measured spread is used.
+
+Regression lines (`tests/differential/regressions/lowess.jsonl`, 3 cases, checked on every
+`cargo test`): index 47 as `meta.gray`, the same data in numpy's own order through `is_sorted=True`,
+which Rust reproduces to 1e-7 (-1.7178521126395874e4 at `fitted[29]`: the arithmetic is the same,
+only the order of the ties differs), and index 8 with its `meta.lowess_noise`.
+
+Local runs of the lowess model (19 seeds, 19,000 cases, the 3 above included): 0 failures; the gray
+count per seed was 14 to 28 (393 in all).
+
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
