@@ -42,6 +42,7 @@ the other models take milliseconds. The Rust side takes seconds.
 | `tools/differential/mpref.py` | 60-digit mpmath reference for linear regressions (triage only) |
 | `tools/differential/tweedie_llf_ref.py` | 50-digit mpmath check of statsmodels' Tweedie log-likelihood series and of `meta.wright_bessel_llf_error` (triage only) |
 | `tools/differential/kalman_mpref.py` | 100-digit Kalman filter of SARIMAX without trend, exactly initialized (triage and test reference) |
+| `tools/differential/kalman_ssm_mpref.py` | 100-digit Kalman filter of statsmodels' own ARIMA/SARIMAX matrices and default (approximate diffuse) initialization, any trend, exog and missing values, against the generator's `diffuse_init_*` measurement (triage only) |
 | `tools/differential/findings/` | triage log of what the harness found |
 | `tests/differential.rs`, `tests/differential/<area>.rs` | Rust side: one handler per model |
 
