@@ -211,6 +211,35 @@ fn logit_fractional_constant_half() {
     run("logit_fractional_constant_half");
 }
 
+// Ill-conditioned Hessians (issue #121): the covariance is the inverse of the Hessian, and
+// nalgebra's `try_inverse` uses cofactor formulas for 2 to 4 rows. The 4-parameter Logit
+// below (Hessian condition 3.6e8) misses `bse` by 2e-8 with them and by 1e-9 with LU.
+
+#[test]
+fn logit_ill_conditioned_two_parameters() {
+    run("illcond_logit_p2_300");
+}
+
+#[test]
+fn logit_ill_conditioned_three_parameters() {
+    run("illcond_logit_p3_0.001");
+}
+
+#[test]
+fn probit_ill_conditioned_three_parameters() {
+    run("illcond_probit_p3_0.001");
+}
+
+#[test]
+fn probit_ill_conditioned_four_parameters() {
+    run("illcond_probit_p4_0.001");
+}
+
+#[test]
+fn logit_ill_conditioned_four_parameters() {
+    run("illcond_logit_p4_0.0001");
+}
+
 #[test]
 fn rejects_response_outside_unit_interval() {
     let x = DMatrix::from_element(3, 1, 1.0);
