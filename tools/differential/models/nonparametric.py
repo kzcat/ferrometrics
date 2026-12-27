@@ -55,7 +55,7 @@ def draw_y(rng, x, n):
 # that is rounding noise, below the clamp `max(., 1e-12)` of `calculate_y_fit`. The projection weights
 # p_j = w_j * (1 + (xval - swx) * (x_j - swx) / sq) then multiply one unit in the last place of the
 # weighted mean `swx` by |xval - swx| / 1e-12, and whether `swx` is off by that unit depends on the
-# rounding of the robustness weights, that is on the order of the ties (findings (u): seed 20261229
+# rounding of the robustness weights, that is on the order of the ties (findings (v): seed 20261229
 # index 47 gave -1.7e4 for 2.996). `noise_gain` estimates that amplification for a case.
 # NOISE_GAIN_MIN: in 1,027 cases with ties (seeds 101 to 106) the smallest gain with a measured spread
 # above 1e-9 over 100 orders of the ties was 2.8e-10, and the spread of the cases between 1e-11 and
@@ -69,6 +69,13 @@ NOISE_GAIN_MIN = 1e-11
 # random orders miss a share of 0.03 with probability 1e-4.
 N_ORDERS = 2
 N_ORDERS_NOISY = 300
+# The harness compares the fits no tighter than `meta.lowess_noise` times the largest |fit| (an
+# absolute floor, so that a fit near 0 is not held to 1e-7 relative: seed 20261231 index 8 has fits
+# of 2.5e-3 and 7.6e-4 among values up to 4, off by 3.6e-10 and 5e-11, relative 1.45e-7). Where the gain
+# is at most NOISE_GAIN_MIN it is NOISE_FLOOR_GAIN times the gain, otherwise NOISE_FLOOR_SPREAD times
+# the spread of the fits over the orders of the ties tried (both measured, findings (v)).
+NOISE_FLOOR_GAIN = 10.0
+NOISE_FLOOR_SPREAD = 3.0
 
 
 def noise_gain(y, x, frac, it, delta, xvals):
@@ -123,18 +130,23 @@ def noise_gain(y, x, frac, it, delta, xvals):
 
 
 def order_dependent(rng, y, x, kw, xvals):
-    """Whether the statsmodels result depends on the order of equal `x`.
+    """Whether the statsmodels result depends on the order of equal `x`, and how far it moves.
 
     numpy's argsort is not stable and its order of ties depends on the CPU; the Rust port uses
     the stable order. The result changes with the order only where a group of ties with different
     y straddles a window edge (findings (s)), or where a local fit has a weighted variance of x
-    that is rounding noise (findings (u)). Compared: the stable order, the reverse one and random
+    that is rounding noise (findings (v)). Compared: the stable order, the reverse one and random
     orders within the groups (all through `is_sorted=True`, which does not sort); N_ORDERS_NOISY
     random orders instead of N_ORDERS when `noise_gain` of the stable order is above NOISE_GAIN_MIN.
+
+    Returns `(dependent, gain, spread)`: `dependent` is True at the first order whose result
+    differs from the stable one by more than 1e-9 (`rtol` and `atol` of the largest |fit|);
+    `spread` is the largest difference to the stable order over the orders tried, relative to the
+    largest |fit| (NaN where the NaN pattern changes).
     """
     n = len(x)
     if n < 2 or len(np.unique(x)) == n:
-        return False
+        return False, 0.0, 0.0
     keep = {k: v for k, v in kw.items() if k not in ("return_sorted", "missing", "is_sorted", "xvals")}
     if xvals is not None:
         xv = np.sort(np.asarray(xvals, float)[np.isfinite(xvals)])
@@ -147,6 +159,7 @@ def order_dependent(rng, y, x, kw, xvals):
     orders = [stable, np.lexsort((-np.arange(n), x))]
     orders += [np.lexsort((rng.random(n), x)) for _ in range(n_random)]
     ref = None
+    spread = 0.0
     for o in orders:
         res = lowess(y[o], x[o], **({"is_sorted": True} | keep))
         cur = np.asarray(res if xvals is not None else res[:, 1], float)
@@ -154,11 +167,14 @@ def order_dependent(rng, y, x, kw, xvals):
             ref = cur
             continue
         if not np.array_equal(np.isnan(ref), np.isnan(cur)):
-            return True
+            return True, gain, np.nan
         m = ~np.isnan(ref)
-        if not np.allclose(ref[m], cur[m], rtol=1e-9, atol=1e-9 * (np.abs(ref[m]).max() if m.any() else 1.0)):
-            return True
-    return False
+        scale = np.abs(ref[m]).max() if m.any() else 1.0
+        if not np.allclose(ref[m], cur[m], rtol=1e-9, atol=1e-9 * scale):
+            return True, gain, np.nan
+        if m.any() and scale > 0:
+            spread = max(spread, float(np.abs(cur[m] - ref[m]).max() / scale))
+    return False, gain, spread
 
 
 def build_lowess(rng, index):
@@ -276,10 +292,19 @@ def build_lowess(rng, index):
     meta = {"n": n, "x": xkind, "y": ykind, "ties": bool(n and len(np.unique(x[valid])) < valid.sum())}
     # The result of a case with ties may depend on numpy's unspecified order of equal x.
     if expected is not None and not is_sorted and valid.sum() > 1:
-        dep = run_sm(lambda: {"d": np.asarray(float(order_dependent(rng, yin, xin, sm_kw, xvals)))})[0]
-        if dep is not None and float(dep["d"]) == 1.0:
+        def check():
+            dep, gain, spread = order_dependent(rng, yin, xin, sm_kw, xvals)
+            return {"d": np.asarray(float(dep)), "g": np.asarray(gain), "s": np.asarray(spread)}
+        out = run_sm(check)[0]
+        if out is not None and float(out["d"]) == 1.0:
             meta["gray"] = True
-            meta["gray_reason"] = "depends on the order of equal exog (numpy's argsort is not stable; findings (s), (u))"
+            meta["gray_reason"] = "depends on the order of equal exog (numpy's argsort is not stable; findings (s), (v))"
+        elif out is not None and float(out["g"]) > 0.0:
+            # The precision of statsmodels' fits relative to their largest |fit|: the harness compares
+            # no tighter than this (an absolute floor of `lowess_noise * max|fitted|`, findings (v)).
+            gain, spread = float(out["g"]), float(out["s"])
+            meta["lowess_noise"] = (NOISE_FLOOR_GAIN * gain if gain <= NOISE_GAIN_MIN
+                                    else NOISE_FLOOR_SPREAD * spread)
     return {"kind": f"lowess-{ykind}", "input": inp, "expected": expected, "sm_error": err,
             "meta": meta, "divergence": "; ".join(divergence) or None}
 

@@ -56,7 +56,11 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// log-likelihood is off by 1.7e-5 because of `scipy.special.wright_bessel`, with the
 /// measurement `meta.wright_bessel_llf_error`; the Breusch-Pagan line is the CI runner's input of
 /// seed 20261227 index 285, (t): an auxiliary R-squared of 2.1e-10, where `lm` and `fvalue` of both
-/// libraries are off by 1e-6 because `ess` is the cancellation of `tss - ssr`; `meta.source`
+/// libraries are off by 1e-6 because `ess` is the cancellation of `tss - ssr`; the three lowess
+/// lines are (v): seed 20261229 index 47, whose statsmodels fit is 1e4 off because of the
+/// rounding noise of numpy's order of the ties (`meta.gray`), the same data in that order through
+/// `is_sorted=True`, which Rust must reproduce, and seed 20261231 index 8, whose fits near 0 differ
+/// by 1.45e-7 relative between the two orders, covered by `meta.lowess_noise`; `meta.source`
 /// says which is which). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
@@ -70,6 +74,7 @@ fn differential_regressions() {
         ("glm", "9"),
         ("het_breuschpagan", "1"),
         ("het_white", "2"),
+        ("lowess", "3"),
         ("sarimax", "2"),
     ] {
         let row = summary

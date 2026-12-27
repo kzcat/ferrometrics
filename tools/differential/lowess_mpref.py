@@ -9,7 +9,7 @@
 #     "mpmath==1.4.1",
 # ]
 # ///
-"""50-digit reference for lowess cases (triage only; findings (u)).
+"""50-digit reference for lowess cases (triage only; findings (v)).
 
     uv run tools/differential/lowess_mpref.py <dir>/lowess.jsonl <line-number>
 
@@ -20,7 +20,7 @@ with and without `xvals`) in mpmath arithmetic at 50 digits, on the valid data i
 order of the ties, and prints it next to statsmodels' result for the same stable order
 (`is_sorted=True`, no `argsort`) and for numpy's own `argsort` order. Where the first two agree and
 the third does not, the third is the order of the ties or rounding noise of statsmodels
-(findings (s) and (u)). `delta` must be 0.
+(findings (s) and (v)). `delta` must be 0.
 """
 import json
 import sys
