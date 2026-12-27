@@ -90,6 +90,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `Logit` and `Probit` with 2 to 4 parameters: the covariance was the inverse of the Hessian
+  computed with nalgebra's explicit cofactor formulas, which lose more digits than the LU
+  factorization of `numpy.linalg.inv` that statsmodels uses. It now uses LU. A Logit with four
+  parameters and a Hessian of condition 3.6e8 had `bse` off by 2e-8 (relative), above the parity
+  tolerance of 1e-8, and now agrees to 1e-9. Designs of condition up to 1e6 were already within
+  the tolerance (#121).
 - GLM robust covariance (`HC0` to `HC3`, `HAC`) with 2 to 4 parameters: the observed Hessian
   was inverted with nalgebra's explicit cofactor formulas, which lose many more digits than the LU
   factorization of `numpy.linalg.inv` that statsmodels uses. An inverse Gaussian fit with four

@@ -480,7 +480,11 @@ impl BinaryModel {
         }
         let converged = iterations < MAXITER;
 
+        // LU with partial pivoting, as `numpy.linalg.inv` in statsmodels. Not `try_inverse`:
+        // for 2 to 4 rows nalgebra uses the explicit cofactor formulas, which lose more digits
+        // (tests/parity_discrete_binary.rs, `logit_ill_conditioned_four_parameters`).
         let cov_params = (-self.hessian(&params))
+            .lu()
             .try_inverse()
             .ok_or_else(|| Error::LinAlg("singular Hessian at the solution".into()))?;
         let bse = cov_params.diagonal().map(f64::sqrt);
