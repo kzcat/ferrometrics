@@ -56,7 +56,10 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// log-likelihood is off by 1.7e-5 because of `scipy.special.wright_bessel`, with the
 /// measurement `meta.wright_bessel_llf_error`; the Breusch-Pagan line is the CI runner's input of
 /// seed 20261227 index 285, (t): an auxiliary R-squared of 2.1e-10, where `lm` and `fvalue` of both
-/// libraries are off by 1e-6 because `ess` is the cancellation of `tss - ssr`; the three lowess
+/// libraries are off by 1e-6 because `ess` is the cancellation of `tss - ssr`; the third sarimax
+/// line is the CI runner's input of seed 20261229 index 89, (u): the same rounding of the
+/// approximate diffuse filter as (n) in a series whose missing value keeps one state diffuse past
+/// the burn-in, measured since the generator pairs the terms of that stretch; the three lowess
 /// lines are (v): seed 20261229 index 47, whose statsmodels fit is 1e4 off because of the
 /// rounding noise of numpy's order of the ties (`meta.gray`), the same data in that order through
 /// `is_sorted=True`, which Rust must reproduce, and seed 20261231 index 8, whose fits near 0 differ
@@ -75,7 +78,7 @@ fn differential_regressions() {
         ("het_breuschpagan", "1"),
         ("het_white", "2"),
         ("lowess", "3"),
-        ("sarimax", "2"),
+        ("sarimax", "3"),
     ] {
         let row = summary
             .lines()

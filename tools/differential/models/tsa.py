@@ -480,17 +480,21 @@ def diffuse_init_differences(make, params, steps, exog_future):
     - "loglikeobs": the largest absolute value over the log-likelihood terms after the burn-in,
       relative to max(|exact term|, 1). The terms of the burn-in are not compared: the exact filter
       defines them differently (the diffuse part of the likelihood is dropped), and the default
-      model sets them to 0. They are paired only when the exact diffuse periods (`nobs_diffuse`)
-      end within the burn-in, which they do unless a missing value early on delays the end of
-      the diffuse phase (ValueError otherwise);
+      model sets them to 0. When a missing value early on delays the end of the diffuse phase
+      past the burn-in (`nobs_diffuse > burn`), the periods between the two whose observation the
+      exact filter still treats as diffuse (a diffuse forecast error variance above its
+      `tolerance_diffuse`, the test statsmodels' exact filter uses to pick the diffuse term) are
+      left out as well: there the approximate term holds log(kappa), which the exact filter drops,
+      so the two are not paired. The other periods of that stretch are ordinary terms in both
+      filters and are compared (findings (u), issue #132);
     - "resid": the largest absolute value over the residuals (one-step forecast errors) from the
-      burn-in on. The residuals of the diffuse periods are left out: there the two filters differ
-      by the difference between the models while the approximate filter's own error is at most
-      1.3e-12 (findings (n));
+      burn-in on, without the diffuse periods left out above. The residuals of the diffuse
+      periods are left out: there the two filters differ by the difference between the models
+      while the approximate filter's own error is at most 1.3e-12 (findings (n));
     - "forecast": the largest absolute value over the forecast means and the bounds of their 95%
       intervals, for the `steps` forecasts that are compared;
     - "burn", "nobs_diffuse": the burn-in of the default model and the diffuse periods of the
-      exact one."""
+      exact one; "late_diffuse": the periods after the burn-in left out as diffuse."""
     params = np.asarray(params, dtype=float)
     burn = int(make().loglikelihood_burn)
     approx_model, smaller_model = make(), smaller_prior_model(make)
@@ -498,18 +502,34 @@ def diffuse_init_differences(make, params, steps, exog_future):
         raise ValueError("the burn-in depends on the prior variance")
     approx = approx_model.filter(params, cov_type="none")
     smaller = smaller_model.filter(params, cov_type="none")
-    exact = exact_diffuse_model(make).filter(params, cov_type="none")
+    exact_model = exact_diffuse_model(make)
+    exact = exact_model.filter(params, cov_type="none")
     nobs_diffuse = int(exact.nobs_diffuse)
+    nobs = int(exact.nobs)
+    keep = np.ones(nobs, dtype=bool)
+    keep[:burn] = False
+    late = []
     if nobs_diffuse > burn:
-        raise ValueError(f"the exact diffuse periods ({nobs_diffuse}) outlast the burn-in ({burn})")
-    terms = [np.asarray(r.llf_obs, dtype=float)[burn:] for r in (approx, smaller, exact)]
-    if not all(t.shape == terms[0].shape for t in terms) or not np.isfinite(terms[2]).any():
+        # The diffuse forecast error variances of the exact filter, (nobs, k_endog), and the
+        # threshold statsmodels' exact filter compares them with (1e-10 by default).
+        finf = np.diagonal(np.asarray(exact.forecasts_error_diffuse_cov)).real
+        tol = float(exact_model.ssm._kalman_filter.tolerance_diffuse)
+        observed = ~np.isnan(np.asarray(exact.model.endog, dtype=float).reshape(nobs, -1))
+        for t in range(burn, nobs_diffuse):
+            if np.any(observed[t] & (finf[t] > tol)):
+                keep[t] = False
+                late.append(t)
+    terms = [np.asarray(r.llf_obs, dtype=float) for r in (approx, smaller, exact)]
+    if not all(t.shape == (nobs,) for t in terms):
+        raise ValueError("the log-likelihood terms have different shapes")
+    terms = [t[keep] for t in terms]
+    if not np.isfinite(terms[2]).any():
         raise ValueError("no comparable log-likelihood terms")
     scale = np.maximum(np.abs(terms[2]), 1.0)
-    resid = [np.asarray(r.resid, dtype=float)[burn:] for r in (approx, smaller, exact)]
+    resid = [np.asarray(r.resid, dtype=float).reshape(nobs, -1)[keep] for r in (approx, smaller, exact)]
     fc = [r.get_forecast(steps, exog=exog_future) for r in (approx, smaller, exact)]
     fcs = [np.concatenate([np.ravel(f.predicted_mean), np.ravel(np.asarray(f.conf_int(alpha=0.05)))]) for f in fc]
-    out = {"burn": burn, "nobs_diffuse": nobs_diffuse}
+    out = {"burn": burn, "nobs_diffuse": nobs_diffuse, "late_diffuse": late}
     for name, combine in (("R", _combination), ("plain", lambda a, s, e: a - e)):
         out[name] = {
             "loglikeobs": _largest_difference(combine(terms[0], terms[1], terms[2]) / scale, np.zeros_like(scale)),

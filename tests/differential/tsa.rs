@@ -361,9 +361,12 @@ fn sarimax_model(c: &Case) -> Result<Sarimax, Error> {
 ///   (`DIFFUSE_SIGMA2_MAX`). The prior is `1e6 / sigma2` times the innovation variance and one
 ///   rounding unit of it is `eps * 1e6 / sigma2` of it: at `sigma2 = 8.4e-7` the log-likelihood
 ///   terms after the burn-in were off by up to 2.7e-5, while statsmodels' exact diffuse filter was
-///   within 7e-13 of a 60-digit reference (seed 20261224, sarimax index 259, issue #96).
+///   within 7e-13 of a 60-digit reference (seed 20261224, sarimax index 259, issue #96). Also
+///   measured when a missing value keeps a state diffuse past the burn-in: the periods whose
+///   observation is still diffuse are left out of the measurement, the others paired (seed
+///   20261229, sarimax index 89, issue #132).
 ///
-/// tools/differential/findings/README.md (f) and (n). Residuals and forecasts inherit the error
+/// tools/differential/findings/README.md (f), (n) and (u). Residuals and forecasts inherit the error
 /// and can lose a little more relative accuracy (a residual of 0.204 was 5.5e-6 off, relative, at
 /// an error of 1e-6), hence the factor ten; values near zero also need the absolute floor of
 /// [`layer1_obs_abs`].

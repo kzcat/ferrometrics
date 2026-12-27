@@ -726,6 +726,8 @@ rounding `r(kappa)` of the float filter scales like `eps * kappa / sigma2`, so
   an exact diffuse phase longer than the burn-in (22 against 12 periods, a seasonally
   differenced model with missing values early on), where the terms between the two cannot be
   paired. Outside the measured range, and for a failure, the comparison stays as strict as before.
+  Since (u) such a case is measured: only the periods of that stretch whose observation is still
+  diffuse are left out.
 
 It is measured when the case has approximate diffuse states (`loglikelihood_burn > 0`), a scale that
 is not concentrated (the filter then runs at scale 1) and `sigma2 <= 3e-3`
@@ -1205,6 +1207,67 @@ the error the design condition allows: unit above 1e-9 (R-squared below 2e-7) an
   In the 10,000 generator cases of seeds 1301-1305: 4 (Breusch-Pagan, one of them failing before) and
   0 (ARCH).
 
+## (u) The approximate diffuse filter when a missing value keeps a state diffuse past the burn-in
+
+[Issue #132](https://github.com/kzcat/ferrometrics/issues/132), manual run 52121805650 of main,
+seed 20261229 sarimax index 89: SARIMAX (0,0,2)x(1,1,0,12) with `trend="c"`,
+`enforce_stationarity=False`, n = 209, missing values at t = 20, 43, 45, ..., `sigma2` = 1.38e-6,
+burn-in 24. Nine `loglikeobs` terms (t = 28 to 31, 33 to 36 and 44) differed by up to 1.39e-6 (relative; tolerance
+1e-7). Not a ferrometrics bug: the rounding of statsmodels' approximate diffuse filter of (n), which
+the generator did not measure for this case.
+
+* **Why it was not measured.** `sigma2` is below `DIFFUSE_SIGMA2_MAX` (3e-3) and the model has
+  approximate diffuse states, but `diffuse_init_differences` raised (`diffuse_init_error_failed`:
+  "the exact diffuse periods (33) outlast the burn-in (24)"). The missing value at t = 20 leaves
+  the seasonal-differencing state of that season diffuse until its next observation at t = 32, so
+  statsmodels' exact filter has 33 diffuse periods. The measurement paired terms only after all
+  diffuse periods, so the strict tolerance 1e-7 applied.
+* **Who is right.** `tools/differential/kalman_ssm_mpref.py` (new) runs a 100-digit Kalman filter
+  of statsmodels' own float64 matrices at its parameters, from its default initialization (prior
+  variance 1e6 on the diffuse states; the trend in the state intercept, missing values skipped,
+  statsmodels' steady-state shortcut). Against it, over the terms from t = 24 on: statsmodels'
+  approximate filter is off by up to 8.61e-7 (relative, t = 30), ferrometrics by up to 5.24e-7
+  (t = 30); the two differ by up to 1.39e-6 because their rounding errors have opposite signs.
+  statsmodels' exact diffuse filter is within 3.9e-10 of it on those terms (t = 24). Both float filters lose
+  `eps * 1e6 / sigma2` = 1.6e-4 of the innovation variance per rounding of the prior, as in (n).
+  The term at t = 32, where the last diffuse state is observed (`F` = 1.55e4), is accurate in both
+  (1.7e-15 and 9.3e-16).
+* **The extension.** Between the burn-in and the end of the exact diffuse phase, statsmodels' exact
+  filter uses its diffuse term only at periods whose diffuse forecast error variance
+  (`forecasts_error_diffuse_cov`) is above its `tolerance_diffuse` (1e-10); there the approximate
+  term holds `log(kappa)`, which the exact filter drops, so the two cannot be paired. At the other
+  periods both are ordinary terms and the combination `R` of (n) applies unchanged.
+  `diffuse_init_differences` now leaves out only the periods of the first kind (here t = 32) and
+  pairs the others, for the log-likelihood terms and the residuals, instead of raising. Where the
+  exact diffuse phase ends within the burn-in nothing changes. The harness rule
+  (ten times the measurement, `layer1_tol` and `layer1_obs_abs` in tests/differential/tsa.rs) is
+  not changed; the periods left out are compared at the same tolerance, which their error does not
+  approach (below).
+  For index 89: `R` = 8.612e-7 against the true error 8.612e-7, residuals 1.861e-9 against
+  1.861e-9; the tolerance becomes 8.6e-6 and the case passes.
+* **Validation.** Such cases are rare (one in the 2,400 arima and sarimax cases of the three seeds
+  below), so the extension was checked on variants of real cases: each of the 47 measured cases of
+  the CI inputs of seeds 20261227 and 20261229 (arima and sarimax, `sigma2` <= 3e-3, not gray) with
+  one observation inside its burn-in set missing (up to three positions per case, statsmodels'
+  parameters of the original case kept), against the reference above (40 digits; the 100-digit run
+  of index 89 gives the same `T` to all printed digits). Of the 99 evaluations, 68 have exact
+  diffuse periods past the burn-in, all with at least one period left out, `sigma2` from 2.0e-8
+  to 2.0e-3. In all 63 of them with a true error above 1e-8, `R` was at least 0.900 of it
+  (log-likelihood terms; residuals: 0.900 in all 57 with an error above 1e-9), so ten times `R`
+  covers the error with a margin of at least 9.0, as in (n). None of the 63 cases the rule loosens
+  has `R` over ten times the true error. The terms left out were at most 4.9e-13 off.
+* **Effect on the harness.** The change only affects cases whose measurement raised before. Seed
+  20261228 regenerated locally (arima and sarimax, 800 cases): the 47 measured cases have the
+  same three measurements to the bit as main's generator gives them, and none has exact diffuse
+  periods past the burn-in. CI inputs of seeds 20261227 and 20261229 (1,600 cases): one case
+  raised before, index 89. The harness on these inputs (arima and sarimax, with the end-to-end
+  layer), main's measurements and the new ones: 20261229 1 mismatch and 0 (sarimax 399 pass, 1
+  gray for another reason; arima 400 pass both times). Seeds 20261227 (CI inputs) and 20261228
+  (local), whose measurements are the same under both, have no mismatch: arima 399 and 400 pass,
+  sarimax 399 and 398, the others gray for other reasons.
+  `tests/differential/regressions/sarimax.jsonl` keeps the CI line of index 89 with the new
+  measurements (`skip_end_to_end`, `source`); with main's meta it fails (9 mismatches).
+
 ## (v) `lowess`: a local fit whose weighted variance of `exog` is rounding noise (issue #131)
 
 Seed 20261229, lowess index 47 (n 137, `exog` integers times 1613.92 with ties, `endog` step
@@ -1330,6 +1393,7 @@ only the order of the ties differs), and index 8 with its `meta.lowess_noise`.
 
 Local runs of the lowess model (19 seeds, 19,000 cases, the 3 above included): 0 failures; the gray
 count per seed was 14 to 28 (393 in all).
+
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
