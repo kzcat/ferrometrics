@@ -56,9 +56,9 @@ function.
 
 | # | statsmodels | Issue | Notes |
 |---|---|---|---|
-| 1 | `BinaryResults.get_margeff` | | marginal effects of Logit and Probit |
-| 2 | `cov_type="cluster"` | | cluster-robust covariance |
-| 3 | `grangercausalitytests` | | |
+| 1 | `BinaryResults.get_margeff` | [#137](https://github.com/kzcat/ferrometrics/issues/137) | marginal effects of Logit and Probit |
+| 2 | `cov_type="cluster"` | [#138](https://github.com/kzcat/ferrometrics/issues/138) | cluster-robust covariance |
+| 3 | `grangercausalitytests` | [#139](https://github.com/kzcat/ferrometrics/issues/139) | |
 | 4 | `coint` | | |
 | 5 | `ccf` | | |
 | 6 | `Poisson`, `NegativeBinomial` (discrete) | | maximum likelihood, `alpha` estimated |
