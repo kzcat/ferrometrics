@@ -18,6 +18,10 @@ in units of the geometric mean of the two diagonal entries of the reference, and
 `|rust - sm|` in the same unit (what the harness compares); `amp_max` is
 `max_i |y_i| / |e_i|` of the weighted problem (the largest relative rounding error of a residual,
 in units of eps).
+
+`COV_NOISE_MAX_N` (default: no limit) skips the cases with a larger `n`: the 60-digit solve of a
+GLS case (a Cholesky factor and its inverse of an n x n matrix) takes minutes at n = 140. The
+measurement of findings (y) used `COV_NOISE_MAX_N=40` for `gls` and no limit for `ols` and `wls`.
 """
 import json
 import os

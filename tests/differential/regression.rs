@@ -4,7 +4,8 @@ use ferrometrics::Error;
 use ferrometrics::regression::{CovType, Gls, Ols, RegressionResults, Wls};
 
 use super::common::{
-    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs, t_abs_from_bse,
+    ABS_FLOOR, Case, Handler, MAX_TOL, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs,
+    t_abs_from_bse,
 };
 
 /// The largest `|rust - statsmodels| / sqrt(c_ii * c_jj)` of an off-diagonal `cov_params` entry,
@@ -14,6 +15,41 @@ use super::common::{
 /// robust cases of condition below 1e3 (ols, wls and gls, 6 seeds; HAC 7.4, HC2 and HC3 0.15;
 /// findings (y)); the factor is twice that.
 const COV_NOISE_FACTOR: f64 = 16.0;
+
+/// The floor of an off-diagonal `cov_params` entry of a robust covariance, as a fraction of
+/// `sqrt(c_ii * c_jj)`: `COV_NOISE_FACTOR * eps * resid_amp * cond * leverage_amp`, at most
+/// [`MAX_TOL`]. `resid_amp` is a maximum over the observations and is capped at `1 / eps`, so a
+/// single residual that is rounding noise would otherwise push the fraction far above 5% and
+/// (through `clamp_tol`) skip every off-diagonal entry of the case, although the others are well
+/// determined. The entry is always compared: a noise of more than 5% of `sqrt(c_ii * c_jj)` in an
+/// off-diagonal entry would put the diagonal of that case far outside its own tolerance too.
+fn cov_noise_frac(resid_amp: f64, cond: f64, leverage_amp: f64) -> f64 {
+    (COV_NOISE_FACTOR * f64::EPSILON * resid_amp * cond * leverage_amp).min(MAX_TOL)
+}
+
+#[test]
+fn cov_noise_floor_never_exceeds_the_cap() {
+    let cap = 1.0 / f64::EPSILON;
+    // a residual that is rounding noise (`resid_amp` at its cap), a leverage of 1 within
+    // rounding, an ill-conditioned design: the floor stays at 5% of `sqrt(c_ii * c_jj)`
+    for (amp, cond, lev) in [
+        (cap, 1.0, 1.0),
+        (cap, 999.0, 1.0),
+        (cap, 999.0, 1e9),
+        (1.0, 1e300, 1e300),
+        (f64::INFINITY, 1e3, 1.0),
+    ] {
+        assert_eq!(
+            cov_noise_frac(amp, cond, lev),
+            MAX_TOL,
+            "{amp} {cond} {lev}"
+        );
+    }
+    // below the cap it is the measured multiple: the case of issue #125 (resid_amp 1.7e6,
+    // condition 4.4) gets 2.7e-8
+    let f = cov_noise_frac(1716785.642682314, 4.430972828839115, 1.0);
+    assert!((f - 2.7e-8).abs() < 0.1e-8, "{f}");
+}
 
 pub const HANDLERS: &[(&str, Handler)] = &[("ols", ols), ("wls", wls), ("gls", gls)];
 
@@ -258,7 +294,7 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
     let noise_frac = c
         .meta_f64("resid_amp")
         .filter(|_| robust)
-        .map(|amp| clamp_tol(COV_NOISE_FACTOR * f64::EPSILON * amp * cond * leverage_amp));
+        .map(|amp| cov_noise_frac(amp, cond, leverage_amp));
     let cov_abs: Vec<f64> = (0..kc * kc)
         .map(|idx| {
             let (i, j) = (idx / kc, idx % kc);
@@ -267,8 +303,13 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
                     let geo = (res.cov_params[(i, i)] * res.cov_params[(j, j)])
                         .abs()
                         .sqrt();
-                    let floor = if f.is_infinite() { f } else { f * geo };
-                    base.max(floor)
+                    // a diagonal entry that is infinite or NaN (HC2 or HC3 at a leverage of 1): the
+                    // entries are compared as classes, and no floor is made of it
+                    if geo.is_finite() {
+                        base.max(f * geo)
+                    } else {
+                        base
+                    }
                 }
                 _ => base,
             }

@@ -1533,10 +1533,28 @@ For the failing case it is 16 * 2.2e-16 * 1.7e6 * 4.4 = 2.7e-8 of `sqrt(c_00 * c
 against a difference of 6.4e-22. 323 of the 32,249 entries exceed one unit of
 `eps * resid_amp * cond` (HC2 and HC3 without `leverage_amp` among them).
 
-Effect on the harness: seed 409 (ols, wls, gls, 1,200 cases), no failure. The floor exceeds 5% of
-`sqrt(c_ii * c_jj)` (and the entry is then not compared, like any tolerance above 5%) for 1 more
-ols case and 1 more wls case than before (276 against 275 and 244 against 243 cases with a
-skipped field; gls 270 both): cases whose `resid_amp * cond * leverage_amp` exceeds 1.4e13.
+`resid_amp` is a maximum over the observations, not an average weighted by how much each
+observation's score contributes to the covariance. One residual that is rounding noise (an
+observation fitted exactly, a leverage of 1) sets `resid_amp` to its cap `1 / eps` for the whole
+case, although its score adds almost nothing to the sandwich. The unit is therefore an upper bound
+of the noise of the entries of such a case, and a factor weighted by each observation's score
+(`|x_i e_i|` against the sum) would be tighter. That is a note, not done: the floor is sized by what
+was measured with this unit.
+
+The fraction is capped at `MAX_TOL` (5%) of `sqrt(c_ii * c_jj)` (`cov_noise_frac` in
+`tests/differential/regression.rs`, with a unit test at `resid_amp = 1 / eps`) and never goes
+through `clamp_tol`, so that an off-diagonal entry is always compared. A first version passed it
+through `clamp_tol` and skipped every off-diagonal entry of a case above 5% (1 more ols case on seed
+409, 276 against 275 cases with a skipped field). A noise of more than 5% of `sqrt(c_ii * c_jj)` in
+an off-diagonal entry would put the diagonal of that case far outside its own tolerance too, so the
+cap adds no failure mode of its own: seeds 409 to 414 (ols, wls and gls, 400 cases each, release,
+the generator of this branch) have no mismatch, and in seed 409 the floor reaches the cap in 62
+robust cases of condition below 1e3 (`16 * eps * resid_amp * cond * leverage_amp` above 0.05), all of
+them `meta.gray`. Cases skipped at 5% in
+the seeds 409 to 414 (ols / wls / gls): 275 / 244 / 270, 256 / 247 / 242, 249 / 231 / 265,
+270 / 249 / 257, 257 / 234 / 259 and 259 / 225 / 261. The one wls case more than without the floor
+on seed 409 (244 against 243) is index 116 itself, which is counted as skipped once it is no longer
+a mismatch; its floor is 2.7e-8.
 
 The generator records `meta.resid_amp` for every ols, wls and gls case. The case is kept as
 `tests/differential/regressions/wls.jsonl` (CI input regenerated, `meta.source`).
