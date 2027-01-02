@@ -202,6 +202,12 @@ def build_het(rng, index, which):
             "sm_error": err, "meta": meta}
 
 
+# The floor below which `het_arch` of ferrometrics rejects a negative LM or F statistic, per row of the
+# auxiliary regression (`NEGATIVE_STAT_TOL` in src/stats/diagnostic.rs): a negative statistic below it is
+# the documented divergence of issue #141, not rounding noise of an R-squared that is 0.
+ARCH_NEGATIVE_STAT = 1e-9
+
+
 def arch_series(rng, n):
     """A residual series: white noise, heavy tails, ARCH(1), or a constant (all squares equal)."""
     kind = str(rng.choice(["normal", "t3", "arch", "cauchy", "constant", "zero_runs"],
@@ -258,6 +264,15 @@ def build_het_arch(rng, index):
             meta["gray"] = True
         if ddof > m:
             divergence = "het_arch rejects a ddof above the observations of the auxiliary regression (documented)"
+        elif (not meta["gray"] and expected is not None
+              and any(float(expected[k]) < -ARCH_NEGATIVE_STAT * m for k in ("lm", "fvalue"))):
+            # statsmodels returns a negative LM or F statistic when the auxiliary regression loses its
+            # constant to the pinv cut-off (heavy-tailed squares 1e15 times larger than the constant
+            # column: the design is fitted with a rank below its column count, and `ssr` exceeds the
+            # centered `tss`); ferrometrics returns its documented error there (findings (b), issue
+            # #141). Only outside the gray band: there the rank decision is rounding noise, and the
+            # harness already accepts an `Err` as well as a result.
+            divergence = "het_arch rejects a negative LM or F statistic of a rank-deficient auxiliary regression (documented)"
     return {"kind": f"het_arch-{kind}", "input": inp, "expected": expected, "sm_error": err, "meta": meta,
             "divergence": divergence}
 

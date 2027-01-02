@@ -116,6 +116,23 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
   acf/pacf/kpss/Ljung-Box/AutoReg, `durbin_watson` with fewer than 2 residuals, `ztest` with a
   `ddof` that leaves no degrees of freedom, `adfuller` with a perfect fit, GLM response outside the
   family's support, zero WLS weights, `llr_pvalue` NaN with `df_model = 0`.
+* `het_arch` of a heavy-tailed series whose squares reach about 1e17 (issue #141): the constant
+  column of the auxiliary regression has a singular value of about 2e-16 of the largest, below the
+  pinv cut-off and outside the gray band, so both libraries fit it with a rank one below its column
+  count, and `ssr` exceeds the centered `tss`. statsmodels returns a negative LM and F statistic;
+  ferrometrics returns its documented `Err`, as `het_breuschpagan` and `het_white` do. Against a
+  90-digit least-squares fit of the same design, seed 20270103 index 222 (Cauchy, n 1063, nlags 12)
+  has R-squared 1.2e-4, LM 0.128 and F 0.0105, where statsmodels gives -3.40 and -0.305, and seed 11
+  index 237 (Cauchy, n 254, nlags 2, ddof 4) has LM 0.0369 and F 0.0185, where statsmodels gives
+  -2.30 and -2.30; statsmodels on the series divided by its standard deviation gives the 90-digit
+  values to 6 digits. The generator marks the divergence when statsmodels' LM or F is below
+  `-1e-9 * nobs` (the floor of `NEGATIVE_STAT_TOL` in `src/stats/diagnostic.rs`) and the design is
+  not gray. Over seeds 20270103, 20261227, 11 and 12 (1000 het_arch cases each) that is these two
+  cases (both in `tests/differential/regressions/het_arch.jsonl`). Another 266 cases have a negative
+  statsmodels statistic inside the gray band (118 of them constant squares, where R-squared is
+  0/0); Rust returns `Err` on all of them, which the harness accepts for a gray case, and the rule
+  leaves them gray. Where the lost constant leaves the statistic positive, both libraries return
+  the same wrong value (residuals scaled by 1e8: LM 2.60 instead of 5.95): issue #143.
 
 ## (c) Tolerances that depend on the input (all in `tests/differential/common.rs`)
 
