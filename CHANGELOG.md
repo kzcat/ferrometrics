@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tsa::grangercausalitytests`, statsmodels' `grangercausalitytests`
+  (`statsmodels.tsa.stattools`, #139): the four Granger non-causality tests (`ssr_ftest`,
+  `ssr_chi2test`, `lrtest`, `params_ftest`) of a two-column series for `maxlag` as an integer
+  or a list (`GrangerLags`), with the restricted and the unrestricted OLS fits and the
+  restriction matrix of each lag in `GrangerResult`. As in statsmodels the sample of a lag
+  starts at row `lag`, a lagged column that is constant over it is an error
+  (`InfeasibleTestError`), and so is a perfect fit. `addconst = false` is an error: statsmodels
+  0.14.6 raises `NotImplementedError` for it. The `verbose` printing is not ported. New
+  differential model `granger`.
 - `nonparametric::lowess`, statsmodels' `lowess` (`statsmodels.nonparametric.smoothers_lowess`), with
   the options `LowessOptions` (`frac`, `it`, `delta`, `xvals`, `is_sorted`, `missing`,
   `return_sorted`) (#114). It is a step by step port of the Cython routine `_lowess` and of the

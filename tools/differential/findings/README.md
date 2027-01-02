@@ -1395,6 +1395,37 @@ Local runs of the lowess model (19 seeds, 19,000 cases, the 3 above included): 0
 count per seed was 14 to 28 (393 in all).
 
 
+## (x) `grangercausalitytests` (issue #139): the tolerance of the statistics
+
+The model `granger` compares, for every lag, the four tests (statistic, p-value, degrees of
+freedom) and the `params`, `ssr`, `llf` and `df_resid` of both fits. Each statistic is a function
+of the difference of two sums of squared residuals, `ssr_restricted - ssr_unrestricted`, so an error
+of relative size `e` in an `ssr` is an error of `e * ssr_restricted / gap` in the statistic, where
+`gap` is that difference (`amp` in the handler). The handler therefore uses `cond_tol(cond) * amp`
+for the statistics, `cond` the largest condition number of the designs of the case (`design_info`,
+as in the regression models), and a further factor `1 + |stat|` for the p-values (a p-value behaves
+like `exp(-stat / 2)`). A lag whose second series adds nothing (the second series equal to the first,
+so `gap` is rounding noise) is skipped, and the case is counted as "field skipped".
+
+Measurement (release build, 400 cases per seed, seeds 1 to 4; statsmodels raises in 62, 81, 59 and
+63 of them, and ferrometrics returns `Err` in all of those): no mismatch with the tolerance above.
+With a flat relative 1e-7 on the same cases, 33, 34, 36 and 31 cases fail. All of them are the
+`duplicate` draws (the second series equal to the first: the gap of the two fits is 0 or rounding
+noise), except one `draw` case of seed 2, which is an ill-conditioned
+design. So the factor `amp` is what the duplicated series needs and `cond_tol` is what the ill-conditioned
+draw needs; the parity fixtures (`tsa_grangercausality`) compare at 1e-7 on well-conditioned data and
+include the duplicated series with an absolute floor of 1e-9 (`ABS` in the test).
+
+One gray case in seed 1 (index 384, `cond` 2.2e14, n 96, lags up to 12): the unrestricted design has
+25 columns, ferrometrics finds rank 25 and statsmodels 24, so `df_resid` is 59 and 60. That is the
+rank cut-off class of the other linear models (`meta.gray`, see `design_info` in
+`tools/differential/common.py`).
+
+A note on statsmodels' message for a sample that is too short: "Maximum allowable lag is k" uses
+`int((n - 1) / 3) - 1`, which is one below the largest lag the check `n <= 3 * maxlag + 1` allows
+when `n - 1` is not a multiple of 3 (n = 60: message 18, lag 19 is accepted). The behavior, the
+check, is what is ported.
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
