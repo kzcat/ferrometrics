@@ -44,8 +44,13 @@ pub fn cond_tol(cond: f64) -> f64 {
 /// bse). Allow `4e-15 * cond^2` (largest observed ratio of the
 /// statsmodels error to `cond^2`: 5e-16, at cond 1.9e6 with lognormal weights).
 pub fn cond2_tol(cond: f64) -> f64 {
+    cond2_tol_scaled(cond, 1.0)
+}
+
+/// [`cond2_tol`] with `scale` on the `cond^2` term only: the floor [`cond_tol`] stays.
+pub fn cond2_tol_scaled(cond: f64, scale: f64) -> f64 {
     const COND2_FACTOR: f64 = 4e-15;
-    (COND2_FACTOR * cond * cond).max(cond_tol(cond))
+    (scale * COND2_FACTOR * cond * cond).max(cond_tol(cond))
 }
 
 /// The part of the largest change of `t_i = b_i / se_i` that comes from `se_i` being off by up

@@ -47,6 +47,7 @@
 //! |---|---|
 //! | `sm.OLS`, `sm.WLS`, `sm.GLS` and `.fit()` | [`regression::Ols`], [`regression::Wls`], [`regression::Gls`], giving [`regression::RegressionResults`] |
 //! | `fit(cov_type="HC3")`, `"HAC"`, `get_robustcov_results` | [`regression::CovType`], `fit_cov`, [`regression::RegressionResults::get_robustcov_results`] |
+//! | `fit(cov_type="cluster", cov_kwds={"groups": g})`, `get_robustcov_results("cluster", groups=g)` | [`regression::ClusterOptions`], `fit_cluster`, [`regression::RegressionResults::get_robustcov_results_cluster`] |
 //! | `results.summary()` | [`regression::RegressionResults::summary`], [`genmod::GlmResults::summary`] |
 //! | `sm.GLM`, `sm.families`, `sm.families.links` | [`genmod::Glm`], [`genmod::Family`], [`genmod::Link`] |
 //! | `sm.Logit`, `sm.Probit` | [`discrete::Logit`], [`discrete::Probit`] |
