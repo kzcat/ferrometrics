@@ -71,7 +71,10 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// statsmodels' Gram matrix (NaN); both expect statsmodels on the series normalized by a power
 /// of two, which Rust must return, with statsmodels' raw values in `meta.sm_raw`; the wls line
 /// is (aa): an off-diagonal `cov_params` entry of a HAC covariance that is 0 in exact arithmetic,
-/// whose rounding noise is 1.7e-10 of the diagonal, `meta.resid_amp`). Runs on
+/// whose rounding noise is 1.7e-10 of the diagonal, `meta.resid_amp`; the gls_cluster line is
+/// the CI runner's input of seed 20270105 index 42, (ab): a rank-deficient design whose
+/// `params[1]` is 5.7e-13 of the norm of the parameters, where statsmodels' confidence limits of
+/// it are 1.2e-4 off and its floors are those of `params` and `bse`). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]
@@ -82,6 +85,7 @@ fn differential_regressions() {
     for (model, cases) in [
         ("arima", "2"),
         ("glm", "9"),
+        ("gls_cluster", "1"),
         ("het_arch", "2"),
         ("het_breuschpagan", "1"),
         ("het_white", "2"),
