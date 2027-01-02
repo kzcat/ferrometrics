@@ -67,7 +67,7 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// says which is which; the two het_arch lines, regenerated locally, are seed 20270103 index 222
 /// of a CI run and seed 11 index 237 of a local run, (b) and issue #141: Cauchy squares near 1e17
 /// put the constant of the auxiliary regression below the pinv cut-off, statsmodels returns a
-/// negative LM and F statistic, and Rust must return its documented `Err`; the wls line is (x):
+/// negative LM and F statistic, and Rust must return its documented `Err`; the wls line is (y):
 /// an off-diagonal `cov_params` entry of a HAC covariance that is 0 in exact arithmetic, whose
 /// rounding noise is 1.7e-10 of the diagonal, `meta.resid_amp`). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The

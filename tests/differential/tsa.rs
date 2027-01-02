@@ -2,13 +2,13 @@
 
 use ferrometrics::Error;
 use ferrometrics::tsa::{
-    AcfOptions, AdfRegression, AutoLag, AutoReg, DecomposeModel, ExtrapolateTrend, KpssLags,
-    KpssRegression, LjungBoxLags, PacfMethod, SeasonalDecomposeOptions, Trend, acf, acorr_ljungbox,
-    adfuller, hpfilter, kpss, pacf, seasonal_decompose,
+    AcfOptions, AdfRegression, AutoLag, AutoReg, DecomposeModel, ExtrapolateTrend, GrangerLags,
+    KpssLags, KpssRegression, LjungBoxLags, PacfMethod, SeasonalDecomposeOptions, Trend, acf,
+    acorr_ljungbox, adfuller, grangercausalitytests, hpfilter, kpss, pacf, seasonal_decompose,
 };
 use serde_json::Value;
 
-use super::common::{Case, Handler, Out, TOL, clamp_tol, max_abs};
+use super::common::{Case, Handler, Out, TOL, clamp_tol, cond_tol, max_abs};
 
 pub const HANDLERS: &[(&str, Handler)] = &[
     ("acf", acf_h),
@@ -19,6 +19,7 @@ pub const HANDLERS: &[(&str, Handler)] = &[
     ("autoreg", ar_h),
     ("hpfilter", hp_h),
     ("seasonal_decompose", sd_h),
+    ("granger", granger_h),
     ("arima", ss_h),
     ("sarimax", ss_h),
 ];
@@ -627,6 +628,94 @@ fn sd_h(c: &Case) -> Result<Out, Error> {
             vals.iter().map(|v| if v.is_nan() { 1.0 } else { 0.0 }),
             TOL,
         );
+    }
+    Ok(o)
+}
+
+/// `grangercausalitytests`: the tests are closed-form functions of two least squares fits.
+///
+/// The F, chi-squared and likelihood ratio statistics are functions of the sum of squared
+/// residuals of both fits, and of their difference. The relative error of the difference is the
+/// relative error of an `ssr` times `ssr_restricted / (ssr_restricted - ssr_unrestricted)`
+/// (`amp`), so a lag whose second series adds little is compared loosely, and one that adds
+/// nothing (a duplicated series) is skipped (`clamp_tol`). The p-values of the statistics are
+/// `exp(-stat / 2)`-like: their relative error is that of the statistic times `1 + stat`.
+/// Measured on seeds 1 to 4 (400 cases each) in findings/README.md (x): no mismatch with these
+/// tolerances, 31 to 36 cases per seed with a flat 1e-7.
+fn granger_h(c: &Case) -> Result<Out, Error> {
+    let x = c.matrix("x");
+    let maxlag = match c.get("maxlag") {
+        Value::Array(a) => {
+            GrangerLags::List(a.iter().map(|v| v.as_u64().unwrap() as usize).collect())
+        }
+        v => GrangerLags::UpTo(v.as_u64().unwrap() as usize),
+    };
+    let r = grangercausalitytests(&x, &maxlag, c.bool("addconst"))?;
+    let cond = c.meta_f64("cond").unwrap_or(1.0);
+    let base = cond_tol(cond);
+    let mut o = Out::new();
+    o.push("lags", r.iter().map(|g| g.lag as f64), 0.0);
+    for g in &r {
+        let l = g.lag;
+        let gap = g.restricted.ssr - g.unrestricted.ssr;
+        let amp = if gap > 0.0 {
+            g.restricted.ssr / gap
+        } else {
+            f64::INFINITY
+        };
+        let stat_tol = clamp_tol(base * amp);
+        let p_tol = |stat: f64| clamp_tol(base * amp * (1.0 + stat.abs()));
+        for (name, stat, p, df) in [
+            (
+                "ssr_ftest",
+                g.ssr_ftest.statistic,
+                g.ssr_ftest.pvalue,
+                vec![g.ssr_ftest.df_denom, g.ssr_ftest.df_num],
+            ),
+            (
+                "params_ftest",
+                g.params_ftest.statistic,
+                g.params_ftest.pvalue,
+                vec![g.params_ftest.df_denom, g.params_ftest.df_num],
+            ),
+            (
+                "ssr_chi2test",
+                g.ssr_chi2test.statistic,
+                g.ssr_chi2test.pvalue,
+                vec![g.ssr_chi2test.df],
+            ),
+            (
+                "lrtest",
+                g.lrtest.statistic,
+                g.lrtest.pvalue,
+                vec![g.lrtest.df],
+            ),
+        ] {
+            o.scalar(&format!("l{l}_{name}_stat"), stat, stat_tol);
+            o.push_abs(&format!("l{l}_{name}_pvalue"), [p], p_tol(stat), 1e-300);
+            o.push(&format!("l{l}_{name}_df"), df, 0.0);
+        }
+        for (tag, fit) in [
+            ("restricted", &g.restricted),
+            ("unrestricted", &g.unrestricted),
+        ] {
+            let pmax = max_abs(fit.params.as_slice());
+            let tol = clamp_tol(base);
+            o.push_abs(
+                &format!("l{l}_{tag}_params"),
+                fit.params.iter().copied(),
+                tol,
+                tol * pmax,
+            );
+            o.scalar(&format!("l{l}_{tag}_ssr"), fit.ssr, tol);
+            o.push_abs(
+                &format!("l{l}_{tag}_llf"),
+                [fit.llf],
+                tol,
+                tol * fit.nobs * (1.0 + fit.llf.abs()),
+            );
+            o.scalar(&format!("l{l}_{tag}_df_resid"), fit.df_resid, 0.0);
+        }
     }
     Ok(o)
 }

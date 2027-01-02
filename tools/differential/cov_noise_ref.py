@@ -3,7 +3,7 @@
 # dependencies = ["mpmath", "numpy"]
 # ///
 """Measure the rounding noise of the `cov_params` entries of statsmodels and ferrometrics
-against the 60-digit reference of `mpref.py` (triage and threshold measurement only; findings (x)).
+against the 60-digit reference of `mpref.py` (triage and threshold measurement only; findings (y)).
 
     [COV_NOISE_MAX_N=40] uv run tools/differential/cov_noise_ref.py <dir> <probe-output-prefix> [model ...]
 

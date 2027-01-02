@@ -12,7 +12,7 @@ use super::common::{
 /// rounding error of a residual, in units of eps, `tools/differential/models/regression.py`;
 /// `leverage_amp` of the HC2/HC3 handler), was at most 7.4 over 32,249 entries of 1,330 full-rank
 /// robust cases of condition below 1e3 (ols, wls and gls, 6 seeds; HAC 7.4, HC2 and HC3 0.15;
-/// findings (x)); the factor is twice that.
+/// findings (y)); the factor is twice that.
 const COV_NOISE_FACTOR: f64 = 16.0;
 
 pub const HANDLERS: &[(&str, Handler)] = &[("ols", ols), ("wls", wls), ("gls", gls)];
@@ -252,7 +252,7 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
         .map(|(i, j)| res.cov_params[(i, j)])
         .collect();
     // An off-diagonal entry that is 0 or tiny next to the diagonal is compared against the noise of
-    // the residuals that build it (findings (x)), as a fraction of `sqrt(c_ii * c_jj)`.
+    // the residuals that build it (findings (y)), as a fraction of `sqrt(c_ii * c_jj)`.
     let kc = res.cov_params.nrows();
     let base = nw(&cov, tol_cov).unwrap_or(ABS_FLOOR * max_abs(&cov));
     let noise_frac = c
@@ -298,7 +298,7 @@ pub fn gls(c: &Case) -> Result<Out, Error> {
     run(c, "gls")
 }
 
-/// Measurement probe for findings/README.md (x): writes `index cov_params` (row-major, shortest
+/// Measurement probe for findings/README.md (y): writes `index cov_params` (row-major, shortest
 /// round-trip decimals) of ferrometrics for every case of `$FERROMETRICS_DIFF_DIR/<model>.jsonl`
 /// (`$FERROMETRICS_PROBE_MODEL`, one of `ols`, `wls`, `gls`) to `$FERROMETRICS_PROBE_OUT`, for
 /// `tools/differential/cov_noise_ref.py` to compare with its mpmath reference. Run with

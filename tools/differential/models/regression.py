@@ -50,7 +50,7 @@ def resid_amp(wy, we):
 
     A residual `e = y - X b` has an absolute rounding error of about `eps * |y|`, so its
     relative error is `eps * |y_i| / |e_i|`: the largest over the observations is what the
-    sandwich covariances inherit (findings (x)). A residual that is 0 or below `eps * |y_i|` is
+    sandwich covariances inherit (findings (y)). A residual that is 0 or below `eps * |y_i|` is
     rounding noise, and counts as a relative error of 1 (the cap).
     """
     eps = float(np.finfo(float).eps)
