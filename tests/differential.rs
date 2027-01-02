@@ -69,7 +69,9 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// the auxiliary regression below the pinv cut-off and statsmodels returns a negative LM and F
 /// statistic, and seed 11 index 237, (z): Cauchy residuals near 1e147 whose squares overflow
 /// statsmodels' Gram matrix (NaN); both expect statsmodels on the series normalized by a power
-/// of two, which Rust must return, with statsmodels' raw values in `meta.sm_raw`). Runs on
+/// of two, which Rust must return, with statsmodels' raw values in `meta.sm_raw`; the wls line
+/// is (aa): an off-diagonal `cov_params` entry of a HAC covariance that is 0 in exact arithmetic,
+/// whose rounding noise is 1.7e-10 of the diagonal, `meta.resid_amp`). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]
@@ -85,6 +87,7 @@ fn differential_regressions() {
         ("het_white", "2"),
         ("lowess", "3"),
         ("sarimax", "3"),
+        ("wls", "1"),
     ] {
         let row = summary
             .lines()

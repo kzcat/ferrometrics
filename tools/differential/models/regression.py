@@ -45,6 +45,22 @@ def draw_y(rng, X):
     return y, mode
 
 
+def resid_amp(wy, we):
+    """`max_i |wy_i| / |we_i|` of the weighted response and residuals, at most `1 / eps`.
+
+    A residual `e = y - X b` has an absolute rounding error of about `eps * |y|`, so its
+    relative error is `eps * |y_i| / |e_i|`: the largest over the observations is what the
+    sandwich covariances inherit (findings (aa)). A residual that is 0 or below `eps * |y_i|` is
+    rounding noise, and counts as a relative error of 1 (the cap).
+    """
+    eps = float(np.finfo(float).eps)
+    ok = np.isfinite(wy) & np.isfinite(we) & (wy != 0)
+    if not np.any(ok):
+        return 1.0
+    ratio = np.abs(wy[ok]) / np.maximum(np.abs(we[ok]), eps * np.abs(wy[ok]))
+    return float(max(1.0, ratio.max()))
+
+
 def result_fields(res, alpha):
     ci = lambda: np.asarray(res.conf_int(alpha))  # noqa: E731
     return collect_fields({
@@ -208,6 +224,7 @@ def build(rng, index, which, cluster=False):
         m = model()
         res = fit_sm(m, cov)
         holder["wss"] = float(np.sum(np.asarray(m.wendog) ** 2))
+        holder["resid_amp"] = resid_amp(np.asarray(m.wendog, float), np.asarray(res.wresid, float))
         fields, errors = result_fields(res, alpha)
         holder["errors"] = errors
         if kind == "cluster2":
@@ -225,6 +242,8 @@ def build(rng, index, which, cluster=False):
     if holder.get("errors"):
         meta["sm_field_errors"] = holder["errors"]
     info = design_info(Xw)
+    if expected is not None and holder.get("resid_amp") is not None:
+        meta["resid_amp"] = holder["resid_amp"]
     if kind != "nonrobust":
         # an observation with leverage 1 has a rounding-noise residual: HC2/HC3 are infinite/NaN
         # in theory and decided by rounding in practice, and every sandwich uses that residual

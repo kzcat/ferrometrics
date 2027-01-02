@@ -5,9 +5,52 @@ use ferrometrics::Error;
 use ferrometrics::regression::{ClusterOptions, CovType, Gls, Ols, RegressionResults, Wls};
 
 use super::common::{
-    ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, cond2_tol_scaled,
-    max_abs, t_abs_from_bse,
+    ABS_FLOOR, Case, Handler, MAX_TOL, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol,
+    cond2_tol_scaled, max_abs, t_abs_from_bse,
 };
+
+/// The largest `|rust - statsmodels| / sqrt(c_ii * c_jj)` of an off-diagonal `cov_params` entry,
+/// in units of `eps * resid_amp * cond * leverage_amp` (`meta.resid_amp`: the largest relative
+/// rounding error of a residual, in units of eps, `tools/differential/models/regression.py`;
+/// `leverage_amp` of the HC2/HC3 handler), was at most 7.4 over 32,249 entries of 1,330 full-rank
+/// robust cases of condition below 1e3 (ols, wls and gls, 6 seeds; HAC 7.4, HC2 and HC3 0.15;
+/// findings (aa)); the factor is twice that.
+const COV_NOISE_FACTOR: f64 = 16.0;
+
+/// The floor of an off-diagonal `cov_params` entry of a robust covariance, as a fraction of
+/// `sqrt(c_ii * c_jj)`: `COV_NOISE_FACTOR * eps * resid_amp * cond * leverage_amp`, at most
+/// [`MAX_TOL`]. `resid_amp` is a maximum over the observations and is capped at `1 / eps`, so a
+/// single residual that is rounding noise would otherwise push the fraction far above 5% and
+/// (through `clamp_tol`) skip every off-diagonal entry of the case, although the others are well
+/// determined. The entry is always compared: a noise of more than 5% of `sqrt(c_ii * c_jj)` in an
+/// off-diagonal entry would put the diagonal of that case far outside its own tolerance too.
+fn cov_noise_frac(resid_amp: f64, cond: f64, leverage_amp: f64) -> f64 {
+    (COV_NOISE_FACTOR * f64::EPSILON * resid_amp * cond * leverage_amp).min(MAX_TOL)
+}
+
+#[test]
+fn cov_noise_floor_never_exceeds_the_cap() {
+    let cap = 1.0 / f64::EPSILON;
+    // a residual that is rounding noise (`resid_amp` at its cap), a leverage of 1 within
+    // rounding, an ill-conditioned design: the floor stays at 5% of `sqrt(c_ii * c_jj)`
+    for (amp, cond, lev) in [
+        (cap, 1.0, 1.0),
+        (cap, 999.0, 1.0),
+        (cap, 999.0, 1e9),
+        (1.0, 1e300, 1e300),
+        (f64::INFINITY, 1e3, 1.0),
+    ] {
+        assert_eq!(
+            cov_noise_frac(amp, cond, lev),
+            MAX_TOL,
+            "{amp} {cond} {lev}"
+        );
+    }
+    // below the cap it is the measured multiple: the case of issue #125 (resid_amp 1.7e6,
+    // condition 4.4) gets 2.7e-8
+    let f = cov_noise_frac(1716785.642682314, 4.430972828839115, 1.0);
+    assert!((f - 2.7e-8).abs() < 0.1e-8, "{f}");
+}
 
 pub const HANDLERS: &[(&str, Handler)] = &[
     ("ols", ols),
@@ -293,7 +336,37 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
         .flat_map(|i| (0..res.cov_params.ncols()).map(move |j| (i, j)))
         .map(|(i, j)| res.cov_params[(i, j)])
         .collect();
-    push(&mut o, "cov_params", &cov, tol_cov, nw(&cov, tol_cov));
+    // An off-diagonal entry that is 0 or tiny next to the diagonal is compared against the noise of
+    // the residuals that build it (findings (aa)), as a fraction of `sqrt(c_ii * c_jj)`.
+    let kc = res.cov_params.nrows();
+    let base = nw(&cov, tol_cov).unwrap_or(ABS_FLOOR * max_abs(&cov));
+    let noise_frac = c
+        .meta_f64("resid_amp")
+        // measured for HC0-HC3 and HAC (findings (aa)); the cluster models passed without it
+        .filter(|_| robust && !c.str("cov_type").starts_with("cluster"))
+        .map(|amp| cov_noise_frac(amp, cond, leverage_amp));
+    let cov_abs: Vec<f64> = (0..kc * kc)
+        .map(|idx| {
+            let (i, j) = (idx / kc, idx % kc);
+            match noise_frac {
+                Some(f) if i != j && !normwise => {
+                    let geo = (res.cov_params[(i, i)] * res.cov_params[(j, j)])
+                        .abs()
+                        .sqrt();
+                    // a diagonal entry that is infinite or NaN (HC2 or HC3 at a leverage of 1): the
+                    // entries are compared as classes, and no floor is made of it
+                    if geo.is_finite() {
+                        base.max(f * geo)
+                    } else {
+                        base
+                    }
+                }
+                _ => base,
+            }
+        })
+        .collect();
+    o.push("cov_params", cov.iter().copied(), tol_cov)
+        .with_abs_each(cov_abs);
     // Residuals and fitted values are accurate relative to the size of y, not to each entry.
     push(
         &mut o,
@@ -314,4 +387,32 @@ pub fn wls(c: &Case) -> Result<Out, Error> {
 }
 pub fn gls(c: &Case) -> Result<Out, Error> {
     run(c, "gls")
+}
+
+/// Measurement probe for findings/README.md (aa): writes `index cov_params` (row-major, shortest
+/// round-trip decimals) of ferrometrics for every case of `$FERROMETRICS_DIFF_DIR/<model>.jsonl`
+/// (`$FERROMETRICS_PROBE_MODEL`, one of `ols`, `wls`, `gls`) to `$FERROMETRICS_PROBE_OUT`, for
+/// `tools/differential/cov_noise_ref.py` to compare with its mpmath reference. Run with
+/// `cargo test --release --test differential cov_params_probe -- --ignored`.
+#[test]
+#[ignore = "measurement probe, needs FERROMETRICS_DIFF_DIR, FERROMETRICS_PROBE_MODEL and FERROMETRICS_PROBE_OUT"]
+fn cov_params_probe() {
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
+    let model = var("FERROMETRICS_PROBE_MODEL");
+    assert!(
+        ["ols", "wls", "gls"].contains(&model.as_str()),
+        "unknown model {model}"
+    );
+    let path = std::path::Path::new(&var("FERROMETRICS_DIFF_DIR")).join(format!("{model}.jsonl"));
+    let mut out = String::new();
+    for c in super::common::load_cases(&path) {
+        if let Ok(res) = fit(&c, &model) {
+            let cov: Vec<String> = (0..res.cov_params.nrows())
+                .flat_map(|i| (0..res.cov_params.ncols()).map(move |j| (i, j)))
+                .map(|(i, j)| format!("{:e}", res.cov_params[(i, j)]))
+                .collect();
+            out.push_str(&format!("{} {}\n", c.index, cov.join(" ")));
+        }
+    }
+    std::fs::write(var("FERROMETRICS_PROBE_OUT"), out).expect("write probe output");
 }

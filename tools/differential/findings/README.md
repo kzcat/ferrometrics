@@ -1597,6 +1597,88 @@ is now one of the new wide-scale cases (Cauchy residuals near 1e147, statsmodels
 generator draws it with the wide scale, so the raw negative statistic of #141 is kept by index
 222 alone.
 
+## (aa) `cov_params`: an off-diagonal entry that is 0 in exact arithmetic (issue #125)
+
+The whole-harness run of seed 409 on the branch of #120 failed one case: `wls` index 116, HAC
+(`maxlags` 3, `use_correction`), n = 4, two dummy columns (observations 0, 1 and 2, 3), weights
+from 3e-3 to 9e2, a leverage of 1 - 3.7e-6, condition 4.4. Only the off-diagonal `cov_params`
+entries failed: ferrometrics -6.7e-22, statsmodels -2.9e-23, against a relative tolerance of 4.5e-6.
+
+Who is right: both. `tools/differential/mpref.py` (60 digits, on the inputs as doubles) gives
+2.3e-68 for the entry, and by hand it is 0: with `a` and `b` the weighted scores `x_ij * e_i` of the
+two groups (`a_1 = -a_0`, `b_3 = -b_2`, because the weighted residuals of a dummy group sum to 0), the
+cross term of the HAC sum is `-3/4 ab + ab - 1/4 ab` over lags 1 to 3, which cancels. Each library
+forms that sum from residuals that carry rounding noise: `e_0 = 3.7e-7` is the difference of two
+numbers of size 0.63, so it has a relative error of `eps * 0.63 / 3.7e-7` = 3.8e-10 (`resid_amp`
+1.7e6 below), and the products `ab` that should cancel differ by about that relative amount. The entry
+left over is 1.7e-10 (ferrometrics) and 7e-12 (statsmodels) of `sqrt(c_00 * c_11)`; the diagonal of
+both libraries is off by the same noise (`c_00`: ferrometrics 2.8e-10, statsmodels 4.6e-11 relative
+to the 60-digit value). There is no defect in `src/regression`: the same value comes out of any
+implementation that forms `e = y - X b`.
+
+The harness compared that entry relative to itself (relative 4.5e-6) with an absolute floor of 1e-12
+of the largest entry of the field (here 1.2e-22, against a difference of 6.4e-22). An entry
+that is 0 in exact arithmetic (orthogonal dummy groups, a HAC sum whose terms cancel) can never
+pass that way. The leverage rule of (w) does not apply: HAC does not divide by `1 - h`, and the
+cut-off of `leverage_one` is 1e-6 at this condition, so the case stays non-gray.
+
+Measurement (`tools/differential/cov_noise_ref.py` with the `cov_params_probe` test of
+`tests/differential/regression.rs`, a 60-digit reference of `mpref.py`): seeds 409 to 414, 400
+cases each of ols, wls and gls, every full-rank case with a robust covariance (HC0 to HC3, HAC;
+gray cases excluded) and every entry, 85,001 entries of 2,332 cases (GLS with n up to 40 only: the
+60-digit solve of the larger ones takes minutes). The quantity compared is `|rust - statsmodels| /
+sqrt(c_ii * c_jj)` of the entry, against `eps * resid_amp * cond * leverage_amp`, where
+`resid_amp = max_i |y_i| / |e_i|` of the weighted response and residuals
+(`meta.resid_amp` of the generator, at most `1 / eps`; the relative error of the worst residual
+in units of eps), `cond` is the condition number of the design and `leverage_amp = 1 + k / (1 - h_max)`
+(k = 1 for HC2, 2 for HC3, 0 otherwise; the factor the handler already uses for `tol_cov`).
+Condition below 1e3 (1,330 cases, 32,249 off-diagonal entries; the norm-wise floor
+`tol * max|cov|` already covers the rest):
+
+| Covariance | Entries | Largest ratio | Without `leverage_amp` |
+|---|---|---|---|
+| HAC | 12,154 | 7.4 | 7.4 |
+| HC0 | 4,946 | 1.0 | 1.0 |
+| HC1 | 3,982 | 0.53 | 0.53 |
+| HC2 | 4,627 | 0.15 | 2.6 |
+| HC3 | 6,540 | 0.11 | 36 |
+
+The largest ratio over all is 7.4 (ols, HAC, seed 411 index 132, condition 257). The HC3 ratio
+without `leverage_amp` reaches 36 (gls seed 413 index 304), which is why the factor of the
+handler's `tol_cov` is part of the unit. The floor (`COV_NOISE_FACTOR` in
+`tests/differential/regression.rs`, used for off-diagonal entries of robust covariances at
+condition below 1e3) is 16 times that unit, about twice the largest ratio:
+`clamp_tol(16 * eps * resid_amp * cond * leverage_amp) * sqrt(c_ii * c_jj)`.
+For the failing case it is 16 * 2.2e-16 * 1.7e6 * 4.4 = 2.7e-8 of `sqrt(c_00 * c_11)` = 1.1e-19,
+against a difference of 6.4e-22. 323 of the 32,249 entries exceed one unit of
+`eps * resid_amp * cond` (HC2 and HC3 without `leverage_amp` among them).
+
+`resid_amp` is a maximum over the observations, not an average weighted by how much each
+observation's score contributes to the covariance. One residual that is rounding noise (an
+observation fitted exactly, a leverage of 1) sets `resid_amp` to its cap `1 / eps` for the whole
+case, although its score adds almost nothing to the sandwich. The unit is therefore an upper bound
+of the noise of the entries of such a case, and a factor weighted by each observation's score
+(`|x_i e_i|` against the sum) would be tighter. That is a note, not done: the floor is sized by what
+was measured with this unit.
+
+The fraction is capped at `MAX_TOL` (5%) of `sqrt(c_ii * c_jj)` (`cov_noise_frac` in
+`tests/differential/regression.rs`, with a unit test at `resid_amp = 1 / eps`) and never goes
+through `clamp_tol`, so that an off-diagonal entry is always compared. A first version passed it
+through `clamp_tol` and skipped every off-diagonal entry of a case above 5% (1 more ols case on seed
+409, 276 against 275 cases with a skipped field). A noise of more than 5% of `sqrt(c_ii * c_jj)` in
+an off-diagonal entry would put the diagonal of that case far outside its own tolerance too, so the
+cap adds no failure mode of its own: seeds 409 to 414 (ols, wls and gls, 400 cases each, release,
+the generator of this branch) have no mismatch, and in seed 409 the floor reaches the cap in 62
+robust cases of condition below 1e3 (`16 * eps * resid_amp * cond * leverage_amp` above 0.05), all of
+them `meta.gray`. Cases skipped at 5% in
+the seeds 409 to 414 (ols / wls / gls): 275 / 244 / 270, 256 / 247 / 242, 249 / 231 / 265,
+270 / 249 / 257, 257 / 234 / 259 and 259 / 225 / 261. The one wls case more than without the floor
+on seed 409 (244 against 243) is index 116 itself, which is counted as skipped once it is no longer
+a mismatch; its floor is 2.7e-8.
+
+The generator records `meta.resid_amp` for every ols, wls and gls case. The case is kept as
+`tests/differential/regressions/wls.jsonl` (CI input regenerated, `meta.source`).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
