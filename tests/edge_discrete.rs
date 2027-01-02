@@ -290,3 +290,87 @@ fn hypothesis_tests_accept_indefinite_covariance() {
         assert!(t.sd.iter().all(|v| v.is_nan()));
     }
 }
+
+/// `get_margeff`: option strings, `atexog`, the discrete options and `at='all'`.
+#[test]
+fn margeff_rejects_invalid_options() {
+    use ferrometrics::discrete::{AtExog, MargeffAt, MargeffMethod, MargeffOptions};
+    // statsmodels' `_check_margeff_args`.
+    assert!("foo".parse::<MargeffAt>().is_err());
+    assert!("average".parse::<MargeffAt>().is_err());
+    assert!("dxdy".parse::<MargeffMethod>().is_err());
+    assert!("".parse::<MargeffMethod>().is_err());
+    let one = |v: f64| DVector::from_element(1, v);
+    for res in fitted_both() {
+        let ok = res.get_margeff(&MargeffOptions::new()).unwrap();
+        assert!(ok.conf_int(0.0).is_err() && ok.conf_int(1.0).is_err());
+        assert!(ok.summary_frame(f64::NAN).is_err());
+        // `at='all'` has no inference; get_margeff_all needs it.
+        let all = MargeffOptions::new().at(MargeffAt::All);
+        assert!(res.get_margeff(&all).is_err());
+        assert!(res.get_margeff_all(&MargeffOptions::new()).is_err());
+        assert_eq!(res.get_margeff_all(&all).unwrap().shape(), (12, 1));
+        // `_check_discrete_args`: dyex / eyex and median / zero with dummy or count.
+        for (flag_dummy, flag_count) in [(true, false), (false, true), (true, true)] {
+            let base = MargeffOptions::new().dummy(flag_dummy).count(flag_count);
+            for bad in [
+                base.clone().method(MargeffMethod::Eyex),
+                base.clone().method(MargeffMethod::Dyex),
+                base.clone().at(MargeffAt::Median),
+                base.clone().at(MargeffAt::Zero),
+                base.clone().at(MargeffAt::All).method(MargeffMethod::Dyex),
+            ] {
+                assert!(res.get_margeff(&bad).is_err(), "{bad:?}");
+                // `at='all'` is allowed with the discrete options, `dyex` / `eyex` are not.
+                let as_all = bad.clone().at(MargeffAt::All);
+                let ex = matches!(bad.method, MargeffMethod::Eyex | MargeffMethod::Dyex);
+                assert_eq!(res.get_margeff_all(&as_all).is_err(), ex, "{as_all:?}");
+            }
+            // A design without a binary or count column: statsmodels ignores the flag.
+            let m = res.get_margeff(&base).unwrap();
+            assert_eq!((m.dummy_idx.clone(), m.count_idx.clone()), (None, None));
+            assert_eq!(m.margeff, ok.margeff);
+        }
+        // atexog of the wrong shape, a missing column, non-finite values.
+        let bad_atexog = [
+            AtExog::Array(DMatrix::zeros(1, 3)),
+            AtExog::Array(DMatrix::zeros(1, 1)),
+            AtExog::Array(DMatrix::zeros(0, 2)),
+            AtExog::Array(DMatrix::from_row_slice(1, 2, &[1.0, f64::NAN])),
+            AtExog::Columns(vec![(2, one(1.0))]),
+            AtExog::Columns(vec![(1, DVector::from_element(5, 1.0))]),
+            AtExog::Columns(vec![(1, DVector::zeros(0))]),
+            AtExog::Columns(vec![(1, one(f64::INFINITY))]),
+        ];
+        for a in bad_atexog {
+            let o = MargeffOptions::new().atexog(a);
+            assert!(res.get_margeff(&o).is_err(), "{o:?}");
+            assert!(res.get_margeff_all(&o.clone().at(MargeffAt::All)).is_err());
+        }
+        // The result fields are public: parameters that no longer fit the design.
+        let mut tampered = res.clone();
+        tampered.params = DVector::zeros(3);
+        assert!(tampered.get_margeff(&MargeffOptions::new()).is_err());
+        let mut tampered = res.clone();
+        tampered.cov_params[(0, 0)] = f64::NAN;
+        assert!(tampered.get_margeff(&MargeffOptions::new()).is_err());
+        let mut tampered = res.clone();
+        tampered.exog_names.pop();
+        assert!(tampered.get_margeff(&MargeffOptions::new()).is_err());
+    }
+}
+
+/// An `ey` method where the predicted probability underflows to 0 has no finite effect
+/// (statsmodels returns NaN or inf): `Err`, not NaN.
+#[test]
+fn margeff_non_finite_is_an_error() {
+    use ferrometrics::discrete::{AtExog, MargeffMethod, MargeffOptions};
+    for res in fitted_both() {
+        let sign = -res.params[1].signum();
+        let far = AtExog::Array(DMatrix::from_row_slice(1, 2, &[1.0, sign * 1e6]));
+        let o = MargeffOptions::new()
+            .method(MargeffMethod::Eydx)
+            .atexog(far);
+        assert!(res.get_margeff(&o).is_err());
+    }
+}

@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `BinaryResults::get_margeff`, statsmodels' `get_margeff(at, method, atexog, dummy, count)` of
+  Logit and Probit results (`statsmodels.discrete.discrete_margins`) (#137): the marginal effects
+  of the non-constant columns at `MargeffAt` overall, mean, median or zero, as `MargeffMethod`
+  dydx, eyex, dyex or eydx, at user values (`AtExog`, a dictionary of columns or an array), with
+  binary (`dummy`) and count (`count`) columns as discrete changes; standard errors by the delta
+  method, z statistics, p-values, `conf_int` and `summary_frame` in `DiscreteMargins`.
+  `BinaryResults::get_margeff_all` returns the effects at each observation (`at='all'`, which has
+  no inference in statsmodels). statsmodels differentiates the effects with complex steps; the
+  derivative is analytic here and agrees with it to rounding.
 - `nonparametric::lowess`, statsmodels' `lowess` (`statsmodels.nonparametric.smoothers_lowess`), with
   the options `LowessOptions` (`frac`, `it`, `delta`, `xvals`, `is_sorted`, `missing`,
   `return_sorted`) (#114). It is a step by step port of the Cython routine `_lowess` and of the
