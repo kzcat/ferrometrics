@@ -9,7 +9,7 @@ ill-conditioned design:
 
     uv run tools/differential/mpref.py <dir>/ols.jsonl <line-number>
 
-Prints params / bse (for the case's cov_type) at 60 digits next to statsmodels'
+Prints params / bse / cov_params (for the case's cov_type) at 60 digits next to statsmodels'
 recorded values. Not part of the nightly run.
 """
 import json
@@ -24,13 +24,10 @@ def M(rows):
     return mp.matrix([[mp.mpf(v) for v in r] for r in rows])
 
 
-def main(path, line):
-    with open(path) as fh:
-        for i, l in enumerate(fh, 1):
-            if i == line:
-                c = json.loads(l)
-                break
-    inp, ex = c["input"], c["expected"]
+def reference(c):
+    """60-digit `beta`, `cov` (the case's cov_type), residuals `e` and leverages `H` of the
+    weighted problem of a case (`X` and `y` are the weighted ones)."""
+    inp = c["input"]
     X = M(inp["x"])
     y = mp.matrix([mp.mpf(v) for v in inp["y"]])
     n, k = X.rows, X.cols
@@ -76,6 +73,20 @@ def main(path, line):
             if inp["use_correction"]:
                 S *= mp.mpf(n) / (n - k)
         cov = XtXi * S * XtXi
+    return {"X": X, "y": y, "n": n, "k": k, "model": model, "beta": beta, "cov": cov, "e": e,
+            "H": None if ct == "nonrobust" else H}
+
+
+def main(path, line):
+    with open(path) as fh:
+        for i, l in enumerate(fh, 1):
+            if i == line:
+                c = json.loads(l)
+                break
+    inp, ex = c["input"], c["expected"]
+    ct = inp["cov_type"]
+    r = reference(c)
+    X, n, k, model, beta, cov = r["X"], r["n"], r["k"], r["model"], r["beta"], r["cov"]
     # robust F test of all slopes (only when there is an explicit constant column or none)
     const_idx = [j for j in range(k) if all(X[i, j] == X[0, j] for i in range(n)) and X[0, j] != 0] if model == "ols" else []
     idx = [j for j in range(k) if j not in const_idx[:1]]
@@ -89,6 +100,12 @@ def main(path, line):
         print(j, "params", mp.nstr(beta[j], 15), ex["params"][j] if isinstance(ex["params"], list) else ex["params"])
     for j in range(k):
         print(j, "bse   ", mp.nstr(mp.sqrt(cov[j, j]), 15), ex["bse"][j])
+    # cov_params next to statsmodels' entries (row-major); an entry that is 0 in exact
+    # arithmetic shows the size of the rounding noise of the recorded value
+    for i in range(k):
+        for j in range(k):
+            sm_v = ex["cov_params"][i][j] if isinstance(ex["cov_params"][0], list) else ex["cov_params"][i * k + j]
+            print(i, j, "cov_params", mp.nstr(cov[i, j], 15), sm_v)
 
 
 if __name__ == "__main__":

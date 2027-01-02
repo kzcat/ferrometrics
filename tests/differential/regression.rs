@@ -7,6 +7,12 @@ use super::common::{
     ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs, t_abs_from_bse,
 };
 
+/// The largest `|rust - statsmodels| / sqrt(c_ii * c_jj)` of an off-diagonal `cov_params` entry,
+/// in units of `eps * resid_amp * cond` (`meta.resid_amp`: the largest relative rounding error of
+/// a residual, in units of eps; `tools/differential/models/regression.py`), was 8.0 over the
+/// full-rank robust cases of condition below 1e3 of 6 seeds (findings (x)); the factor is twice that.
+const COV_NOISE_FACTOR: f64 = 16.0;
+
 pub const HANDLERS: &[(&str, Handler)] = &[("ols", ols), ("wls", wls), ("gls", gls)];
 
 fn cov_type(c: &Case) -> CovType {
@@ -243,7 +249,29 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
         .flat_map(|i| (0..res.cov_params.ncols()).map(move |j| (i, j)))
         .map(|(i, j)| res.cov_params[(i, j)])
         .collect();
-    push(&mut o, "cov_params", &cov, tol_cov, nw(&cov, tol_cov));
+    // An off-diagonal entry that is 0 or tiny next to the diagonal is compared against the noise of
+    // the residuals that build it (findings (x)), as a fraction of `sqrt(c_ii * c_jj)`.
+    let kc = res.cov_params.nrows();
+    let base = nw(&cov, tol_cov).unwrap_or(ABS_FLOOR * max_abs(&cov));
+    let noise_frac = c
+        .meta_f64("resid_amp")
+        .filter(|_| robust)
+        .map(|amp| clamp_tol(COV_NOISE_FACTOR * f64::EPSILON * amp * cond));
+    let cov_abs: Vec<f64> = (0..kc * kc)
+        .map(|idx| {
+            let (i, j) = (idx / kc, idx % kc);
+            match noise_frac {
+                Some(f) if i != j && !normwise => {
+                    let geo = (res.cov_params[(i, i)] * res.cov_params[(j, j)]).abs().sqrt();
+                    let floor = if f.is_infinite() { f } else { f * geo };
+                    base.max(floor)
+                }
+                _ => base,
+            }
+        })
+        .collect();
+    o.push("cov_params", cov.iter().copied(), tol_cov)
+        .with_abs_each(cov_abs);
     // Residuals and fitted values are accurate relative to the size of y, not to each entry.
     push(
         &mut o,
@@ -264,4 +292,32 @@ pub fn wls(c: &Case) -> Result<Out, Error> {
 }
 pub fn gls(c: &Case) -> Result<Out, Error> {
     run(c, "gls")
+}
+
+/// Measurement probe for findings/README.md (x): writes `index cov_params` (row-major, shortest
+/// round-trip decimals) of ferrometrics for every case of `$FERROMETRICS_DIFF_DIR/<model>.jsonl`
+/// (`$FERROMETRICS_PROBE_MODEL`, one of `ols`, `wls`, `gls`) to `$FERROMETRICS_PROBE_OUT`, for
+/// `tools/differential/cov_noise_ref.py` to compare with its mpmath reference. Run with
+/// `cargo test --release --test differential cov_params_probe -- --ignored`.
+#[test]
+#[ignore = "measurement probe, needs FERROMETRICS_DIFF_DIR, FERROMETRICS_PROBE_MODEL and FERROMETRICS_PROBE_OUT"]
+fn cov_params_probe() {
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
+    let model = var("FERROMETRICS_PROBE_MODEL");
+    assert!(
+        ["ols", "wls", "gls"].contains(&model.as_str()),
+        "unknown model {model}"
+    );
+    let path = std::path::Path::new(&var("FERROMETRICS_DIFF_DIR")).join(format!("{model}.jsonl"));
+    let mut out = String::new();
+    for c in super::common::load_cases(&path) {
+        if let Ok(res) = fit(&c, &model) {
+            let cov: Vec<String> = (0..res.cov_params.nrows())
+                .flat_map(|i| (0..res.cov_params.ncols()).map(move |j| (i, j)))
+                .map(|(i, j)| format!("{:e}", res.cov_params[(i, j)]))
+                .collect();
+            out.push_str(&format!("{} {}\n", c.index, cov.join(" ")));
+        }
+    }
+    std::fs::write(var("FERROMETRICS_PROBE_OUT"), out).expect("write probe output");
 }
