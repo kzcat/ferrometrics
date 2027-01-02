@@ -13,7 +13,8 @@ from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 import binom_roots
-from common import Skip, collect_fields, design_info, draw_column, draw_n, log_uniform_int, make_design, run_sm
+from common import (Skip, collect_fields, design_info, draw_column, draw_n, leverage_one, log_uniform_int,
+                    make_design, run_sm)
 from models.formula import frame_json
 from models.regression import draw_p
 
@@ -201,6 +202,12 @@ def build_het(rng, index, which):
             "sm_error": err, "meta": meta}
 
 
+# The floor below which `het_arch` of ferrometrics rejects a negative LM or F statistic, per row of the
+# auxiliary regression (`NEGATIVE_STAT_TOL` in src/stats/diagnostic.rs): a negative statistic below it is
+# the documented divergence of issue #141, not rounding noise of an R-squared that is 0.
+ARCH_NEGATIVE_STAT = 1e-9
+
+
 def arch_series(rng, n):
     """A residual series: white noise, heavy tails, ARCH(1), or a constant (all squares equal)."""
     kind = str(rng.choice(["normal", "t3", "arch", "cauchy", "constant", "zero_runs"],
@@ -257,6 +264,15 @@ def build_het_arch(rng, index):
             meta["gray"] = True
         if ddof > m:
             divergence = "het_arch rejects a ddof above the observations of the auxiliary regression (documented)"
+        elif (not meta["gray"] and expected is not None
+              and any(float(expected[k]) < -ARCH_NEGATIVE_STAT * m for k in ("lm", "fvalue"))):
+            # statsmodels returns a negative LM or F statistic when the auxiliary regression loses its
+            # constant to the pinv cut-off (heavy-tailed squares 1e15 times larger than the constant
+            # column: the design is fitted with a rank below its column count, and `ssr` exceeds the
+            # centered `tss`); ferrometrics returns its documented error there (findings (b), issue
+            # #141). Only outside the gray band: there the rank decision is rounding noise, and the
+            # harness already accepts an `Err` as well as a result.
+            divergence = "het_arch rejects a negative LM or F statistic of a rank-deficient auxiliary regression (documented)"
     return {"kind": f"het_arch-{kind}", "input": inp, "expected": expected, "sm_error": err, "meta": meta,
             "divergence": divergence}
 
@@ -332,7 +348,7 @@ def build_linear_reset(rng, index):
                 keep = np.abs(np.diag(R)) > 1e-12 * np.abs(R).max()
                 h = np.sum(Q[:, keep] ** 2, axis=1)
                 meta["max_leverage"] = float(h.max())
-                if h.max() > 1 - 1e-6:
+                if leverage_one(h.max(), info["cond"]):
                     meta["gray"] = True
                     meta["leverage1"] = True
             if aug.shape[1] > n:
@@ -425,7 +441,7 @@ def build_anova(rng, index):
         keep = np.abs(np.diag(R)) > 1e-12 * np.abs(R).max()
         h = np.sum(Q[:, keep] ** 2, axis=1)
         meta["max_leverage"] = float(h.max())
-        if h.max() > 1 - 1e-6:
+        if leverage_one(h.max(), info["cond"]):
             meta["gray"] = True  # leverage 1: rounding-noise residual, HC2/HC3 infinite in theory
             meta["leverage1"] = True
     if n - X.shape[1] <= 2 and (robust or typ != 1):

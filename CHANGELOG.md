@@ -39,7 +39,9 @@ All notable changes to this project are documented here. The format follows
   statsmodels 0.14.6 (#115). `het_arch` returns `HetTestResult`; `linear_reset` takes the
   response and the design of the OLS fit and returns `WaldTestResults`. Not implemented:
   `test_type="princomp"`, `store=True`, and `acorr_lm` itself. `linear_reset` rejects
-  `CovType::Hac`, which statsmodels 0.14.6 fails on with a `KeyError`.
+  `CovType::Hac`, which statsmodels 0.14.6 fails on with a `KeyError`. Like `het_breuschpagan`
+  and `het_white`, `het_arch` returns `Err` instead of statsmodels' negative LM or F statistic when
+  the constant of the auxiliary regression is lost to rounding (#141).
 - `tsa::seasonal_decompose` (`statsmodels.tsa.seasonal.seasonal_decompose`, #113): seasonal
   decomposition by moving averages with the additive and multiplicative models, an explicit
   `period`, the default centered filter or a user filter, `two_sided` true and false, and
@@ -103,6 +105,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- HC2 and HC3 of the regression models (`RegressionResults`, and so `linear_reset` and the robust
+  ANOVA) no longer return a covariance of rounding noise for an observation whose leverage is 1
+  within rounding (#127). `1 - h_ii` of such an observation is rounding noise of either sign, so
+  the weights `e_i^2 / (1 - h_ii)` were huge or negative and `linear_reset` returned a chi-squared
+  statistic of -1.9e14. A leverage with `1 - h_ii` below `2 * eps * cond` (`cond` the condition of
+  the design above the pinv cut-off; the largest error of `h_ii` measured against 60-digit
+  leverages on 1231 designs was 1.0 times `eps * max(1, cond)`) now counts as exactly 1, which
+  gives the infinite covariance statsmodels returns when its `1 - h_ii` rounds to 0.
 - `Logit` and `Probit` with 2 to 4 parameters: the covariance was the inverse of the Hessian
   computed with nalgebra's explicit cofactor formulas, which lose more digits than the LU
   factorization of `numpy.linalg.inv` that statsmodels uses. It now uses LU. A Logit with four

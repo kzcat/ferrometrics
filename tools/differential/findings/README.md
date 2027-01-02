@@ -116,6 +116,23 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
   acf/pacf/kpss/Ljung-Box/AutoReg, `durbin_watson` with fewer than 2 residuals, `ztest` with a
   `ddof` that leaves no degrees of freedom, `adfuller` with a perfect fit, GLM response outside the
   family's support, zero WLS weights, `llr_pvalue` NaN with `df_model = 0`.
+* `het_arch` of a heavy-tailed series whose squares reach about 1e17 (issue #141): the constant
+  column of the auxiliary regression has a singular value of about 2e-16 of the largest, below the
+  pinv cut-off and outside the gray band, so both libraries fit it with a rank one below its column
+  count, and `ssr` exceeds the centered `tss`. statsmodels returns a negative LM and F statistic;
+  ferrometrics returns its documented `Err`, as `het_breuschpagan` and `het_white` do. Against a
+  90-digit least-squares fit of the same design, seed 20270103 index 222 (Cauchy, n 1063, nlags 12)
+  has R-squared 1.2e-4, LM 0.128 and F 0.0105, where statsmodels gives -3.40 and -0.305, and seed 11
+  index 237 (Cauchy, n 254, nlags 2, ddof 4) has LM 0.0369 and F 0.0185, where statsmodels gives
+  -2.30 and -2.30; statsmodels on the series divided by its standard deviation gives the 90-digit
+  values to 6 digits. The generator marks the divergence when statsmodels' LM or F is below
+  `-1e-9 * nobs` (the floor of `NEGATIVE_STAT_TOL` in `src/stats/diagnostic.rs`) and the design is
+  not gray. Over seeds 20270103, 20261227, 11 and 12 (1000 het_arch cases each) that is these two
+  cases (both in `tests/differential/regressions/het_arch.jsonl`). Another 266 cases have a negative
+  statsmodels statistic inside the gray band (118 of them constant squares, where R-squared is
+  0/0); Rust returns `Err` on all of them, which the harness accepts for a gray case, and the rule
+  leaves them gray. Where the lost constant leaves the statistic positive, both libraries return
+  the same wrong value (residuals scaled by 1e8: LM 2.60 instead of 5.95): issue #143.
 
 ## (c) Tolerances that depend on the input (all in `tests/differential/common.rs`)
 
@@ -1395,6 +1412,40 @@ Local runs of the lowess model (19 seeds, 19,000 cases, the 3 above included): 0
 count per seed was 14 to 28 (393 in all).
 
 
+## (w) HC2 and HC3: a leverage that is 1 within rounding (issue #127)
+
+`linear_reset` (PR #123) found a case where statsmodels raised and ferrometrics returned a chi-squared
+statistic of -1.9e14: HC2 divides the squared residual by `1 - h_ii`, and for an observation whose
+leverage is 1 in exact arithmetic `1 - h_ii` is rounding noise of either sign (seed 3, index 266,
+n = 7, condition 2.1e18, rank 2 of 4; index 204, `1 - h` within 3e-8 of 0 at condition 1.2e10).
+statsmodels gives `inf` only when its `1 - h` rounds to exactly 0.
+
+Measurement of the error of `1 - h_ii` as ferrometrics computes it (`x_i . pinv(X)[:, i]`, the pinv
+cut-off 1e-15): 1231 designs (n 5 to 120, k 2 to 12; condition 1 to 1e15 by construction, designs with
+one dominant row, powers of fitted values and dummy designs), against the leverage from the 50-digit
+SVD of mpmath with the same singular-value cut-off. The error of a row never exceeded
+`1.0 * eps * max(1, cond * h_ii)` (`cond` = largest over smallest singular value above the cut-off;
+the largest ratio was 0.2 to 0.8 per decade of `cond` above 10, 1.0 at `cond` near 1, where it is the rounding
+of `h_ii` itself, and the median row was 0.02). Without `cond` as the scale the ratio reaches 1e13, so
+the error is the conditioning, not `n` or `k`. Computing `h` from the rows of `U` instead of
+`pinv` has the same error (1.0 maximum), so the rule below does not depend on that choice.
+
+The rule (`LEVERAGE_ROUNDING` in `src/regression/linear_model.rs`): `1 - h_ii <= 2 * eps * max(1,
+cond)` counts as `1 - h_ii = 0`, so that `sq / 0` gives what statsmodels gives for an exact 1. The
+generator marks a case `gray` + `leverage1` when `1 - h_max` is below `max(1e-6, 4 * eps * cond)`
+(`leverage_one` in `common.py`: twice the library's cut-off, because the QR leverage of the
+generator and the pinv leverage of the library may fall on either side of it). That replaces the
+fixed `1 - 1e-6` in `models/regression.py` and `models/stats.py` (anova, `linear_reset`). A first
+version of the rule with the library change only left one non-gray case failing (seed 2,
+`linear_reset` index 1163, condition 5.6e9, `1 - h = 1.2e-6`: statsmodels' own `h` has an error of
+the same size there), and 57 more cases, mostly `linear_reset` with condition above 1e13, that
+the harness compares only as NaN/finite, became gray.
+
+The parity fixtures `diff_ols_hc2_high_leverage` and `diff_ols_hc3_high_leverage` (`1 - h` of about
+2e-4, condition about 1e2) show that a leverage far from the cut-off is not touched; the edge test
+`hc2_hc3_treat_a_leverage_of_1_within_rounding_as_1` fails without the rule (finite, arbitrary
+standard errors and F 9.4 and 10.7 instead of infinite).
+
 ## (x) Cluster covariance (issue #138): a singular slope block, a zero variance, and few clusters
 
 The models `ols_cluster`, `wls_cluster` and `gls_cluster` (tools/differential/models/regression.py)
@@ -1443,6 +1494,7 @@ single one. A single cluster is a documented divergence (`Err`; statsmodels rais
 `mpref.py` learned the cluster covariances (`cluster_cov`), one-way and two-way, for these checks.
 Final local runs of the release build: seeds 1 to 9, 400 cases for each of the three models,
 0 failures (gray per seed and model 8 to 40, documented divergences 0 to 4).
+
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 

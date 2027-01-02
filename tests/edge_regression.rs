@@ -342,6 +342,48 @@ fn hypothesis_tests_on_degenerate_covariances() {
 }
 
 #[test]
+fn hc2_hc3_treat_a_leverage_of_1_within_rounding_as_1() {
+    // The augmented design of a linear_reset-like fit on a two-level regressor: the
+    // powers of the fitted values lie in the column space of `[1, x]`, so the first
+    // observation (the only one at x = 0) has leverage 1 in exact arithmetic and a
+    // rounding-noise residual, and `1 - h` is rounding noise of either sign. The covariance
+    // used to be arbitrary (finite, with weights of both signs); like statsmodels for a
+    // leverage that rounds to exactly 1, it is infinite, and the Wald tests return an error.
+    let xs = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    let y = DVector::from_vec(vec![0.3, 1.1, 0.7, 1.9, 0.2, 1.4, 0.9]);
+    let x = DMatrix::from_fn(7, 2, |i, j| if j == 0 { 1.0 } else { xs[i] });
+    let f = Ols::new(y.clone(), x).unwrap().fit().unwrap().fittedvalues;
+    let aug = DMatrix::from_fn(7, 4, |i, j| match j {
+        0 => 1.0,
+        1 => xs[i],
+        2 => f[i].powi(2),
+        _ => f[i].powi(3),
+    });
+    for cov in [CovType::Hc2, CovType::Hc3] {
+        let res = Ols::new(y.clone(), aug.clone())
+            .unwrap()
+            .fit_cov(cov)
+            .unwrap();
+        assert!(
+            res.bse.iter().all(|b| !b.is_finite()),
+            "{cov:?}: {:?}",
+            res.bse
+        );
+        assert!(res.fvalue.is_nan());
+        let r = DMatrix::from_row_slice(1, 4, &[0.0, 1.0, 0.0, 0.0]);
+        assert!(res.wald_test(&r, None, Some(false)).is_err());
+    }
+    // HC0 and HC1 do not divide by the leverage.
+    for cov in [CovType::Hc0, CovType::Hc1] {
+        let res = Ols::new(y.clone(), aug.clone())
+            .unwrap()
+            .fit_cov(cov)
+            .unwrap();
+        assert!(res.bse.iter().all(|b| b.is_finite()));
+    }
+}
+
+#[test]
 fn hypothesis_tests_reject_invalid_options() {
     use ferrometrics::stats::contrast::WaldOptions;
     let res = fitted();
