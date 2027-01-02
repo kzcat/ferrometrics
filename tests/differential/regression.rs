@@ -231,18 +231,35 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
     } else {
         tol_f
     };
-    // Confidence limits are `b -+ t * se`: floor each entry at the size of its own terms.
+    // Confidence limits are `b -+ q * se`: floor each entry at the size of its own terms, and never
+    // below the floors of the `params` and `bse` fields they are made of (`ABS_FLOOR` of the
+    // largest entry of each, the default of a field without `abs_each`, which `abs_each` would
+    // otherwise replace). A limit of an entry of `b` far below the norm of `b` is only as accurate
+    // as that entry: findings (ab), a rank-deficient GLS design whose `params[1]` is 5.7e-13 of a
+    // norm of 1, where statsmodels is 6e-5 and 1.5e-4 off an 80-digit reference on two machines.
+    // `q` is the quantile of the limits, read off them (`(hi - lo) / (2 se)`).
+    let q_ci = lo
+        .iter()
+        .zip(hi.iter())
+        .zip(res.bse.iter())
+        .filter(|(_, se)| se.is_finite() && **se > 0.0)
+        .map(|((l, h), se)| (h - l) / (2.0 * se))
+        .filter(|q| q.is_finite())
+        .fold(0.0_f64, f64::max);
+    let ci_inherited = ABS_FLOOR
+        * (max_abs(res.params.as_slice()) + q_ci * max_abs(res.bse.as_slice()));
     let ci_abs: Vec<f64> = res
         .params
         .iter()
         .zip(res.bse.iter())
         .map(|(b, se)| {
             let own = tol_t * (b.abs() + 2.0 * se.abs());
-            if normwise {
+            let own = if normwise {
                 own.max(tol_t * max_abs(res.params.as_slice()))
             } else {
                 own
-            }
+            };
+            own.max(ci_inherited)
         })
         .collect();
     let ymax = max_abs(c.vec("y").as_slice());

@@ -1679,6 +1679,37 @@ a mismatch; its floor is 2.7e-8.
 The generator records `meta.resid_amp` for every ols, wls and gls case. The case is kept as
 `tests/differential/regressions/wls.jsonl` (CI input regenerated, `meta.source`).
 
+## (ab) Confidence limits of a coefficient far below the norm of the parameters (issue #151)
+
+A pre-release run of seed 20270105 on main (d4cab98, run 53297415254) failed one case,
+`gls_cluster` index 42. It is a GLS fit with a diagonal sigma and a two-way cluster covariance
+(3 and 15 clusters, `use_t`, `df_correction`, alpha 0.1), n 15, 3 columns of rank 2. Column 1 is
+about 1e-12 times the size of the others (`scales` extreme) and lies in their span to rounding
+(`collinear` fp: singular values 2.1e7, 1.1e7 and 1e-28 of the first). Only `conf_int_lower[1]`
+and `conf_int_upper[1]` failed, at 1.2e-4 and 1.4e-4 relative against 1e-5.
+
+Who is right: ferrometrics. The minimum-norm solution makes `params[1]` 5.7e-13, against a
+parameter norm of about 1. An 80-digit rank-2 truncated SVD of the same inputs (as doubles, with
+`mpmath.svd_r`) gives 5.70397633673e-13. ferrometrics' limits give 5.7039763367e-13
+(`(lower + upper) / 2`), 1e-11 relative. statsmodels gives 5.70311e-13 on the runner (1.5e-4) and
+5.70363e-13 on this machine (6.0e-5), so its value is not reproducible across machines. The
+null vector of the design is (2e-29, -1, -6.9e-13). Its small components decide `params[1]` of the
+minimum-norm solution, and in a double-precision SVD of the unscaled design they carry an absolute
+error of about eps, which is a relative error of about 1e-4. ferrometrics' one-sided Jacobi SVD has
+an error of order eps per column ((a) 1), so the small column keeps its digits.
+
+The harness: `params` and `bse` passed. Below condition 1e3 they get the default absolute floor,
+`ABS_FLOOR` (1e-12) times their largest entry (statsmodels' error in `params[1]` 8.7e-17 against a floor
+of 8.3e-13). The confidence limits set a per-entry floor, `tol_t * (|b| + 2 se)` (1.7e-17 here),
+which replaces that default (`abs_each`), so each limit was compared more tightly than the two
+numbers it is made of. The limits keep their per-entry floor, but it now never goes below the
+floors of `params` and `bse`: `ABS_FLOOR * (max|params| + q * max|bse|)`. `q` is the quantile read
+off the limits, `(hi - lo) / (2 se)`; it is 2.92 here, t with 2 degrees of freedom at alpha 0.1.
+This adds no tolerance for an entry of normal size: it is at most 1e-12 of the largest parameter,
+the floor `params` already has. The CI input is kept as
+`tests/differential/regressions/gls_cluster.jsonl`. It fails without the change (1 mismatch) and
+passes with it.
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
