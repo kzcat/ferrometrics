@@ -1,7 +1,7 @@
 //! Invalid input to the regression models returns `Err` (never a panic or a silent NaN).
 
 use ferrometrics::Error;
-use ferrometrics::regression::{CovType, Gls, Ols, RegressionResults, Wls};
+use ferrometrics::regression::{ClusterOptions, CovType, Gls, Ols, RegressionResults, Wls};
 use ferrometrics::stats::contrast::WaldDistribution;
 use ferrometrics::tools::{add_constant, matrix_rank};
 use nalgebra::{DMatrix, DVector};
@@ -362,4 +362,124 @@ fn hypothesis_tests_reject_invalid_options() {
         res.t_test_with(&r, None, None, Some(&res.cov_params))
             .is_ok()
     );
+}
+
+/// Cases of `cluster_errors` in tests/fixtures: statsmodels raises (ZeroDivisionError,
+/// ValueError, KeyError) or returns a covariance that is zero up to rounding.
+#[test]
+fn cluster_covariance_rejects_invalid_groups() {
+    let (y, x) = data();
+    let model = Ols::new(y, x).unwrap();
+    let res = model.fit().unwrap();
+    let o = ClusterOptions::new();
+    let ok = [0, 0, 1, 1, 2, 2];
+    assert!(res.get_robustcov_results_cluster(&ok, &o).is_ok());
+
+    // One label per observation.
+    assert!(res.get_robustcov_results_cluster(&ok[..5], &o).is_err());
+    assert!(
+        res.get_robustcov_results_cluster(&[0, 0, 1, 1, 2, 2, 2], &o)
+            .is_err()
+    );
+    assert!(res.get_robustcov_results_cluster::<i32>(&[], &o).is_err());
+    assert!(model.fit_cluster(&ok[..5], &o).is_err());
+
+    // Fewer than two clusters, with and without the correction and the df correction.
+    let one = [7; 6];
+    for o in [
+        ClusterOptions::new(),
+        ClusterOptions::new().use_correction(false),
+        ClusterOptions::new()
+            .use_correction(false)
+            .df_correction(false),
+    ] {
+        assert!(res.get_robustcov_results_cluster(&one, &o).is_err());
+        assert!(model.fit_cluster(&one, &o).is_err());
+    }
+    // Two clusters is the smallest number.
+    assert!(
+        res.get_robustcov_results_cluster(&[0, 0, 0, 1, 1, 1], &o)
+            .is_ok()
+    );
+
+    // Two-way: the length and the number of clusters of each clustering.
+    assert!(
+        res.get_robustcov_results_cluster_2groups(&ok, &ok[..5], &o)
+            .is_err()
+    );
+    assert!(
+        res.get_robustcov_results_cluster_2groups(&ok[..5], &ok, &o)
+            .is_err()
+    );
+    assert!(
+        res.get_robustcov_results_cluster_2groups(&one, &ok, &o)
+            .is_err()
+    );
+    assert!(
+        res.get_robustcov_results_cluster_2groups(&ok, &one, &o)
+            .is_err()
+    );
+    assert!(model.fit_cluster_2groups(&ok, &one, &o).is_err());
+    let year = [0, 1, 0, 1, 0, 1];
+    assert!(
+        res.get_robustcov_results_cluster_2groups(&ok, &year, &o)
+            .is_ok()
+    );
+}
+
+#[test]
+fn cluster_covariance_is_not_a_plain_cov_type() {
+    let (y, x) = data();
+    let model = Ols::new(y, x).unwrap();
+    assert!(model.fit_cov(CovType::Cluster).is_err());
+    assert!(
+        model
+            .fit()
+            .unwrap()
+            .get_robustcov_results(CovType::Cluster, Some(true))
+            .is_err()
+    );
+    assert_eq!(CovType::Cluster.name(), "cluster");
+}
+
+#[test]
+fn cluster_correction_needs_more_observations_than_columns() {
+    // statsmodels: ZeroDivisionError with use_correction, numbers without.
+    let y = DVector::from_vec(vec![1.0, 2.0, 4.0]);
+    let x = DMatrix::from_row_slice(
+        3,
+        4,
+        &[1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 2.0, 1.0, 3.0, 1.0, 3.0],
+    );
+    let res = Ols::new(y, x).unwrap().fit().unwrap();
+    let groups = [0, 1, 2];
+    let o = ClusterOptions::new();
+    assert!(res.get_robustcov_results_cluster(&groups, &o).is_err());
+    assert!(
+        res.get_robustcov_results_cluster_2groups(&groups, &groups, &o)
+            .is_err()
+    );
+    let o = o.use_correction(false);
+    let cl = res.get_robustcov_results_cluster(&groups, &o).unwrap();
+    assert!(cl.bse.iter().all(|b| b.is_finite()));
+}
+
+#[test]
+fn cluster_results_feed_the_other_methods() {
+    let (y, x) = data();
+    let res = Ols::new(y, x).unwrap().fit().unwrap();
+    let cl = res
+        .get_robustcov_results_cluster(&[0, 0, 1, 1, 2, 2], &ClusterOptions::new())
+        .unwrap();
+    assert_eq!(cl.df_resid_inference, Some(2.0));
+    // Valid alphas still work, invalid ones are still errors.
+    assert!(cl.conf_int(0.05).is_ok());
+    assert!(cl.conf_int(1.5).is_err());
+    assert!(cl.summary().contains("cluster"));
+    // A plain covariance derived from it has its own degrees of freedom again.
+    let back = cl
+        .get_robustcov_results(CovType::NonRobust, Some(true))
+        .unwrap();
+    assert_eq!(back.df_resid_inference, None);
+    assert_eq!(back.bse, res.bse);
 }

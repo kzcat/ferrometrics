@@ -3,7 +3,7 @@ use nalgebra::{DMatrix, DVector};
 use crate::error::{Error, Result};
 use crate::tools::{ModelNames, k_constant};
 
-use super::linear_model::{CovType, RegressionResults, Spec, fit_whitened};
+use super::linear_model::{ClusterOptions, CovType, RegressionResults, Spec, fit_whitened};
 use super::ols::check_inputs;
 
 /// Largest tolerated asymmetry of `sigma`, relative to its largest absolute entry.
@@ -163,5 +163,40 @@ impl Gls {
     pub fn fit_cov(&self, cov_type: CovType) -> Result<GlsResults> {
         self.fit()?
             .get_robustcov_results(cov_type, Some(cov_type == CovType::NonRobust))
+    }
+
+    /// Fit with a cluster-robust covariance, like `fit(cov_type="cluster",
+    /// cov_kwds={"groups": groups, ...})` in statsmodels: one group label per observation
+    /// and the options `use_correction` and `df_correction` ([`ClusterOptions`]). As for
+    /// `fit_cov`, inference uses the normal distribution unless `options.use_t` is
+    /// `Some(true)` (`use_t=True`). See
+    /// [`RegressionResults::get_robustcov_results_cluster`] for the covariance and the errors.
+    pub fn fit_cluster<G: std::hash::Hash + Eq>(
+        &self,
+        groups: &[G],
+        options: &ClusterOptions,
+    ) -> Result<GlsResults> {
+        let options = ClusterOptions {
+            use_t: Some(options.use_t.unwrap_or(false)),
+            ..*options
+        };
+        self.fit()?.get_robustcov_results_cluster(groups, &options)
+    }
+
+    /// Two-way version of [`fit_cluster`](Self::fit_cluster), like `fit(cov_type="cluster",
+    /// cov_kwds={"groups": np.column_stack([groups0, groups1])})`; see
+    /// [`RegressionResults::get_robustcov_results_cluster_2groups`].
+    pub fn fit_cluster_2groups<G0: std::hash::Hash + Eq, G1: std::hash::Hash + Eq>(
+        &self,
+        groups0: &[G0],
+        groups1: &[G1],
+        options: &ClusterOptions,
+    ) -> Result<GlsResults> {
+        let options = ClusterOptions {
+            use_t: Some(options.use_t.unwrap_or(false)),
+            ..*options
+        };
+        self.fit()?
+            .get_robustcov_results_cluster_2groups(groups0, groups1, &options)
     }
 }

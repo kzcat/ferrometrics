@@ -1,13 +1,21 @@
-//! OLS / WLS / GLS with nonrobust, HC0-HC3 and HAC covariances.
+//! OLS / WLS / GLS with nonrobust, HC0-HC3 and HAC covariances, and (`*_cluster`) one- and
+//! two-way cluster-robust covariances.
 
 use ferrometrics::Error;
-use ferrometrics::regression::{CovType, Gls, Ols, RegressionResults, Wls};
+use ferrometrics::regression::{ClusterOptions, CovType, Gls, Ols, RegressionResults, Wls};
 
 use super::common::{
     ABS_FLOOR, Case, Handler, Out, P_SLOPE, clamp_tol, cond_tol, cond2_tol, max_abs, t_abs_from_bse,
 };
 
-pub const HANDLERS: &[(&str, Handler)] = &[("ols", ols), ("wls", wls), ("gls", gls)];
+pub const HANDLERS: &[(&str, Handler)] = &[
+    ("ols", ols),
+    ("wls", wls),
+    ("gls", gls),
+    ("ols_cluster", ols),
+    ("wls_cluster", wls),
+    ("gls_cluster", gls),
+];
 
 fn cov_type(c: &Case) -> CovType {
     match c.str("cov_type") {
@@ -16,6 +24,7 @@ fn cov_type(c: &Case) -> CovType {
         "hc1" => CovType::Hc1,
         "hc2" => CovType::Hc2,
         "hc3" => CovType::Hc3,
+        "cluster" | "cluster2" => CovType::Cluster,
         "hac" => CovType::Hac {
             maxlags: c.usize("maxlags"),
             use_correction: c.bool("use_correction"),
@@ -34,6 +43,26 @@ fn fit(c: &Case, which: &str) -> Result<RegressionResults, Error> {
         "wls" => Wls::new(y, x, c.dvec("weights"))?.fit()?,
         _ => Gls::new(y, x, c.matrix("sigma"))?.fit()?,
     };
+    if cov == CovType::Cluster {
+        // `fit(cov_type="cluster", cov_kwds={...}, use_t=...)`: normal unless use_t is given.
+        let opts = ClusterOptions::new()
+            .use_correction(c.bool("use_correction"))
+            .df_correction(c.bool("df_correction"))
+            .use_t(use_t.unwrap_or(false));
+        let labels = |key: &str| -> Vec<i64> {
+            c.get(key)
+                .as_array()
+                .unwrap_or_else(|| panic!("input.{key} is not an array"))
+                .iter()
+                .map(|v| v.as_i64().unwrap())
+                .collect()
+        };
+        return if c.str("cov_type") == "cluster" {
+            res.get_robustcov_results_cluster(&labels("groups"), &opts)
+        } else {
+            res.get_robustcov_results_cluster_2groups(&labels("groups0"), &labels("groups1"), &opts)
+        };
+    }
     if robust {
         // `fit(cov_type=..., use_t=...)`: the normal distribution unless use_t is given.
         res.get_robustcov_results(cov, Some(use_t.unwrap_or(false)))
@@ -73,8 +102,17 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
         _ => 0.0,
     };
     let leverage_amp = 1.0 + k_hc / (1.0 - hmax);
+    // A cluster covariance: statsmodels' error exceeded `cond2_tol` by up to 3.8 in 10800 cases
+    // (findings (x): both worst cases have 2 clusters and cond 1.4e6 and 2.6e5; `cov_params[0]`
+    // off by 1.75e-2 and 9.3e-4 against the 60-digit value, this crate within 1e-8), so a
+    // factor 8, twice the largest ratio.
+    let cluster_amp = if c.str("cov_type").starts_with("cluster") {
+        8.0
+    } else {
+        1.0
+    };
     let tol_cov = clamp_tol(if robust {
-        cond2_tol(cond) * amp * leverage_amp
+        cond2_tol(cond) * amp * leverage_amp * cluster_amp
     } else {
         tol_ssr
     });
@@ -106,7 +144,16 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
     let rank_deficient = c.meta["rank"]
         .as_u64()
         .is_some_and(|r| (r as usize) < res.params.len());
-    let tol_f = if robust && rank_deficient {
+    // The F test of a cluster covariance inverts the block of the slopes, which is singular
+    // when there are fewer clusters than slopes + 1 (or the design is rank deficient): its
+    // numerical rank, and so the statistic, is decided by rounding noise in both
+    // implementations (findings (x)). Over seeds 1-7 (8400 cases) every F mismatch had a
+    // smallest-to-largest singular value ratio of that block in statsmodels' own covariance
+    // (`meta.slope_cov_ratio`) below 5.9e-11; the cut-off 1e-9 is 17 times that.
+    let f_noise = c.meta_f64("slope_cov_ratio").is_some_and(|r| r < 1e-9);
+    let tol_f = if f_noise {
+        f64::INFINITY
+    } else if robust && rank_deficient {
         if cond < 1e3 { 0.6 } else { f64::INFINITY }
     } else {
         clamp_tol(if robust {
@@ -131,7 +178,7 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
     // p-values in the tail: d ln p / d t = -t, so a relative error `e` in t becomes `t^2 e` in p.
     let tol_p = clamp_tol(tol_t * (1.0 + tmax * tmax));
     let q = res.params.len() as f64;
-    let tol_fp = if robust && rank_deficient {
+    let tol_fp = if f_noise || (robust && rank_deficient) {
         f64::INFINITY
     } else if res.fvalue.is_finite() {
         clamp_tol(tol_f * (1.0 + res.fvalue * q))
