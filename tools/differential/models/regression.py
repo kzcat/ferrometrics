@@ -3,7 +3,7 @@ import numpy as np
 import statsmodels.api as sm
 from scipy import linalg as sla
 
-from common import collect_fields, design_info, draw_n, make_design, run_sm
+from common import collect_fields, design_info, draw_n, leverage_one, make_design, run_sm
 
 
 _P_WEIGHTS = np.array([8, 10, 10, 10, 9, 9, 8, 7, 6, 5, 4, 3], dtype=float)
@@ -163,7 +163,7 @@ def build(rng, index, which):
         keep = np.abs(np.diag(R)) > 1e-12 * np.abs(R).max() if R.size else np.array([], bool)
         h = np.sum(Q[:, keep] ** 2, axis=1)
         meta["max_leverage"] = float(h.max()) if h.size else 0.0
-        if h.size and h.max() > 1 - 1e-6:
+        if h.size and leverage_one(h.max(), info["cond"]):
             info["gray"] = True
             meta["leverage1"] = True
     if np.any(np.all(X == 0, axis=0)):
