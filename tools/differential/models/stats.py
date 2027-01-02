@@ -231,6 +231,22 @@ def arch_series(rng, n):
     return kind, e
 
 
+def pow2_normalized(e):
+    """`e` times the power of two that puts its largest absolute value in [1, 2), as `het_arch` of
+    ferrometrics does before squaring (issue #143). `np.ldexp` is exact apart from results that are
+    subnormal."""
+    amax = float(np.max(np.abs(e))) if len(e) else 0.0
+    if amax == 0.0 or not np.isfinite(amax):
+        return e
+    _, ex = np.frexp(amax)  # amax = mant * 2**ex with mant in [0.5, 1)
+    return np.ldexp(e, 1 - int(ex))
+
+
+def arch_aux_design(sq, maxlag):
+    from statsmodels.tsa.tsatools import lagmat
+    return np.c_[np.ones(len(sq) - maxlag), lagmat(sq[:, None], maxlag, trim="both")]
+
+
 def build_het_arch(rng, index):
     n = int(draw_n(rng, 0, lo_extra=1, hi=1200))
     kind, e = arch_series(rng, n)
@@ -242,36 +258,59 @@ def build_het_arch(rng, index):
     else:
         nlags = int(rng.choice([0, 1, n - 1, n, n + 3]))
     ddof = 0 if rng.random() < 0.6 else int(rng.integers(0, 9))
+    if kind != "constant" and rng.random() < 0.1:
+        # Units far from 1 (issue #143): with the scales of `arch_series` alone, 2 of 4000 cases of
+        # seeds 20270103, 20261227, 11 and 12 reach squares where the raw auxiliary design loses its
+        # constant. 10 ** U(-150, 150) reaches it in most of these cases and overflows the squares
+        # beyond about 1e154 (findings (x)). Drawn last, so the other cases keep their inputs.
+        e = e * 10.0 ** rng.uniform(-150, 150)
     inp = {"resid": e, "nlags": nlags, "ddof": ddof}
 
-    def go():
-        lm, lmp, f, fp = dg.het_arch(e, nlags=nlags, ddof=ddof)
-        return {"lm": np.asarray(lm), "lm_pvalue": np.asarray(lmp), "fvalue": np.asarray(f), "f_pvalue": np.asarray(fp)}
+    def go(series):
+        def run():
+            lm, lmp, f, fp = dg.het_arch(series, nlags=nlags, ddof=ddof)
+            return {"lm": np.asarray(lm), "lm_pvalue": np.asarray(lmp), "fvalue": np.asarray(f),
+                    "f_pvalue": np.asarray(fp)}
+        return run
 
-    expected, err = run_sm(go)
+    expected, err = run_sm(go(e))
     maxlag = nlags if nlags is not None else min(10, n // 5)
     meta = {"n": n, "maxlag": maxlag, "series": kind, "gray": False}
     divergence = None
     if 1 <= maxlag < n:
-        from statsmodels.tsa.tsatools import lagmat
-        sq = e ** 2
         m = n - maxlag
-        aux = np.c_[np.ones(m), lagmat(sq[:, None], maxlag, trim="both")]
-        info = design_info(aux)
+        with np.errstate(over="ignore"):
+            sq = e ** 2
+        info = design_info(arch_aux_design(sq, maxlag))
         meta.update({"m": m, "cond": info["cond"], "rank": info["rank"], "gray": info["gray"]})
-        if np.ptp(sq[maxlag:]) == 0:
+        en = pow2_normalized(e)
+        sqn = en ** 2
+        info_n = design_info(arch_aux_design(sqn, maxlag))
+        if info["gray"] or info["rank"] < maxlag + 1:
+            if not info_n["gray"] and info_n["rank"] == maxlag + 1:
+                # The statistics do not depend on the scale of `resid`, but statsmodels squares the
+                # raw series: its auxiliary regression loses the constant to the pinv cut-off when
+                # the squares are about 1e16 times larger than it (or the lag columns when they are
+                # 1e15 times smaller), or has its rank decided by rounding (the gray band), while
+                # the series normalized to max |resid| in [1, 2) has a full-rank design. ferrometrics
+                # fits the normalized series (issue #143); the reference is statsmodels on that same
+                # series, and statsmodels' raw result is kept in `meta.sm_raw`. Findings (x).
+                raw = {k: repr(float(v)) for k, v in expected.items()} if expected is not None else None
+                meta.update({"sm_raw": raw, "sm_raw_error": err, "raw_rank": info["rank"],
+                             "raw_gray": info["gray"], "raw_cond": info["cond"],
+                             "cond": info_n["cond"], "rank": info_n["rank"], "gray": False,
+                             "reference": "pow2_normalized"})
+                expected, err = run_sm(go(en))
+        if np.ptp(sqn[maxlag:]) == 0:
             # the squares are constant in the rows used: R-squared and F are 0/0 or rounding noise
             meta["gray"] = True
         if ddof > m:
             divergence = "het_arch rejects a ddof above the observations of the auxiliary regression (documented)"
         elif (not meta["gray"] and expected is not None
               and any(float(expected[k]) < -ARCH_NEGATIVE_STAT * m for k in ("lm", "fvalue"))):
-            # statsmodels returns a negative LM or F statistic when the auxiliary regression loses its
-            # constant to the pinv cut-off (heavy-tailed squares 1e15 times larger than the constant
-            # column: the design is fitted with a rank below its column count, and `ssr` exceeds the
-            # centered `tss`); ferrometrics returns its documented error there (findings (b), issue
-            # #141). Only outside the gray band: there the rank decision is rounding noise, and the
-            # harness already accepts an `Err` as well as a result.
+            # A negative LM or F statistic outside the gray band: the auxiliary regression lost its
+            # constant to the pinv cut-off even after the normalization above, and ferrometrics
+            # returns its documented error (findings (b), issues #141 and #143).
             divergence = "het_arch rejects a negative LM or F statistic of a rank-deficient auxiliary regression (documented)"
     return {"kind": f"het_arch-{kind}", "input": inp, "expected": expected, "sm_error": err, "meta": meta,
             "divergence": divergence}

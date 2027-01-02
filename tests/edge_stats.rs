@@ -125,12 +125,23 @@ fn het_arch_inputs() {
     assert!(het_arch(&r, Some(2), 14).is_err());
     assert!(het_arch(&r, Some(2), usize::MAX).is_err());
     assert!(het_arch(&r, Some(2), 13).is_ok());
-    // Non-finite input, and squares that overflow.
-    for bad in [f64::NAN, f64::INFINITY, 1e200] {
+    // Non-finite input.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut b = r.clone();
         b[3] = bad;
         assert!(het_arch(&b, None, 0).is_err(), "{bad}");
     }
+    // Squares that overflow or underflow in the units of the data are computed on the series
+    // normalized by a power of two (statsmodels returns NaN or raises; issue #143). The values
+    // are checked against statsmodels in tests/parity_stats_het_arch.rs.
+    for scale in [1e200, 1e-200, f64::MAX / 4.0, 1e-300] {
+        let got = het_arch(&r.map(|x| x * scale), Some(2), 0).unwrap();
+        let want = het_arch(&r, Some(2), 0).unwrap();
+        assert!((got.lm - want.lm).abs() < 1e-9 * want.lm, "{scale:e}");
+    }
+    let mut b = r.clone();
+    b[3] = 1e200;
+    assert!(het_arch(&b, None, 0).is_ok());
     // Constant squared residuals: R-squared and F are 0/0 (statsmodels returns NaN).
     assert!(het_arch(&DVector::zeros(20), None, 0).is_err());
     assert!(het_arch(&v(&[1.0, -1.0].repeat(10)), None, 0).is_err());

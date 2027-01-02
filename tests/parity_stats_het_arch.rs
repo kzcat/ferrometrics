@@ -74,3 +74,15 @@ fn scale_does_not_matter() {
     run("stats_het_arch_scaled");
     run("stats_het_arch_tiny");
 }
+
+/// Residuals in units where the squares reach 1e16 and beyond (1e8, 1e9, a t(3) series times 1e9),
+/// overflow (1e200) or underflow (1e-200), against statsmodels on the same series in units of about
+/// 1: the statistics do not depend on the scale (issue #143). statsmodels itself squares the raw
+/// series and loses the constant of the auxiliary regression, or returns NaN; its raw values are in
+/// the fixtures as `sm_raw`.
+#[test]
+fn units_of_the_data_do_not_matter() {
+    for tag in ["1e8", "1e9", "1e200", "1e-200", "t3"] {
+        run(&format!("stats_het_arch_units_{tag}"));
+    }
+}
