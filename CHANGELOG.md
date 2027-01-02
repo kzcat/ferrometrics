@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2027-01-02
+
 ### Added
 
 - `BinaryResults::get_margeff`, statsmodels' `get_margeff(at, method, atexog, dummy, count)` of
@@ -112,6 +114,84 @@ All notable changes to this project are documented here. The format follows
   categories. Functions without state (`np.log`, `I(...)`) are evaluated on the new data and
   rows with a missing value are dropped (`DesignMatrix::rows`). Works with Polars frames too
   (#90). Both new fields are on `#[non_exhaustive]` structs, so this is not a breaking change.
+- Constraint strings, dictionaries and lists for `t_test`, `f_test` and `wald_test`, as
+  statsmodels takes them through `patsy.DesignInfo(names).linear_constraint` (patsy 1.0.3). New
+  `stats::contrast::linear_constraint(names, constraint)` returns `(R, q)` as a
+  `LinearConstraint`, from a `Constraint`: a string such as `"x1 = x2, x3 = 0"` or
+  `"x1 + x2 = 2 * x3"`, a list of strings, a dictionary (`("x1", 0.0)`, or an index, negative
+  ones counting from the end), a matrix, or an `(R, q)` tuple with a scalar `q` for one row.
+  `RegressionResults`, `GlmResults` and `BinaryResults` get `t_test_constraint`,
+  `f_test_constraint`, `wald_test_constraint` and `linear_constraint` methods, which use
+  `exog_names` as the parameter names; the existing methods are unchanged. The tokenizer, the
+  precedence rules, the evaluation and the error messages are patsy's: a parameter name is
+  matched as a whole (`C(g)[T.b]`, `x1 + x2`), the longest name wins, and the message of a syntax
+  error shows the string and the offending span. `R` and `q` and every error message match
+  patsy on 368 constraints (191 accepted, 177 rejected), and the three tests match statsmodels
+  on 38 constraints and 266 calls for each of OLS, WLS, GLS, GLM (Poisson and binomial), Logit
+  and Probit results with named columns. A new differential model `constraint` compares random
+  and corrupted constraints with patsy (9000 cases of two seeds agree).
+  Differences: repeated parameter names and an expression nested more than 400 levels deep are
+  an `Err` (patsy fails an assertion, and with a `RecursionError` from about 497 levels), and
+  `R` or `q` that patsy builds with NaN or infinity (`"x1 / 0 = 1"`) are refused by the tests (#75).
+- `multipletests`: the methods `fdr_tsbh` (alias `fdr_2sbh`), `fdr_tsbky` (`fdr_2sbky`,
+  `fdr_twostage`) and `fdr_gbs`, so that it covers every `method` of statsmodels. They are the new
+  variants `MultiTestMethod::FdrTsbh`, `FdrTsbky` and `FdrGbs`, which `MultiTestMethod::from_str`
+  now parses instead of returning a "not implemented" error. The two-stage methods run the
+  default `maxiter=1` of statsmodels in `multipletests`; the new `multipletests_with_maxiter`
+  takes `maxiter` (0 a single stage, -1 full iteration, any other integer accepted as in
+  statsmodels) and keeps the signature of `multipletests`. The corrected p-values of the
+  two-stage methods depend on `alpha`. The results match statsmodels 0.14.6 on 22 new fixtures
+  and in the `multipletests` differential model (#63).
+- `t_test`, `f_test` and `wald_test` on `BinaryResults` (Logit and Probit), in the matrix form of
+  statsmodels. Like statsmodels they use the normal and chi-squared distributions by default
+  (`use_t` is false) and `df_resid` for the t and F forms. New `t_test_with`, `f_test_with` and
+  `wald_test_with` on `RegressionResults`, `GlmResults` and `BinaryResults` take the options
+  `cov_p` (an alternative covariance of the parameters), `invcov` (the inverse covariance of the
+  restrictions) and `df_constraints` (`stats::contrast::WaldOptions`); `scalar` has no
+  counterpart, the statistic is always a number. A non-finite `cov_p` or `invcov`, a wrong shape,
+  `cov_p` together with `invcov` and `df_constraints = 0` are errors. Constraint strings, a
+  restriction matrix with dependent rows, `wald_test_terms` and `t_test_pairwise` are tracked in
+  [#75](https://github.com/kzcat/ferrometrics/issues/75),
+  [#76](https://github.com/kzcat/ferrometrics/issues/76) and
+  [#77](https://github.com/kzcat/ferrometrics/issues/77) (#43).
+- `stats::proportion`: `proportion_confint` with the six methods of statsmodels (`normal`,
+  `agresti_coull`, `beta`, `wilson`, `jeffreys` and `binom_test`, as `ConfintMethod`) and
+  `proportions_ztest` for one and two samples (`value`, `alternative`, `prop_var`). The
+  results match statsmodels 0.14.6 to 1e-7 relative or better. A `count` outside
+  `[0, nobs]`, a `nobs` of 0, an `alpha` outside (0, 1) and a variance of zero are an `Err`;
+  statsmodels does not check them and returns NaN or an unchecked number (#39).
+- `tsa::hpfilter(x, lamb)`: the Hodrick-Prescott filter of
+  `statsmodels.tsa.filters.hp_filter.hpfilter`, returning `(cycle, trend)`. statsmodels solves
+  `(I + lamb K'K) trend = x` with `scipy.sparse`; the system is pentadiagonal and symmetric
+  positive definite, so it is solved on the band in O(n) time with no new dependency. It returns
+  an `Err` for fewer than 3 observations, a NaN or infinite value and a `lamb` that is negative,
+  NaN or infinite (statsmodels does not check these; with 2 observations it returns the trend
+  `x`). The condition number of the system is about `1 + 16 lamb`, so for `lamb` above 1e8 both
+  statsmodels and this function lose digits (`tools/differential/hpfilter_precision.py`
+  measures it against a 60-digit solution) (#40).
+- `stats::multitest::multipletests`, the p-value corrections of
+  `statsmodels.stats.multitest.multipletests` for the methods `bonferroni`, `sidak`,
+  `holm-sidak` (the statsmodels default), `holm`, `simes-hochberg`, `hommel`, `fdr_bh` and
+  `fdr_by`, with `is_sorted` and `returnsorted`. The method is a `MultiTestMethod`, which
+  parses the names and aliases of statsmodels (`"hs"`, `"fdr_bh"`, ...); the result is a
+  `MultiTestResult` (`reject`, `pvals_corrected`, `alphac_sidak`, `alphac_bonf`). Where
+  statsmodels computes with invalid input, this is an `Err`: an empty vector, a p-value that
+  is NaN or outside [0, 1], an `alpha` outside (0, 1), and `is_sorted = true` for p-values that
+  are not in ascending order. The two-stage methods and `fdr_gbs` follow in #63 (#38).
+- `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
+  `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
+  results types in the new `stats::contrast` module (`TTestResults`,
+  `WaldTestResults`). They use the covariance of the results, so a robust `cov_type`
+  chosen at fit time applies. A restriction matrix with linearly dependent rows is an
+  error, where statsmodels lowers the degrees of freedom
+  ([#76](https://github.com/kzcat/ferrometrics/issues/76)). Constraint strings are not
+  supported yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)).
+- A browser demo at <https://kzcat.github.io/ferrometrics/>: fit a model with
+  ferrometrics compiled to WebAssembly and compare every number with statsmodels
+  running in Pyodide. The code is in `demo/` (a separate crate, not part of the
+  published package), deployed by `.github/workflows/pages.yml`.
+- `ROADMAP.md`: what is done and the order of the planned work. CONTRIBUTING.md
+  says what to work on and how the AI maintenance agent behaves.
 
 ### Changed
 
@@ -124,6 +204,15 @@ All notable changes to this project are documented here. The format follows
   singular values at rounding level and the rank decisions of statsmodels (QR noise of
   `sqrt(n) * eps` never reaches them). Smaller designs use the same algorithm as before,
   bit for bit.
+- `wald_test` and `f_test` accept a restriction matrix whose rows are linearly dependent (a
+  restriction given twice, or `x1 = 0`, `x2 = 0` and `x1 + x2 = 0`) on `RegressionResults`,
+  `GlmResults` and `BinaryResults`; the call returned `Err` before. As in statsmodels (which
+  emits a `ValueWarning`), the number of restrictions becomes the rank of `R V R'`: the F
+  statistic is divided by it, it is `df_num`, and it is the degrees of freedom of the
+  chi-squared distribution. `df_constraints` still overrides it, and `t_test` is unaffected.
+  There is no warning channel, so compare `df_num` with the number of rows of `R`. The results
+  match statsmodels 0.14.6 on 7 fixtures (OLS, WLS, GLS, GLM Poisson and binomial, Logit and
+  Probit) with 9 restriction matrices and 106 calls each (#76).
 
 ### Fixed
 
@@ -297,99 +386,6 @@ All notable changes to this project are documented here. The format follows
   patsy ("expected a noun, but instead the expression ended"). It was accepted as an
   intercept-only model. `y ~ 1`, `y ~ + 1` and `~ x` are unchanged.
 
-### Changed
-
-- `wald_test` and `f_test` accept a restriction matrix whose rows are linearly dependent (a
-  restriction given twice, or `x1 = 0`, `x2 = 0` and `x1 + x2 = 0`) on `RegressionResults`,
-  `GlmResults` and `BinaryResults`; the call returned `Err` before. As in statsmodels (which
-  emits a `ValueWarning`), the number of restrictions becomes the rank of `R V R'`: the F
-  statistic is divided by it, it is `df_num`, and it is the degrees of freedom of the
-  chi-squared distribution. `df_constraints` still overrides it, and `t_test` is unaffected.
-  There is no warning channel, so compare `df_num` with the number of rows of `R`. The results
-  match statsmodels 0.14.6 on 7 fixtures (OLS, WLS, GLS, GLM Poisson and binomial, Logit and
-  Probit) with 9 restriction matrices and 106 calls each (#76).
-
-### Added
-
-- Constraint strings, dictionaries and lists for `t_test`, `f_test` and `wald_test`, as
-  statsmodels takes them through `patsy.DesignInfo(names).linear_constraint` (patsy 1.0.3). New
-  `stats::contrast::linear_constraint(names, constraint)` returns `(R, q)` as a
-  `LinearConstraint`, from a `Constraint`: a string such as `"x1 = x2, x3 = 0"` or
-  `"x1 + x2 = 2 * x3"`, a list of strings, a dictionary (`("x1", 0.0)`, or an index, negative
-  ones counting from the end), a matrix, or an `(R, q)` tuple with a scalar `q` for one row.
-  `RegressionResults`, `GlmResults` and `BinaryResults` get `t_test_constraint`,
-  `f_test_constraint`, `wald_test_constraint` and `linear_constraint` methods, which use
-  `exog_names` as the parameter names; the existing methods are unchanged. The tokenizer, the
-  precedence rules, the evaluation and the error messages are patsy's: a parameter name is
-  matched as a whole (`C(g)[T.b]`, `x1 + x2`), the longest name wins, and the message of a syntax
-  error shows the string and the offending span. `R` and `q` and every error message match
-  patsy on 368 constraints (191 accepted, 177 rejected), and the three tests match statsmodels
-  on 38 constraints and 266 calls for each of OLS, WLS, GLS, GLM (Poisson and binomial), Logit
-  and Probit results with named columns. A new differential model `constraint` compares random
-  and corrupted constraints with patsy (9000 cases of two seeds agree).
-  Differences: repeated parameter names and an expression nested more than 400 levels deep are
-  an `Err` (patsy fails an assertion, and with a `RecursionError` from about 497 levels), and
-  `R` or `q` that patsy builds with NaN or infinity (`"x1 / 0 = 1"`) are refused by the tests (#75).
-- `multipletests`: the methods `fdr_tsbh` (alias `fdr_2sbh`), `fdr_tsbky` (`fdr_2sbky`,
-  `fdr_twostage`) and `fdr_gbs`, so that it covers every `method` of statsmodels. They are the new
-  variants `MultiTestMethod::FdrTsbh`, `FdrTsbky` and `FdrGbs`, which `MultiTestMethod::from_str`
-  now parses instead of returning a "not implemented" error. The two-stage methods run the
-  default `maxiter=1` of statsmodels in `multipletests`; the new `multipletests_with_maxiter`
-  takes `maxiter` (0 a single stage, -1 full iteration, any other integer accepted as in
-  statsmodels) and keeps the signature of `multipletests`. The corrected p-values of the
-  two-stage methods depend on `alpha`. The results match statsmodels 0.14.6 on 22 new fixtures
-  and in the `multipletests` differential model (#63).
-- `t_test`, `f_test` and `wald_test` on `BinaryResults` (Logit and Probit), in the matrix form of
-  statsmodels. Like statsmodels they use the normal and chi-squared distributions by default
-  (`use_t` is false) and `df_resid` for the t and F forms. New `t_test_with`, `f_test_with` and
-  `wald_test_with` on `RegressionResults`, `GlmResults` and `BinaryResults` take the options
-  `cov_p` (an alternative covariance of the parameters), `invcov` (the inverse covariance of the
-  restrictions) and `df_constraints` (`stats::contrast::WaldOptions`); `scalar` has no
-  counterpart, the statistic is always a number. A non-finite `cov_p` or `invcov`, a wrong shape,
-  `cov_p` together with `invcov` and `df_constraints = 0` are errors. Constraint strings, a
-  restriction matrix with dependent rows, `wald_test_terms` and `t_test_pairwise` are tracked in
-  [#75](https://github.com/kzcat/ferrometrics/issues/75),
-  [#76](https://github.com/kzcat/ferrometrics/issues/76) and
-  [#77](https://github.com/kzcat/ferrometrics/issues/77) (#43).
-- `stats::proportion`: `proportion_confint` with the six methods of statsmodels (`normal`,
-  `agresti_coull`, `beta`, `wilson`, `jeffreys` and `binom_test`, as `ConfintMethod`) and
-  `proportions_ztest` for one and two samples (`value`, `alternative`, `prop_var`). The
-  results match statsmodels 0.14.6 to 1e-7 relative or better. A `count` outside
-  `[0, nobs]`, a `nobs` of 0, an `alpha` outside (0, 1) and a variance of zero are an `Err`;
-  statsmodels does not check them and returns NaN or an unchecked number (#39).
-- `tsa::hpfilter(x, lamb)`: the Hodrick-Prescott filter of
-  `statsmodels.tsa.filters.hp_filter.hpfilter`, returning `(cycle, trend)`. statsmodels solves
-  `(I + lamb K'K) trend = x` with `scipy.sparse`; the system is pentadiagonal and symmetric
-  positive definite, so it is solved on the band in O(n) time with no new dependency. It returns
-  an `Err` for fewer than 3 observations, a NaN or infinite value and a `lamb` that is negative,
-  NaN or infinite (statsmodels does not check these; with 2 observations it returns the trend
-  `x`). The condition number of the system is about `1 + 16 lamb`, so for `lamb` above 1e8 both
-  statsmodels and this function lose digits (`tools/differential/hpfilter_precision.py`
-  measures it against a 60-digit solution) (#40).
-- `stats::multitest::multipletests`, the p-value corrections of
-  `statsmodels.stats.multitest.multipletests` for the methods `bonferroni`, `sidak`,
-  `holm-sidak` (the statsmodels default), `holm`, `simes-hochberg`, `hommel`, `fdr_bh` and
-  `fdr_by`, with `is_sorted` and `returnsorted`. The method is a `MultiTestMethod`, which
-  parses the names and aliases of statsmodels (`"hs"`, `"fdr_bh"`, ...); the result is a
-  `MultiTestResult` (`reject`, `pvals_corrected`, `alphac_sidak`, `alphac_bonf`). Where
-  statsmodels computes with invalid input, this is an `Err`: an empty vector, a p-value that
-  is NaN or outside [0, 1], an `alpha` outside (0, 1), and `is_sorted = true` for p-values that
-  are not in ascending order. The two-stage methods and `fdr_gbs` follow in #63 (#38).
-- `t_test`, `f_test` and `wald_test` on `RegressionResults` (OLS, WLS, GLS) and
-  `GlmResults`, in the matrix form `r_matrix` and `(R, q)` of statsmodels, with the
-  results types in the new `stats::contrast` module (`TTestResults`,
-  `WaldTestResults`). They use the covariance of the results, so a robust `cov_type`
-  chosen at fit time applies. A restriction matrix with linearly dependent rows is an
-  error, where statsmodels lowers the degrees of freedom
-  ([#76](https://github.com/kzcat/ferrometrics/issues/76)). Constraint strings are not
-  supported yet ([#75](https://github.com/kzcat/ferrometrics/issues/75)).
-- A browser demo at <https://kzcat.github.io/ferrometrics/>: fit a model with
-  ferrometrics compiled to WebAssembly and compare every number with statsmodels
-  running in Pyodide. The code is in `demo/` (a separate crate, not part of the
-  published package), deployed by `.github/workflows/pages.yml`.
-- `ROADMAP.md`: what is done and the order of the planned work. CONTRIBUTING.md
-  says what to work on and how the AI maintenance agent behaves.
-
 ## [0.1.2] - 2026-12-19
 
 Documentation and examples only; no change to the library.
@@ -475,7 +471,8 @@ First public release. Experimental.
 - Minimum supported Rust version: 1.90 (default features).
 - Deliberate differences from statsmodels are documented on the affected items.
 
-[Unreleased]: https://github.com/kzcat/ferrometrics/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/kzcat/ferrometrics/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.3
 [0.1.2]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.2
 [0.1.1]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.1
 [0.1.0]: https://github.com/kzcat/ferrometrics/releases/tag/v0.1.0
