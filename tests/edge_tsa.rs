@@ -4,10 +4,10 @@
 //! Panics are not caught here: a panic fails the test directly.
 
 use ferrometrics::tsa::{
-    AcfOptions, AdfRegression, Arima, AutoLag, AutoReg, DecomposeModel, ExtrapolateTrend, KpssLags,
-    KpssRegression, LjungBoxLags, PacfMethod, Sarimax, SarimaxResults, SeasonalDecomposeOptions,
-    Trend, acf, acorr_ljungbox, adfuller, hpfilter, kpss, mackinnoncrit, mackinnonp, pacf,
-    seasonal_decompose,
+    AcfOptions, AdfRegression, Arima, AutoLag, AutoReg, DecomposeModel, ExtrapolateTrend,
+    GrangerLags, KpssLags, KpssRegression, LjungBoxLags, PacfMethod, Sarimax, SarimaxResults,
+    SeasonalDecomposeOptions, Trend, acf, acorr_ljungbox, adfuller, grangercausalitytests,
+    hpfilter, kpss, mackinnoncrit, mackinnonp, pacf, seasonal_decompose,
 };
 use nalgebra::DMatrix;
 
@@ -1177,4 +1177,85 @@ fn seasonal_decompose_ok_results_are_finite_except_at_the_ends() {
             }
         }
     }
+}
+
+/// Two deterministic, non-constant columns.
+fn granger_x(n: usize) -> DMatrix<f64> {
+    let a = series(n);
+    DMatrix::from_fn(n, 2, |i, j| {
+        if j == 0 {
+            a[i]
+        } else {
+            ((i * 31) % 17) as f64 + (i as f64 * 0.7).cos()
+        }
+    })
+}
+
+#[test]
+fn grangercausalitytests_rejects_invalid_input() {
+    let x = granger_x(40);
+    let ok = |x: &DMatrix<f64>, lags: GrangerLags| grangercausalitytests(x, &lags, true);
+    assert!(ok(&x, GrangerLags::UpTo(2)).is_ok());
+
+    // A column count other than 2.
+    assert!(ok(&x.columns(0, 1).into_owned(), GrangerLags::UpTo(1)).is_err());
+    assert!(
+        ok(
+            &DMatrix::from_fn(40, 3, |i, j| x[(i, j % 2)] + j as f64 * i as f64),
+            GrangerLags::UpTo(1)
+        )
+        .is_err()
+    );
+    assert!(ok(&DMatrix::zeros(0, 0), GrangerLags::UpTo(1)).is_err());
+
+    // maxlag below 1, an empty list, a list with a 0.
+    assert!(ok(&x, GrangerLags::UpTo(0)).is_err());
+    assert!(ok(&x, GrangerLags::List(vec![])).is_err());
+    assert!(ok(&x, GrangerLags::List(vec![1, 0])).is_err());
+
+    // The sample must have more than 3 * maxlag + 1 rows: 40 rows allow 12, not 13.
+    assert!(ok(&x, GrangerLags::UpTo(12)).is_ok());
+    assert!(ok(&x, GrangerLags::UpTo(13)).is_err());
+    assert!(ok(&x, GrangerLags::List(vec![1, 13])).is_err());
+    assert!(ok(&x, GrangerLags::UpTo(usize::MAX)).is_err());
+    assert!(ok(&granger_x(4), GrangerLags::UpTo(1)).is_err());
+    assert!(ok(&granger_x(5), GrangerLags::UpTo(1)).is_ok());
+
+    // NaN and infinity.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for column in 0..2 {
+            let mut y = x.clone();
+            y[(7, column)] = bad;
+            assert!(
+                ok(&y, GrangerLags::UpTo(2)).is_err(),
+                "{bad} in column {column}"
+            );
+        }
+    }
+
+    // addconst = false: NotImplementedError in statsmodels 0.14.6.
+    assert!(grangercausalitytests(&x, &GrangerLags::UpTo(2), false).is_err());
+}
+
+#[test]
+fn grangercausalitytests_rejects_constant_columns_and_perfect_fits() {
+    let x = granger_x(40);
+    let ok = |x: &DMatrix<f64>| grangercausalitytests(x, &GrangerLags::UpTo(2), true);
+    for (column, value) in [(0, 3.0), (1, 3.0), (0, 0.0), (1, 0.0)] {
+        let mut y = x.clone();
+        y.set_column(column, &nalgebra::DVector::from_element(40, value));
+        assert!(ok(&y).is_err(), "constant {value} in column {column}");
+    }
+    // Constant over the sample of a lag only: the lag-k columns of column 1 start at row
+    // `lag - k`, so lags 1 and 2 still see the 9.0 of the first two rows, lag 3 does not.
+    let mut y = x.clone();
+    for i in 0..40 {
+        y[(i, 1)] = if i < 2 { 9.0 } else { 5.0 };
+    }
+    assert!(ok(&y).is_ok());
+    assert!(grangercausalitytests(&y, &GrangerLags::UpTo(3), true).is_err());
+    assert!(grangercausalitytests(&y, &GrangerLags::List(vec![1, 3]), true).is_err());
+    // A perfect fit: the first series is a function of its own lag.
+    let perfect = DMatrix::from_fn(40, 2, |i, j| if j == 0 { (i * i) as f64 } else { i as f64 });
+    assert!(ok(&perfect).is_err());
 }

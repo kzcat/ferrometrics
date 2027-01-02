@@ -5,9 +5,9 @@ from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.filters.hp_filter import hpfilter
 from statsmodels.tsa.seasonal import seasonal_decompose
-from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
+from statsmodels.tsa.stattools import acf, adfuller, grangercausalitytests, kpss, pacf
 
-from common import collect_fields, draw_n, log_uniform_int, run_sm
+from common import collect_fields, design_info, draw_n, log_uniform_int, run_sm
 
 
 def draw_series(rng, n, kind=None):
@@ -329,10 +329,88 @@ def build_seasonal_decompose(rng, index):
             "divergence": divergence}
 
 
+def build_granger(rng, index):
+    """grangercausalitytests: two series (a causal VAR pair, independent draws of `draw_series`
+    with random scale and level, or the second series equal to the first), `maxlag` as an integer
+    or a list (repeated lags, lags past the sample limit, 0), `addconst` (False raises
+    NotImplementedError in 0.14.6). Per lag: the four tests and both fits."""
+    n = tsa_n(rng, 5, 400)
+    mode = str(rng.choice(["causal", "independent", "draw", "duplicate"], p=[0.35, 0.2, 0.35, 0.1]))
+    if mode == "causal":
+        e = rng.normal(size=(n + 20, 2))
+        a, b, c = (float(v) for v in rng.uniform(-0.7, 0.7, size=3))
+        g = float(rng.uniform(0, 1.0))
+        z = np.zeros((n + 20, 2))
+        for t in range(1, n + 20):
+            z[t, 1] = c * z[t - 1, 1] + e[t, 1]
+            z[t, 0] = a * z[t - 1, 0] + g * b * z[t - 1, 1] + e[t, 0]
+        x = z[20:]
+        if rng.random() < 0.3:
+            x = x * 10.0 ** rng.uniform(-3, 3, size=2) + 10.0 ** rng.uniform(0, 3, size=2) * rng.choice([-1, 1], size=2)
+    elif mode == "independent":
+        x = np.column_stack([rng.normal(size=n), rng.normal(size=n)])
+    elif mode == "draw":
+        x = np.column_stack([draw_series(rng, n)[0], draw_series(rng, n)[0]])
+    else:
+        y, _ = draw_series(rng, n, "ar")
+        x = np.column_stack([y, y])
+    limit = max(1, -(-(n - 1) // 3) - 1)  # the largest lag with n > 3 * lag + 1
+    kind = str(rng.choice(["int", "list", "over", "zero", "empty"], p=[0.5, 0.4, 0.05, 0.025, 0.025]))
+    top = int(min(limit, 12))
+    if kind == "int":
+        maxlag = int(rng.integers(1, top + 1))
+    elif kind == "list":
+        maxlag = [int(v) for v in rng.integers(1, top + 1, size=int(rng.integers(1, 5)))]
+    elif kind == "over":
+        maxlag = limit + int(rng.integers(1, 3))
+    elif kind == "zero":
+        maxlag = 0 if rng.random() < 0.5 else [0, 1]
+    else:
+        maxlag = []
+    addconst = bool(rng.random() >= 0.05)
+    inp = {"x": x, "maxlag": maxlag, "addconst": addconst}
+
+    def go():
+        res = grangercausalitytests(x, maxlag, addconst=addconst, verbose=False)
+        out = {"lags": np.array([float(k) for k in res])}
+        for lag, (t, (down, joint, _)) in res.items():
+            for name in ("ssr_ftest", "params_ftest"):
+                out[f"l{lag}_{name}_stat"] = np.asarray(t[name][0], float)
+                out[f"l{lag}_{name}_pvalue"] = np.asarray(t[name][1], float)
+                out[f"l{lag}_{name}_df"] = np.asarray([t[name][2], t[name][3]], float)
+            for name in ("ssr_chi2test", "lrtest"):
+                out[f"l{lag}_{name}_stat"] = np.asarray(t[name][0], float)
+                out[f"l{lag}_{name}_pvalue"] = np.asarray(t[name][1], float)
+                out[f"l{lag}_{name}_df"] = np.asarray([t[name][2]], float)
+            for tag, r in (("restricted", down), ("unrestricted", joint)):
+                out[f"l{lag}_{tag}_params"] = np.asarray(r.params, float)
+                out[f"l{lag}_{tag}_ssr"] = np.asarray(r.ssr, float)
+                out[f"l{lag}_{tag}_llf"] = np.asarray(r.llf, float)
+                out[f"l{lag}_{tag}_df_resid"] = np.asarray(r.df_resid, float)
+        return out
+
+    expected, err = run_sm(go)
+    meta = {"n": n, "mode": mode, "maxlag_kind": kind}
+    if expected is not None:
+        # Conditioning of both designs of every lag, as seen by pinv-based least squares.
+        cond, gray = 1.0, False
+        for lag in (int(v) for v in expected["lags"]):
+            m = n - lag
+            cols = [x[lag - k: n - k, 0] for k in range(1, lag + 1)]
+            oth = [x[lag - k: n - k, 1] for k in range(1, lag + 1)]
+            one = np.ones(m)
+            for d in (np.column_stack(cols + [one]), np.column_stack(cols + oth + [one])):
+                info = design_info(d)
+                cond = max(cond, info["cond"])
+                gray = gray or info["gray"]
+        meta.update(cond=cond, gray=gray)
+    return {"kind": f"granger-{mode}", "input": inp, "expected": expected, "sm_error": err, "meta": meta}
+
+
 MODELS = {
     "acf": build_acf, "pacf": build_pacf, "adfuller": build_adf, "kpss": build_kpss,
     "ljungbox": build_ljungbox, "autoreg": build_autoreg, "hpfilter": build_hpfilter,
-    "seasonal_decompose": build_seasonal_decompose,
+    "seasonal_decompose": build_seasonal_decompose, "granger": build_granger,
 }
 
 
