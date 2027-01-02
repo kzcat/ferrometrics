@@ -64,7 +64,10 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// rounding noise of numpy's order of the ties (`meta.gray`), the same data in that order through
 /// `is_sorted=True`, which Rust must reproduce, and seed 20261231 index 8, whose fits near 0 differ
 /// by 1.45e-7 relative between the two orders, covered by `meta.lowess_noise`; `meta.source`
-/// says which is which). Runs on
+/// says which is which; the two het_arch lines, regenerated locally, are seed 20270103 index 222
+/// of a CI run and seed 11 index 237 of a local run, (b) and issue #141: Cauchy squares near 1e17
+/// put the constant of the auxiliary regression below the pinv cut-off, statsmodels returns a
+/// negative LM and F statistic, and Rust must return its documented `Err`). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]
@@ -75,6 +78,7 @@ fn differential_regressions() {
     for (model, cases) in [
         ("arima", "2"),
         ("glm", "9"),
+        ("het_arch", "2"),
         ("het_breuschpagan", "1"),
         ("het_white", "2"),
         ("lowess", "3"),
