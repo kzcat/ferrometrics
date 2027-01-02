@@ -1446,7 +1446,38 @@ The parity fixtures `diff_ols_hc2_high_leverage` and `diff_ols_hc3_high_leverage
 `hc2_hc3_treat_a_leverage_of_1_within_rounding_as_1` fails without the rule (finite, arbitrary
 standard errors and F 9.4 and 10.7 instead of infinite).
 
-## (x) Cluster covariance (issue #138): a singular slope block, a zero variance, and few clusters
+## (x) `grangercausalitytests` (issue #139): the tolerance of the statistics
+
+The model `granger` compares, for every lag, the four tests (statistic, p-value, degrees of
+freedom) and the `params`, `ssr`, `llf` and `df_resid` of both fits. Each statistic is a function
+of the difference of two sums of squared residuals, `ssr_restricted - ssr_unrestricted`, so an error
+of relative size `e` in an `ssr` is an error of `e * ssr_restricted / gap` in the statistic, where
+`gap` is that difference (`amp` in the handler). The handler therefore uses `cond_tol(cond) * amp`
+for the statistics, `cond` the largest condition number of the designs of the case (`design_info`,
+as in the regression models), and a further factor `1 + |stat|` for the p-values (a p-value behaves
+like `exp(-stat / 2)`). A lag whose second series adds nothing (the second series equal to the first,
+so `gap` is rounding noise) is skipped, and the case is counted as "field skipped".
+
+Measurement (release build, 400 cases per seed, seeds 1 to 4; statsmodels raises in 62, 81, 59 and
+63 of them, and ferrometrics returns `Err` in all of those): no mismatch with the tolerance above.
+With a flat relative 1e-7 on the same cases, 33, 34, 36 and 31 cases fail. All of them are the
+`duplicate` draws (the second series equal to the first: the gap of the two fits is 0 or rounding
+noise), except one `draw` case of seed 2, which is an ill-conditioned
+design. So the factor `amp` is what the duplicated series needs and `cond_tol` is what the ill-conditioned
+draw needs; the parity fixtures (`tsa_grangercausality`) compare at 1e-7 on well-conditioned data and
+include the duplicated series with an absolute floor of 1e-9 (`ABS` in the test).
+
+One gray case in seed 1 (index 384, `cond` 2.2e14, n 96, lags up to 12): the unrestricted design has
+25 columns, ferrometrics finds rank 25 and statsmodels 24, so `df_resid` is 59 and 60. That is the
+rank cut-off class of the other linear models (`meta.gray`, see `design_info` in
+`tools/differential/common.py`).
+
+A note on statsmodels' message for a sample that is too short: "Maximum allowable lag is k" uses
+`int((n - 1) / 3) - 1`, which is one below the largest lag the check `n <= 3 * maxlag + 1` allows
+when `n - 1` is not a multiple of 3 (n = 60: message 18, lag 19 is accepted). The behavior, the
+check, is what is ported.
+
+## (y) Cluster covariance (issue #138): a singular slope block, a zero variance, and few clusters
 
 The models `ols_cluster`, `wls_cluster` and `gls_cluster` (tools/differential/models/regression.py)
 draw one-way (70%) and two-way (30%) clusterings with `use_correction`, `df_correction` and `use_t`
@@ -1468,20 +1499,27 @@ single one. A single cluster is a documented divergence (`Err`; statsmodels rais
    5.8e-11 failed), so it is now 1e-9, 17 times the largest ratio that failed, and seeds 8 and 9
    ran clean with it. `fvalue` and `f_pvalue` are not compared below it (`f_noise` in
    `tests/differential/regression.rs`). Cases with a ratio between 1e-13 and 1e-9 that are not
-   singular also lose the comparison; they all passed. At ratio 5.8e-11 (ols seed 7 index 375) the
+   singular also lose the comparison; they all passed. Of the 10800 cases of seeds 1 to 9, 6015
+   have a ratio below 1e-9, and 173 of them lie between 5.9e-11 (the largest ratio of a mismatch)
+   and 1e-9: that band is not compared. It holds valid but ill-conditioned covariances as well as
+   singular ones: ols seed 7 index 375 (ratio 5.8e-11) has a 60-digit F of 2.2946957701e10 and
+   both libraries are 1e-6 off it, a comparison that the noise of such a block cannot settle
+   either way, and the ratio alone does not separate the two kinds (no gap in its distribution
+   between 1e-13 and 1e-8). At ratio 5.8e-11 (ols seed 7 index 375) the
    60-digit value of `mpref.py` is 2.2946957701e10, this crate gave 2.29469218e10 and statsmodels
    2.29468844e10: both are 1e-6 away, the F statistic is that ill-conditioned.
 2. **A variance that is zero in theory.** A one-way cluster covariance is a sum of outer products,
    so a zero, negative or NaN diagonal entry is rounding noise (ols seed 3 index 121: two clusters,
    one of them a single observation; statsmodels' `cov_params[0, 0]` is -9.7e-17, so `bse` is NaN,
-   this crate's 7.6e-30). Such a case is `meta.gray` (`meta.cluster_zero_variance`).
+   this crate's 7.6e-30). Such a case is `meta.gray` (`meta.cluster_zero_variance`): 289 of the
+   10800 cases of seeds 1 to 9.
 3. **Two-way clustering cancels a variance to noise.** `cov0 + cov1 - cov01` can be negative for
    real (fixture `cluster2_ols_negative_variance`: NaN `bse` in both), and a diagonal entry can
    cancel to zero when the intersection clustering equals one of the others (wls seed 8 index
    260: `bse[1]` 0 here, 1.7e-7 in statsmodels, `tvalues` -inf against -1.3e10). The generator
    computes `|cov_both_ii| / max(|cov0_ii|, |cov1_ii|, |cov01_ii|)` from `cov_cluster_2groups`; the
-   case is gray below 1e-9 (`meta.cluster_cancellation`; that case had 1.2e-16, 12 of the 1200 cases
-   of seed 8 are gray by it). The cut-off is a conservative bound on a difference of three terms
+   case is gray below 1e-9 (`meta.cluster_cancellation`; that case had 1.2e-16; 119 of the 10800
+   cases of seeds 1 to 9 are gray by it). The cut-off is a conservative bound on a difference of three terms
    that each carry the error of `(X'X)^-1`; only this one failure motivated it.
 4. **Two clusters and an ill-conditioned design** (wls seed 1 index 162, cond 1.35e6; wls seed 7
    index 285, cond 2.6e5, both with 2 clusters): `mpref.py` at 60 digits gives
@@ -1489,11 +1527,22 @@ single one. A single cluster is a documented divergence (`Err`; statsmodels rais
    statsmodels' 14250837.57 (1.8e-2), and 1620562.41487 against 1620562.4012 (8e-9) and 1619051.92
    (9.3e-4); statsmodels forms `(X'X)^-1 S (X'X)^-1` from the inverse of the normal equations.
    `cond2_tol` (1.4e-2 and 2.7e-4 for them) is exceeded by 1.25 and 3.8 times, so the cluster
-   covariance has a factor 8 on it (`cluster_amp`). No other `bse` or `cov_params` mismatch.
+   covariance has a factor 8 on the `4e-15 * cond^2` term only (`cluster_amp`,
+   `cond2_tol_scaled`); the floor `cond_tol(cond)`, which decides a well-conditioned design, is
+   not multiplied. Reviewed after the first round: with the floor restored, seeds 1 to 9 (10800
+   cases, local release build) ran with 0 failures again, so no well-conditioned case needed the
+   wider floor. No other `bse` or `cov_params` mismatch.
+
+Both gray rules make the whole case gray (`tests/differential/common.rs` turns every mismatch of
+a gray case into Gray), so `params`, `fittedvalues` and the covariance entries that are not the
+noisy one are not compared in those 289 + 119 cases (154 of them have no other gray reason):
+the handler cannot skip a single index, because a NaN in statsmodels against a finite value here
+is compared as a class mismatch, and the parity fixtures cover the same estimates without that
+noise.
 
 `mpref.py` learned the cluster covariances (`cluster_cov`), one-way and two-way, for these checks.
 Final local runs of the release build: seeds 1 to 9, 400 cases for each of the three models,
-0 failures (gray per seed and model 8 to 40, documented divergences 0 to 4).
+0 failures (gray per seed and model 9 to 43, documented divergences 0 to 2).
 
 
 ## Run log 0.1.1 (release, pinned environment, Linux)

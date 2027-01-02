@@ -246,7 +246,7 @@ def build(rng, index, which, cluster=False):
     if cluster and expected is not None:
         # The sandwich of a cluster covariance has the rank of the cluster sums of the scores,
         # at most g - 1 (they sum to zero); the F test inverts its block of the slopes. Record
-        # how singular the block of statsmodels' own covariance is (findings (x)).
+        # how singular the block of statsmodels' own covariance is (findings (y)).
         cov_sm = np.asarray(expected["cov_params"], float)
         const_cols = [j for j in range(X.shape[1]) if np.ptp(X[:, j]) == 0 and X[0, j] != 0]
         slopes = [j for j in range(X.shape[1]) if not const_cols or j != const_cols[0]]
@@ -255,7 +255,7 @@ def build(rng, index, which, cluster=False):
             sv = np.linalg.svd(block, compute_uv=False)
             meta["slope_cov_ratio"] = float(sv[-1] / sv[0]) if sv[0] > 0 else 0.0
         if holder.get("cancel") is not None and holder["cancel"] < 1e-9:
-            # cov0 + cov1 - cov01 cancels to rounding noise in one diagonal entry (findings (x))
+            # cov0 + cov1 - cov01 cancels to rounding noise in one diagonal entry (findings (y))
             info["gray"] = True
             meta["cluster_cancellation"] = holder["cancel"]
         if kind == "cluster" and not np.all(np.diag(cov_sm) > 0):

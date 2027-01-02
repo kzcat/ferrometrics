@@ -9,6 +9,8 @@
 //!   (`statsmodels.stats.diagnostic.acorr_ljungbox`).
 //! * [`hpfilter`]: the Hodrick-Prescott filter
 //!   (`statsmodels.tsa.filters.hp_filter.hpfilter`), a banded O(n) solve.
+//! * [`grangercausalitytests`]: four tests for Granger non-causality of two series
+//!   (`statsmodels.tsa.stattools.grangercausalitytests`).
 //! * [`seasonal_decompose`]: seasonal decomposition by moving averages
 //!   (`statsmodels.tsa.seasonal.seasonal_decompose`).
 //! * [`Arima`], [`Sarimax`]: seasonal ARIMA models estimated by exact
@@ -53,6 +55,7 @@ mod adfvalues;
 mod ar_model;
 mod arima;
 mod filters;
+mod granger;
 mod ljungbox;
 mod optimize;
 mod sarimax;
@@ -64,6 +67,9 @@ pub use adfvalues::{AdfRegression, mackinnoncrit, mackinnonp};
 pub use ar_model::{AutoReg, AutoRegResults, Trend};
 pub use arima::Arima;
 pub use filters::hpfilter;
+pub use granger::{
+    GrangerChi2Test, GrangerFTest, GrangerLags, GrangerResult, grangercausalitytests,
+};
 pub use ljungbox::{LjungBoxLags, LjungBoxResult, acorr_ljungbox};
 pub use sarimax::{Forecast, Sarimax, SarimaxResults};
 pub use seasonal::{
