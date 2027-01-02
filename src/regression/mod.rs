@@ -50,6 +50,6 @@ mod summary;
 mod wls;
 
 pub use gls::{Gls, GlsResults};
-pub use linear_model::{CovType, RegressionResults};
+pub use linear_model::{ClusterOptions, CovType, RegressionResults};
 pub use ols::{Ols, OlsResults};
 pub use wls::{Wls, WlsResults};

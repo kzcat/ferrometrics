@@ -2,6 +2,9 @@
 //!
 //! All three reduce to OLS on whitened data `(wy, wx)`, like `RegressionModel` in statsmodels.
 
+use std::collections::HashMap;
+use std::hash::Hash;
+
 use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 
@@ -16,7 +19,9 @@ use crate::tools::{ModelNames, detect_constant};
 /// Covariance estimator for the parameters, like the `cov_type` argument of `fit`.
 ///
 /// Pass it to `fit_cov` of [`super::Ols`], [`super::Wls`] or [`super::Gls`], or to
-/// [`RegressionResults::get_robustcov_results`].
+/// [`RegressionResults::get_robustcov_results`]. [`CovType::Cluster`] needs the group labels,
+/// so it is never passed to those: it is the `cov_type` of the results of `fit_cluster`
+/// and [`RegressionResults::get_robustcov_results_cluster`].
 ///
 /// # Examples
 ///
@@ -61,6 +66,15 @@ pub enum CovType {
         /// Requires `nobs > k_params`, otherwise the covariance is rejected with an error.
         use_correction: bool,
     },
+    /// Cluster-robust covariance (`cov_type="cluster"`), one-way or two-way.
+    ///
+    /// It carries no data, so that `CovType` stays `Copy`: the group labels and the options
+    /// are passed to [`RegressionResults::get_robustcov_results_cluster`],
+    /// [`RegressionResults::get_robustcov_results_cluster_2groups`] and the `fit_cluster`
+    /// methods of [`super::Ols`], [`super::Wls`] and [`super::Gls`], which return results with
+    /// this `cov_type`. Passing `CovType::Cluster` to `fit_cov` or
+    /// [`RegressionResults::get_robustcov_results`] is an error (no groups).
+    Cluster,
 }
 
 impl CovType {
@@ -73,7 +87,81 @@ impl CovType {
             CovType::Hc2 => "HC2",
             CovType::Hc3 => "HC3",
             CovType::Hac { .. } => "HAC",
+            CovType::Cluster => "cluster",
         }
+    }
+}
+
+/// Options of the cluster-robust covariance, the `cov_kwds` other than `groups` of
+/// `cov_type="cluster"` in statsmodels, and its `use_t`.
+///
+/// `ClusterOptions::new()` has the defaults of statsmodels: `use_correction` and
+/// `df_correction` are true and `use_t` is `None`.
+///
+/// # Examples
+///
+/// ```
+/// use ferrometrics::regression::ClusterOptions;
+///
+/// // Python: cov_kwds={"groups": g, "use_correction": False, "df_correction": False}
+/// let opts = ClusterOptions::new().use_correction(false).df_correction(false);
+/// assert!(!opts.use_correction && !opts.df_correction);
+/// assert!(ClusterOptions::new().use_correction && ClusterOptions::default().df_correction);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClusterOptions {
+    /// Multiply the covariance by `g / (g - 1) * (nobs - 1) / (nobs - k)` for `g` clusters
+    /// and `k` columns, the small-sample correction of `cov_cluster`. Default `true`. It
+    /// needs `nobs > k`, otherwise the covariance is rejected with an error. In a two-way
+    /// clustering every one of the three covariances is corrected with its own `g`.
+    pub use_correction: bool,
+    /// Set `df_resid_inference`, the degrees of freedom of the t and F distributions in
+    /// `pvalues`, `conf_int`, `t_test` and the F and Wald tests, to the number of clusters
+    /// minus one (the smaller of the two numbers of clusters for two-way clustering)
+    /// instead of `nobs - rank`. Default `true`. `df_resid` itself is not changed, as in
+    /// statsmodels (whose documentation says it is).
+    pub df_correction: bool,
+    /// Distribution of the inference: `Some(true)` for t, `Some(false)` for normal. `None`
+    /// is `use_t=None` of statsmodels: `get_robustcov_results_cluster` keeps the `use_t` of
+    /// the results it is called on (true for a plain fit) and `fit_cluster` uses the
+    /// normal distribution (`use_t=False`), as `fit(cov_type="cluster")` does.
+    pub use_t: Option<bool>,
+}
+
+impl Default for ClusterOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClusterOptions {
+    /// The defaults of statsmodels: `use_correction=True`, `df_correction=True`,
+    /// `use_t=None`.
+    pub fn new() -> Self {
+        Self {
+            use_correction: true,
+            df_correction: true,
+            use_t: None,
+        }
+    }
+
+    /// Set `use_correction`.
+    pub fn use_correction(mut self, use_correction: bool) -> Self {
+        self.use_correction = use_correction;
+        self
+    }
+
+    /// Set `df_correction`.
+    pub fn df_correction(mut self, df_correction: bool) -> Self {
+        self.df_correction = df_correction;
+        self
+    }
+
+    /// Set `use_t`.
+    pub fn use_t(mut self, use_t: bool) -> Self {
+        self.use_t = Some(use_t);
+        self
     }
 }
 
@@ -148,6 +236,12 @@ pub struct RegressionResults {
     pub df_model: f64,
     /// Residual degrees of freedom (`nobs - rank`).
     pub df_resid: f64,
+    /// Degrees of freedom of the t and F distributions in `pvalues`, `conf_int`, `t_test`,
+    /// `f_test`, `wald_test` and the robust `f_pvalue`, when they are not `df_resid`: the
+    /// number of clusters minus one for the results of a cluster-robust covariance with
+    /// `df_correction`. `None` otherwise, like the missing `df_resid_inference` attribute
+    /// of statsmodels, whose inference then falls back on `df_resid`.
+    pub df_resid_inference: Option<f64>,
     /// 1 if the design has a constant, else 0. Like statsmodels, a constant that is
     /// only implicit (a linear combination of columns, e.g. a full set of dummies)
     /// counts, and R-squared and the F test are then centered.
@@ -331,6 +425,7 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
         nobs,
         df_model,
         df_resid,
+        df_resid_inference: None,
         k_constant: k_const,
         ssr,
         scale,
@@ -356,12 +451,18 @@ pub(crate) fn fit_whitened(spec: Spec<'_>) -> Result<RegressionResults> {
 }
 
 impl RegressionResults {
+    /// `df_resid_inference` if it is set, else `df_resid`: `getattr(self, "df_resid_inference",
+    /// self.df_resid)` of statsmodels.
+    fn df_inference(&self) -> f64 {
+        self.df_resid_inference.unwrap_or(self.df_resid)
+    }
+
     /// Recompute `bse`, `tvalues` and `pvalues` from `cov_params` and `use_t`.
     fn update_inference(&mut self) -> Result<()> {
         self.bse = self.cov_params.diagonal().map(f64::sqrt);
         self.tvalues = self.params.component_div(&self.bse);
         self.pvalues = if self.use_t {
-            let t = StudentsT::new(0.0, 1.0, self.df_resid).map_err(la)?;
+            let t = StudentsT::new(0.0, 1.0, self.df_inference()).map_err(la)?;
             // statrs panics on NaN (a zero column gives 0/0); scipy returns NaN.
             self.tvalues.map(|tv| {
                 if tv.is_nan() {
@@ -387,7 +488,7 @@ impl RegressionResults {
         Inference {
             params: &self.params,
             cov_params: &self.cov_params,
-            df_resid: self.df_resid,
+            df_resid: self.df_inference(),
             use_t: self.use_t,
         }
     }
@@ -945,7 +1046,7 @@ impl RegressionResults {
         crate::validate::check_alpha(alpha)?;
         let p = 1.0 - alpha / 2.0;
         let q = if self.use_t {
-            StudentsT::new(0.0, 1.0, self.df_resid)
+            StudentsT::new(0.0, 1.0, self.df_inference())
                 .map_err(la)?
                 .inverse_cdf(p)
         } else {
@@ -1009,9 +1110,18 @@ impl RegressionResults {
                 self.wexog.ncols()
             )));
         }
+        if cov_type == CovType::Cluster {
+            return Err(Error::InvalidInput(
+                "CovType::Cluster needs the group labels: use get_robustcov_results_cluster, \
+                 get_robustcov_results_cluster_2groups or fit_cluster"
+                    .into(),
+            ));
+        }
         let mut res = self.clone();
         res.cov_type = cov_type;
         res.use_t = use_t.unwrap_or(self.use_t);
+        // statsmodels builds a new results instance, which has no df_resid_inference.
+        res.df_resid_inference = None;
         res.cov_params = match cov_type {
             CovType::NonRobust => &self.normalized_cov_params * self.scale,
             _ => self.sandwich(cov_type)?,
@@ -1021,6 +1131,215 @@ impl RegressionResults {
         } else {
             res.robust_f_test()?
         };
+        res.update_inference()?;
+        Ok(res)
+    }
+
+    /// Cluster-robust covariance with one group label per observation, like
+    /// `get_robustcov_results(cov_type="cluster", groups=groups, use_correction=...,
+    /// df_correction=...)` in statsmodels (`sandwich_covariance.cov_cluster`).
+    ///
+    /// `groups` are labels of any type that is `Eq + Hash` (integers, strings, ...), one per
+    /// observation, in the order of the rows. The covariance is
+    /// `(X'X)^-1 (sum_g s_g s_g') (X'X)^-1`, where `s_g` is the sum of `x_i u_i` over the
+    /// observations of cluster `g` (`X` and `u` are the whitened design and residuals, so
+    /// WLS and GLS use their transformed data, as statsmodels does). With
+    /// `options.use_correction` it is multiplied by `g / (g - 1) * (nobs - 1) / (nobs - k)`.
+    /// With `options.df_correction` the distributions of the inference use `g - 1` degrees
+    /// of freedom, see [`df_resid_inference`](Self::df_resid_inference); as in statsmodels
+    /// this also applies to the F test behind `fvalue` and `f_pvalue` (which are computed
+    /// as after reading `fvalue` first) whether `use_t` is true or not. `options.use_t`
+    /// `None` keeps the `use_t` of `self`.
+    ///
+    /// Errors: `groups` of a length other than `nobs`; fewer than two clusters (statsmodels
+    /// raises `ZeroDivisionError` with `use_correction` and otherwise returns a
+    /// covariance that is zero up to rounding, since the scores of one cluster sum to zero
+    /// by the normal equations); `use_correction` with `nobs <= k` (`ZeroDivisionError`
+    /// or a negative factor in statsmodels).
+    ///
+    /// One difference: statsmodels raises in `np.bincount` for integer labels of `int64`
+    /// that are negative (and works for the other integer types); labels of any value are
+    /// accepted here.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::regression::{ClusterOptions, CovType, Ols};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9, 22.4, 23.5,
+    /// ]);
+    /// let model = Ols::new(y, add_constant(&x))?;
+    /// let res = model.fit()?;
+    /// let groups = [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4];
+    ///
+    /// // Python: res.get_robustcov_results("cluster", groups=groups)
+    /// let cl = res.get_robustcov_results_cluster(&groups, &ClusterOptions::new())?;
+    /// assert_eq!(cl.cov_type, CovType::Cluster);
+    /// assert!(cl.use_t); // inherited from the plain fit
+    /// assert_eq!(cl.df_resid_inference, Some(3.0)); // 4 clusters - 1
+    /// assert_eq!(cl.df_resid, 10.0); // unchanged
+    ///
+    /// // Python: sm.OLS(y, X).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    /// let fit = model.fit_cluster(&groups, &ClusterOptions::new())?;
+    /// assert!(!fit.use_t); // fit(cov_type=...) uses the normal distribution
+    /// assert_eq!(fit.bse, cl.bse);
+    ///
+    /// // Fewer than two clusters, or groups of the wrong length, are errors.
+    /// assert!(res.get_robustcov_results_cluster(&[0; 12], &ClusterOptions::new()).is_err());
+    /// assert!(res.get_robustcov_results_cluster(&groups[..11], &ClusterOptions::new()).is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn get_robustcov_results_cluster<G: Eq + Hash>(
+        &self,
+        groups: &[G],
+        options: &ClusterOptions,
+    ) -> Result<Self> {
+        let (ids, n_groups) = self.cluster_ids(groups, "groups")?;
+        self.check_cluster_options(options)?;
+        let cov = self.cov_cluster(&ids, n_groups, options.use_correction);
+        self.with_cluster_cov(cov, n_groups, options)
+    }
+
+    /// Two-way cluster-robust covariance, like `get_robustcov_results(cov_type="cluster",
+    /// groups=np.column_stack([groups0, groups1]), ...)` in statsmodels
+    /// (`sandwich_covariance.cov_cluster_2groups`).
+    ///
+    /// The covariance is `cov0 + cov1 - cov01`, the one-way covariances of the first
+    /// clustering, of the second one and of their intersection (each pair of labels is a
+    /// cluster), each with its own small-sample correction. It need not be positive
+    /// definite: a negative variance gives a NaN standard error, as in statsmodels.
+    /// `df_resid_inference` is the smaller number of clusters of the two clusterings minus
+    /// one. The errors are those of
+    /// [`get_robustcov_results_cluster`](Self::get_robustcov_results_cluster), for each of
+    /// the two clusterings.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::regression::{ClusterOptions, Ols};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let x = DMatrix::from_fn(12, 1, |i, _| (i + 1) as f64);
+    /// let y = DVector::from_vec(vec![
+    ///     2.3, 3.9, 6.4, 7.7, 10.4, 11.8, 14.5, 15.7, 18.6, 19.9, 22.4, 23.5,
+    /// ]);
+    /// let res = Ols::new(y, add_constant(&x))?.fit()?;
+    /// let firm = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2];
+    /// let year = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3];
+    ///
+    /// // Python: res.get_robustcov_results("cluster", groups=np.column_stack([firm, year]))
+    /// let cl = res.get_robustcov_results_cluster_2groups(&firm, &year, &ClusterOptions::new())?;
+    /// assert_eq!(cl.df_resid_inference, Some(2.0)); // min(3 firms, 4 years) - 1
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn get_robustcov_results_cluster_2groups<G0: Eq + Hash, G1: Eq + Hash>(
+        &self,
+        groups0: &[G0],
+        groups1: &[G1],
+        options: &ClusterOptions,
+    ) -> Result<Self> {
+        let (ids0, n0) = self.cluster_ids(groups0, "groups0")?;
+        let (ids1, n1) = self.cluster_ids(groups1, "groups1")?;
+        self.check_cluster_options(options)?;
+        let mut pair_ids: HashMap<(usize, usize), usize> = HashMap::new();
+        let ids01: Vec<usize> = ids0
+            .iter()
+            .zip(&ids1)
+            .map(|(a, b)| {
+                let next = pair_ids.len();
+                *pair_ids.entry((*a, *b)).or_insert(next)
+            })
+            .collect();
+        let n01 = pair_ids.len();
+        let uc = options.use_correction;
+        let cov = self.cov_cluster(&ids0, n0, uc) + self.cov_cluster(&ids1, n1, uc)
+            - self.cov_cluster(&ids01, n01, uc);
+        self.with_cluster_cov(cov, n0.min(n1), options)
+    }
+
+    /// Integer cluster ids (0..g) of `labels` and the number of clusters `g`; an error unless
+    /// there is one label per observation and there are at least two clusters.
+    fn cluster_ids<G: Eq + Hash>(&self, labels: &[G], what: &str) -> Result<(Vec<usize>, usize)> {
+        let n = self.wexog.nrows();
+        if labels.len() != n {
+            return Err(Error::InvalidInput(format!(
+                "{what} needs one label per observation: got {} labels for {n} observations",
+                labels.len()
+            )));
+        }
+        let mut seen: HashMap<&G, usize> = HashMap::new();
+        let ids: Vec<usize> = labels
+            .iter()
+            .map(|l| {
+                let next = seen.len();
+                *seen.entry(l).or_insert(next)
+            })
+            .collect();
+        if seen.len() < 2 {
+            return Err(Error::InvalidInput(format!(
+                "{what} needs at least 2 clusters, got {}",
+                seen.len()
+            )));
+        }
+        Ok((ids, seen.len()))
+    }
+
+    fn check_cluster_options(&self, options: &ClusterOptions) -> Result<()> {
+        let k = self.wexog.ncols();
+        if options.use_correction && self.nobs <= k as f64 {
+            return Err(Error::InvalidInput(format!(
+                "cluster covariance with use_correction needs nobs > number of columns, got \
+                 nobs={} and {k} columns",
+                self.nobs
+            )));
+        }
+        Ok(())
+    }
+
+    /// `cov_cluster`: `A (sum_g s_g s_g') A` with `A = (X'X)^-1`, `s_g` the cluster sums of
+    /// the scores `x_i u_i`, and the small-sample correction. Since `A x_i u_i` is
+    /// column `i` of `pinv(X) diag(u)`, the sums are taken over those well-conditioned
+    /// columns (as for HAC).
+    fn cov_cluster(&self, ids: &[usize], n_groups: usize, use_correction: bool) -> DMatrix<f64> {
+        let k = self.pinv_wexog.nrows();
+        let mut sums = DMatrix::<f64>::zeros(k, n_groups);
+        for (i, &g) in ids.iter().enumerate() {
+            let u = self.wresid[i];
+            let mut col = sums.column_mut(g);
+            col += self.pinv_wexog.column(i) * u;
+        }
+        let mut cov = &sums * sums.transpose();
+        if use_correction {
+            let g = n_groups as f64;
+            let kk = self.wexog.ncols() as f64;
+            cov *= g / (g - 1.0) * ((self.nobs - 1.0) / (self.nobs - kk));
+        }
+        cov
+    }
+
+    /// The results with the covariance `cov` of `n_groups` clusters (or the smaller of two
+    /// clusterings).
+    fn with_cluster_cov(
+        &self,
+        cov: DMatrix<f64>,
+        n_groups: usize,
+        options: &ClusterOptions,
+    ) -> Result<Self> {
+        let mut res = self.clone();
+        res.cov_type = CovType::Cluster;
+        res.use_t = options.use_t.unwrap_or(self.use_t);
+        res.df_resid_inference = options.df_correction.then_some(n_groups as f64 - 1.0);
+        res.cov_params = cov;
+        (res.fvalue, res.f_pvalue) = res.robust_f_test()?;
         res.update_inference()?;
         Ok(res)
     }
@@ -1058,7 +1377,7 @@ impl RegressionResults {
         };
         let sq = self.wresid.map(|e| e * e);
         Ok(match cov_type {
-            CovType::NonRobust => unreachable!("handled by the caller"),
+            CovType::NonRobust | CovType::Cluster => unreachable!("handled by the caller"),
             CovType::Hc0 => hc(sq),
             CovType::Hc1 => hc(sq * (self.nobs / self.df_resid)),
             CovType::Hc2 => hc(sq.component_div(&one_minus_h())),
@@ -1125,7 +1444,7 @@ impl RegressionResults {
         }
         let v_pinv = svd.pseudo_inverse(1e-15 * smax).map_err(la)?;
         let f = b.dot(&(v_pinv * &b)) / rank as f64;
-        let dist = FisherSnedecor::new(rank as f64, self.df_resid).map_err(la)?;
+        let dist = FisherSnedecor::new(rank as f64, self.df_inference()).map_err(la)?;
         Ok((f, f_sf(&dist, f)))
     }
 }

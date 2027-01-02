@@ -1,4 +1,4 @@
-"""OLS / WLS / GLS with nonrobust, HC0-HC3 and HAC covariances."""
+"""OLS / WLS / GLS with nonrobust, HC0-HC3, HAC and (ols_cluster, wls_cluster, gls_cluster) cluster covariances."""
 import numpy as np
 import statsmodels.api as sm
 from scipy import linalg as sla
@@ -50,7 +50,7 @@ def resid_amp(wy, we):
 
     A residual `e = y - X b` has an absolute rounding error of about `eps * |y|`, so its
     relative error is `eps * |y_i| / |e_i|`: the largest over the observations is what the
-    sandwich covariances inherit (findings (y)). A residual that is 0 or below `eps * |y_i|` is
+    sandwich covariances inherit (findings (aa)). A residual that is 0 or below `eps * |y_i|` is
     rounding noise, and counts as a relative error of 1 (the cap).
     """
     eps = float(np.finfo(float).eps)
@@ -89,10 +89,63 @@ def draw_cov(rng, n):
     return kind, cov
 
 
+def draw_labels(rng, n):
+    """Cluster labels of `n` observations: balanced, unbalanced, singletons, few, or one cluster.
+
+    Returns (labels as int64, mode). The labels are not consecutive.
+    """
+    mode = str(rng.choice(["balanced", "unbalanced", "singletons", "few", "single"],
+                          p=[0.25, 0.3, 0.1, 0.27, 0.08]))
+    if mode == "singletons":
+        ids = rng.permutation(n)
+    elif mode == "single":
+        ids = np.zeros(n, dtype=np.int64)
+    elif mode == "few":
+        ids = rng.integers(0, int(rng.integers(2, 4)), size=n)
+    else:
+        g = int(rng.integers(2, max(3, n // 2 + 1)))
+        if mode == "balanced":
+            ids = rng.permutation(np.arange(n) % g)
+        else:
+            ids = rng.choice(g, size=n, p=rng.dirichlet(np.full(g, 0.5)))
+    stride = int(rng.choice([1, 1, 7, 1000]))
+    return (np.asarray(ids, dtype=np.int64) * stride + int(rng.integers(0, 50))), mode
+
+
+def draw_cluster_cov(rng, n):
+    """Cluster covariance options: one-way or two-way, use_correction, df_correction, use_t."""
+    two = bool(rng.random() < 0.3)
+    cov = {"cov_type": "cluster2" if two else "cluster",
+           "use_correction": bool(rng.random() < 0.75),
+           "df_correction": bool(rng.random() < 0.75),
+           "use_t": [None, True, False][int(rng.integers(0, 3))]}
+    modes = []
+    for key in (["groups0", "groups1"] if two else ["groups"]):
+        labels, mode = draw_labels(rng, n)
+        cov[key] = labels
+        modes.append(mode)
+    cov["cluster_modes"] = modes
+    return "cluster2" if two else "cluster", cov
+
+
+def cluster_groups(cov):
+    """The `groups` argument of statsmodels: int64 labels (negative ones would raise in
+    `np.bincount`, which ferrometrics does not imitate), two columns for two-way clustering."""
+    if cov["cov_type"] == "cluster":
+        return cov["groups"]
+    return np.column_stack([cov["groups0"], cov["groups1"]])
+
+
 def fit_sm(model, cov):
     kind = cov["cov_type"]
     if kind == "nonrobust":
         return model.fit()
+    if kind in ("cluster", "cluster2"):
+        kw = {"cov_kwds": {"groups": cluster_groups(cov), "use_correction": cov["use_correction"],
+                           "df_correction": cov["df_correction"]}}
+        if cov.get("use_t") is not None:
+            kw["use_t"] = cov["use_t"]
+        return model.fit(cov_type="cluster", **kw)
     kw = {}
     if kind == "hac":
         kw["cov_kwds"] = {"maxlags": cov["maxlags"], "use_correction": cov["use_correction"]}
@@ -101,19 +154,26 @@ def fit_sm(model, cov):
     return model.fit(cov_type=kind.upper(), **kw)
 
 
-def build(rng, index, which):
+def build(rng, index, which, cluster=False):
     p = draw_p(rng)
     n_hi = 140 if which == "gls" else 2000
     # the design builder needs n >= p; draw_n gives n >= p + 2
     n = draw_n(rng, p, hi=n_hi)
     X, tags = make_design(rng, n, p)
     y, ymode = draw_y(rng, X)
-    kind, cov = draw_cov(rng, n)
+    kind, cov = draw_cluster_cov(rng, n) if cluster else draw_cov(rng, n)
     alpha = float(rng.choice([0.05, 0.01, 0.1, 0.32]))
     inp = {"y": y, "x": X, "alpha": alpha, **cov}
     divergence = None
     meta = {"n": n, "p": X.shape[1], "ymode": ymode, **tags}
     Xw, yw = X, y
+    if cluster:
+        sizes = [len(np.unique(cov[k])) for k in ("groups", "groups0", "groups1") if k in cov]
+        meta["n_clusters"] = sizes
+        if min(sizes) < 2:
+            divergence = ("ferrometrics rejects fewer than 2 clusters (statsmodels raises "
+                          "ZeroDivisionError with use_correction, else returns a covariance "
+                          "that is zero up to rounding)")
 
     if which == "wls":
         wkind = str(rng.choice(["spread", "lognormal", "mild", "ones", "zero", "negative"], p=[0.3, 0.25, 0.2, 0.15, 0.05, 0.05]))
@@ -167,6 +227,15 @@ def build(rng, index, which):
         holder["resid_amp"] = resid_amp(np.asarray(m.wendog, float), np.asarray(res.wresid, float))
         fields, errors = result_fields(res, alpha)
         holder["errors"] = errors
+        if kind == "cluster2":
+            import statsmodels.stats.sandwich_covariance as sw
+
+            _, cov0, cov1 = sw.cov_cluster_2groups(res, cluster_groups(cov), use_correction=cov["use_correction"])
+            both = np.asarray(res.cov_params())
+            cov01 = cov0 + cov1 - both
+            scale = np.maximum(np.maximum(np.abs(np.diag(cov0)), np.abs(np.diag(cov1))), np.abs(np.diag(cov01)))
+            with np.errstate(all="ignore"):
+                holder["cancel"] = float(np.min(np.abs(np.diag(both)) / scale))
         return fields
 
     expected, err = run_sm(go)
@@ -193,6 +262,27 @@ def build(rng, index, which):
     if expected is not None and np.any(np.abs(np.nan_to_num(np.asarray(expected["tvalues"], float))) > 1e12):
         info["gray"] = True  # a coefficient with a rounding-noise standard error
         meta["noise_se"] = True
+    if cluster and expected is not None:
+        # The sandwich of a cluster covariance has the rank of the cluster sums of the scores,
+        # at most g - 1 (they sum to zero); the F test inverts its block of the slopes. Record
+        # how singular the block of statsmodels' own covariance is (findings (y)).
+        cov_sm = np.asarray(expected["cov_params"], float)
+        const_cols = [j for j in range(X.shape[1]) if np.ptp(X[:, j]) == 0 and X[0, j] != 0]
+        slopes = [j for j in range(X.shape[1]) if not const_cols or j != const_cols[0]]
+        block = cov_sm[np.ix_(slopes, slopes)]
+        if block.size and np.all(np.isfinite(block)):
+            sv = np.linalg.svd(block, compute_uv=False)
+            meta["slope_cov_ratio"] = float(sv[-1] / sv[0]) if sv[0] > 0 else 0.0
+        if holder.get("cancel") is not None and holder["cancel"] < 1e-9:
+            # cov0 + cov1 - cov01 cancels to rounding noise in one diagonal entry (findings (y))
+            info["gray"] = True
+            meta["cluster_cancellation"] = holder["cancel"]
+        if kind == "cluster" and not np.all(np.diag(cov_sm) > 0):
+            # A one-way cluster covariance is a sum of outer products, positive semidefinite:
+            # a zero, negative or NaN variance is rounding noise around a variance that is zero
+            # in theory (two-way clustering, `cov0 + cov1 - cov01`, can be negative for real).
+            info["gray"] = True
+            meta["cluster_zero_variance"] = True
     meta.update(cond=info["cond"], rank=info["rank"], gray=bool(info["gray"] or meta.get("gray")))
     if ymode == "exact" or (ymode == "constant" and tags["const"] != "none"):
         meta["gray"] = True  # y lies in the column space: residuals are rounding noise
@@ -211,4 +301,7 @@ MODELS = {
     "ols": lambda rng, i: build(rng, i, "ols"),
     "wls": lambda rng, i: build(rng, i, "wls"),
     "gls": lambda rng, i: build(rng, i, "gls"),
+    "ols_cluster": lambda rng, i: build(rng, i, "ols", cluster=True),
+    "wls_cluster": lambda rng, i: build(rng, i, "wls", cluster=True),
+    "gls_cluster": lambda rng, i: build(rng, i, "gls", cluster=True),
 }

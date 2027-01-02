@@ -3,7 +3,7 @@
 # dependencies = ["mpmath", "numpy"]
 # ///
 """Measure the rounding noise of the `cov_params` entries of statsmodels and ferrometrics
-against the 60-digit reference of `mpref.py` (triage and threshold measurement only; findings (y)).
+against the 60-digit reference of `mpref.py` (triage and threshold measurement only; findings (aa)).
 
     [COV_NOISE_MAX_N=40] uv run tools/differential/cov_noise_ref.py <dir> <probe-output-prefix> [model ...]
 
@@ -21,7 +21,7 @@ in units of eps).
 
 `COV_NOISE_MAX_N` (default: no limit) skips the cases with a larger `n`: the 60-digit solve of a
 GLS case (a Cholesky factor and its inverse of an n x n matrix) takes minutes at n = 140. The
-measurement of findings (y) used `COV_NOISE_MAX_N=40` for `gls` and no limit for `ols` and `wls`.
+measurement of findings (aa) used `COV_NOISE_MAX_N=40` for `gls` and no limit for `ols` and `wls`.
 """
 import json
 import os

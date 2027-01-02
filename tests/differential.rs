@@ -65,11 +65,13 @@ fn handlers() -> Vec<(&'static str, Handler)> {
 /// `is_sorted=True`, which Rust must reproduce, and seed 20261231 index 8, whose fits near 0 differ
 /// by 1.45e-7 relative between the two orders, covered by `meta.lowess_noise`; `meta.source`
 /// says which is which; the two het_arch lines, regenerated locally, are seed 20270103 index 222
-/// of a CI run and seed 11 index 237 of a local run, (b) and issue #141: Cauchy squares near 1e17
-/// put the constant of the auxiliary regression below the pinv cut-off, statsmodels returns a
-/// negative LM and F statistic, and Rust must return its documented `Err`; the wls line is (y):
-/// an off-diagonal `cov_params` entry of a HAC covariance that is 0 in exact arithmetic, whose
-/// rounding noise is 1.7e-10 of the diagonal, `meta.resid_amp`). Runs on
+/// of a CI run, (b), (z) and issues #141 and #143: Cauchy squares near 1e17 put the constant of
+/// the auxiliary regression below the pinv cut-off and statsmodels returns a negative LM and F
+/// statistic, and seed 11 index 237, (z): Cauchy residuals near 1e147 whose squares overflow
+/// statsmodels' Gram matrix (NaN); both expect statsmodels on the series normalized by a power
+/// of two, which Rust must return, with statsmodels' raw values in `meta.sm_raw`; the wls line
+/// is (aa): an off-diagonal `cov_params` entry of a HAC covariance that is 0 in exact arithmetic,
+/// whose rounding noise is 1.7e-10 of the diagonal, `meta.resid_amp`). Runs on
 /// every `cargo test`, so that a change to the comparison rules is checked against them. The
 /// ARIMA/SARIMAX lines check the strict layer only (`skip_end_to_end`: our own fit is not run).
 #[test]

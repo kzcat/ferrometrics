@@ -240,13 +240,22 @@ pub fn het_white(resid: &DVector<f64>, exog: &DMatrix<f64>) -> Result<HetTestRes
 /// `nlags >= resid.len()`, an auxiliary regression with no residual degrees of
 /// freedom, squared residuals that are constant in the rows used, a `ddof`
 /// larger than the number of rows used (statsmodels gives a negative LM
-/// statistic and a p-value of 1), and an auxiliary regression whose constant is
-/// lost to rounding because the squared residuals reach about 1e15 (statsmodels
-/// gives a negative LM and F statistic). The statistics do not depend on the
-/// scale of `resid`, so pass it in units where its squares stay well below
-/// 1e15: at larger squares a positive statistic can be wrong as well, in
-/// statsmodels too. `nlags` and `ddof` are unsigned here, so the negative
-/// values statsmodels fails on or accepts cannot be passed.
+/// statistic and a p-value of 1), and a negative LM or F statistic, which
+/// means the constant of the auxiliary regression was lost to rounding.
+/// `nlags` and `ddof` are unsigned here, so the negative values statsmodels
+/// fails on or accepts cannot be passed.
+///
+/// The statistics do not depend on the units of `resid`, and this function
+/// does not depend on them either: it multiplies `resid` by the power of two
+/// that puts its largest absolute value in [1, 2) before squaring, which is
+/// exact. statsmodels squares the raw values, so where the squares reach
+/// about 1e16 (residuals of about 1e8, ordinary for monetary data) its
+/// auxiliary regression loses the constant to the pseudo-inverse cut-off and
+/// it returns a wrong statistic, negative or positive (residuals 1e8 times
+/// those of the example below with `nlags = 2`: LM 2.60 instead of 5.95), and
+/// where they overflow or underflow it returns NaN or raises. Here these inputs
+/// give the statistic of the same series in units of about 1, which is what
+/// statsmodels returns for that series.
 ///
 /// # Examples
 ///
@@ -275,6 +284,11 @@ pub fn het_white(resid: &DVector<f64>, exog: &DMatrix<f64>) -> Result<HetTestRes
 /// assert!((adj.lm - 7.528_704_009_1).abs() < 1e-7);
 /// assert_eq!(adj.fvalue, arch.fvalue);
 ///
+/// // The units do not matter, also where statsmodels loses the constant
+/// // (Python: het_arch(resid * 1e8, nlags=2) gives LM 4.54 instead of 8.47).
+/// let big = het_arch(&resid.map(|r| r * 1e8), Some(2), 0)?;
+/// assert!((big.lm - arch.lm).abs() < 1e-9);
+///
 /// // nlags = 0 is an error here (statsmodels returns NaN).
 /// assert!(het_arch(&resid, Some(0), 0).is_err());
 /// # Ok(())
@@ -285,10 +299,19 @@ pub fn het_arch(resid: &DVector<f64>, nlags: Option<usize>, ddof: usize) -> Resu
     if resid.iter().any(|v| !v.is_finite()) {
         return Err(Error::NonFinite);
     }
-    let squared = resid.map(|r| r * r);
-    if squared.iter().any(|v| !v.is_finite()) {
-        return Err(Error::NonFinite);
-    }
+    // The lag columns of the auxiliary regression scale with the square of
+    // `resid` and its constant column does not, so in the units of the data the
+    // constant can fall below the pseudo-inverse cut-off (squares of about 1e16)
+    // or the squares can overflow. The statistics do not depend on the scale, so
+    // the series is first multiplied by the power of two that puts its largest
+    // absolute value in [1, 2). That multiplication is exact (apart from values
+    // that become subnormal, whose squares are far below the rounding of the
+    // others). statsmodels squares the raw series (issue #143).
+    let scale = pow2_normalizer(resid.amax());
+    let squared = resid.map(|r| {
+        let s = r * scale.0 * scale.1;
+        s * s
+    });
     // acorr_lm: maxlag = min(10, nobs // 5) unless given.
     let maxlag = nlags.unwrap_or_else(|| (n / 5).min(10));
     if maxlag == 0 {
@@ -333,6 +356,30 @@ pub fn het_arch(resid: &DVector<f64>, nlags: Option<usize>, ddof: usize) -> Resu
         "ARCH",
         m,
     )
+}
+
+/// Two powers of two whose product `p` puts `amax * p` in [1, 2), for a finite
+/// `amax >= 0` (`(1, 1)` for 0). The product can be 2^1074, beyond the largest
+/// double, so it is returned as two factors, each a normal double, to be applied
+/// one after the other.
+fn pow2_normalizer(amax: f64) -> (f64, f64) {
+    if amax == 0.0 || !amax.is_finite() {
+        return (1.0, 1.0);
+    }
+    let bits = amax.to_bits();
+    let field = ((bits >> 52) & 0x7ff) as i32;
+    // floor(log2(amax)): from the exponent field of a normal number, from the
+    // highest set bit of the significand of a subnormal one (m * 2^-1074).
+    let exp = if field == 0 {
+        let mantissa = bits & ((1u64 << 52) - 1);
+        63 - mantissa.leading_zeros() as i32 - 1074
+    } else {
+        field - 1023
+    };
+    let k = -exp; // in [-1023, 1074]
+    let (k1, k2) = (k / 2, k - k / 2); // each in [-512, 537]
+    let pow2 = |e: i32| f64::from_bits(((e + 1023) as u64) << 52);
+    (pow2(k1), pow2(k2))
 }
 
 /// The powers of `linear_reset`: the `power` argument of statsmodels, an
@@ -557,4 +604,35 @@ fn too_many_columns(nobs: usize) -> Error {
         "the augmented regression would have more columns than the {nobs} observations; \
          use fewer or smaller powers"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pow2_normalizer;
+
+    #[test]
+    fn pow2_normalizer_puts_the_largest_value_in_one_to_two() {
+        let subnormal = f64::from_bits(1);
+        for amax in [
+            subnormal,
+            f64::from_bits(0xf_ffff_ffff_ffff),
+            f64::MIN_POSITIVE,
+            1e-200,
+            0.3,
+            1.0,
+            1.5,
+            2.0,
+            1e8,
+            1e200,
+            f64::MAX,
+        ] {
+            let (a, b) = pow2_normalizer(amax);
+            assert!(a.is_normal() && b.is_normal(), "{amax:e}");
+            let s = amax * a * b;
+            assert!((1.0..2.0).contains(&s), "{amax:e} -> {s}");
+            // Exact: scaling back gives the input.
+            assert_eq!(s / a / b, amax, "{amax:e}");
+        }
+        assert_eq!(pow2_normalizer(0.0), (1.0, 1.0));
+    }
 }

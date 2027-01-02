@@ -131,8 +131,11 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
   cases (both in `tests/differential/regressions/het_arch.jsonl`). Another 266 cases have a negative
   statsmodels statistic inside the gray band (118 of them constant squares, where R-squared is
   0/0); Rust returns `Err` on all of them, which the harness accepts for a gray case, and the rule
-  leaves them gray. Where the lost constant leaves the statistic positive, both libraries return
-  the same wrong value (residuals scaled by 1e8: LM 2.60 instead of 5.95): issue #143.
+  leaves them gray. Where the lost constant leaves the statistic positive, both libraries returned
+  the same wrong value (residuals scaled by 1e8: LM 2.60 instead of 5.95): issue #143. Since #143
+  ferrometrics normalizes the residuals by a power of two before squaring and returns the 90-digit
+  values for both cases, and the generator compares it with statsmodels on the normalized series:
+  see (z).
 
 ## (c) Tolerances that depend on the input (all in `tests/differential/common.rs`)
 
@@ -1477,7 +1480,124 @@ A note on statsmodels' message for a sample that is too short: "Maximum allowabl
 when `n - 1` is not a multiple of 3 (n = 60: message 18, lag 19 is accepted). The behavior, the
 check, is what is ported.
 
-## (y) `cov_params`: an off-diagonal entry that is 0 in exact arithmetic (issue #125)
+## (y) Cluster covariance (issue #138): a singular slope block, a zero variance, and few clusters
+
+The models `ols_cluster`, `wls_cluster` and `gls_cluster` (tools/differential/models/regression.py)
+draw one-way (70%) and two-way (30%) clusterings with `use_correction`, `df_correction` and `use_t`
+at random, clusters that are balanced, unbalanced, all of size 1, two or three in number, or a
+single one. A single cluster is a documented divergence (`Err`; statsmodels raises with
+`use_correction` and otherwise returns a covariance of 1e-16). Seeds 1 to 9, 400 cases per model
+(10800 cases), found four things, all in statsmodels' numbers:
+
+1. **The F test of a cluster covariance with too few clusters.** The sandwich of a cluster
+   covariance has the rank of the cluster sums of the scores, at most `g - 1` (they sum to zero by
+   the normal equations). With fewer clusters than slopes + 1, or a rank-deficient design, the
+   block of the slopes that `fvalue` inverts is singular, and both implementations decide its
+   numerical rank by rounding noise: statsmodels returned `fvalue` between -1e22 and 1e18 where
+   this crate returns 1e1 to 1e4, or the same number times `J / (J - 1)` (gls seed 1 index 47,
+   130.3 against 65.1). Every one of the 62 F mismatches of seeds 1 to 7 had a
+   smallest-to-largest singular value ratio of that block of statsmodels' own `cov_params` below
+   5.9e-11 (`meta.slope_cov_ratio`). The cut-off was moved twice by seeds that were not used to
+   choose it (1e-15 from seeds 1 to 3, 1e-11 from seeds 1 to 5, ratios up to 3.7e-13 and then
+   5.8e-11 failed), so it is now 1e-9, 17 times the largest ratio that failed, and seeds 8 and 9
+   ran clean with it. `fvalue` and `f_pvalue` are not compared below it (`f_noise` in
+   `tests/differential/regression.rs`). Cases with a ratio between 1e-13 and 1e-9 that are not
+   singular also lose the comparison; they all passed. Of the 10800 cases of seeds 1 to 9, 6015
+   have a ratio below 1e-9, and 173 of them lie between 5.9e-11 (the largest ratio of a mismatch)
+   and 1e-9: that band is not compared. It holds valid but ill-conditioned covariances as well as
+   singular ones: ols seed 7 index 375 (ratio 5.8e-11) has a 60-digit F of 2.2946957701e10 and
+   both libraries are 1e-6 off it, a comparison that the noise of such a block cannot settle
+   either way, and the ratio alone does not separate the two kinds (no gap in its distribution
+   between 1e-13 and 1e-8). At ratio 5.8e-11 (ols seed 7 index 375) the
+   60-digit value of `mpref.py` is 2.2946957701e10, this crate gave 2.29469218e10 and statsmodels
+   2.29468844e10: both are 1e-6 away, the F statistic is that ill-conditioned.
+2. **A variance that is zero in theory.** A one-way cluster covariance is a sum of outer products,
+   so a zero, negative or NaN diagonal entry is rounding noise (ols seed 3 index 121: two clusters,
+   one of them a single observation; statsmodels' `cov_params[0, 0]` is -9.7e-17, so `bse` is NaN,
+   this crate's 7.6e-30). Such a case is `meta.gray` (`meta.cluster_zero_variance`): 289 of the
+   10800 cases of seeds 1 to 9.
+3. **Two-way clustering cancels a variance to noise.** `cov0 + cov1 - cov01` can be negative for
+   real (fixture `cluster2_ols_negative_variance`: NaN `bse` in both), and a diagonal entry can
+   cancel to zero when the intersection clustering equals one of the others (wls seed 8 index
+   260: `bse[1]` 0 here, 1.7e-7 in statsmodels, `tvalues` -inf against -1.3e10). The generator
+   computes `|cov_both_ii| / max(|cov0_ii|, |cov1_ii|, |cov01_ii|)` from `cov_cluster_2groups`; the
+   case is gray below 1e-9 (`meta.cluster_cancellation`; that case had 1.2e-16; 119 of the 10800
+   cases of seeds 1 to 9 are gray by it). The cut-off is a conservative bound on a difference of three terms
+   that each carry the error of `(X'X)^-1`; only this one failure motivated it.
+4. **Two clusters and an ill-conditioned design** (wls seed 1 index 162, cond 1.35e6; wls seed 7
+   index 285, cond 2.6e5, both with 2 clusters): `mpref.py` at 60 digits gives
+   `cov_params[0, 0] = 14001173.7070673` against this crate's 14001173.72 (1e-9 relative) and
+   statsmodels' 14250837.57 (1.8e-2), and 1620562.41487 against 1620562.4012 (8e-9) and 1619051.92
+   (9.3e-4); statsmodels forms `(X'X)^-1 S (X'X)^-1` from the inverse of the normal equations.
+   `cond2_tol` (1.4e-2 and 2.7e-4 for them) is exceeded by 1.25 and 3.8 times, so the cluster
+   covariance has a factor 8 on the `4e-15 * cond^2` term only (`cluster_amp`,
+   `cond2_tol_scaled`); the floor `cond_tol(cond)`, which decides a well-conditioned design, is
+   not multiplied. Reviewed after the first round: with the floor restored, seeds 1 to 9 (10800
+   cases, local release build) ran with 0 failures again, so no well-conditioned case needed the
+   wider floor. No other `bse` or `cov_params` mismatch.
+
+Both gray rules make the whole case gray (`tests/differential/common.rs` turns every mismatch of
+a gray case into Gray), so `params`, `fittedvalues` and the covariance entries that are not the
+noisy one are not compared in those 289 + 119 cases (154 of them have no other gray reason):
+the handler cannot skip a single index, because a NaN in statsmodels against a finite value here
+is compared as a class mismatch, and the parity fixtures cover the same estimates without that
+noise.
+
+`mpref.py` learned the cluster covariances (`cluster_cov`), one-way and two-way, for these checks.
+Final local runs of the release build: seeds 1 to 9, 400 cases for each of the three models,
+0 failures (gray per seed and model 9 to 43, documented divergences 0 to 2).
+
+## (z) `het_arch`: the units of the residuals decide whether the auxiliary constant survives (issue #143)
+
+The auxiliary regression of `het_arch` has a constant and the lagged squares of `resid`, so its
+conditioning depends on the units of the data. From squares of about 1e16 (residuals of about 1e8)
+the singular value of the constant column falls below the pinv cut-off (1e-15 of the largest) and
+the fit drops it; from squares about 1e15 times smaller than 1 the lag columns go the same way;
+squares that overflow or underflow give NaN. In exact arithmetic LM and F do not depend on the
+scale. statsmodels 0.14.6 squares the raw series: for the 15 residuals of
+`tests/edge_stats.rs::het_arch_inputs` times 1e8 with `nlags = 2` it gives LM 2.60 instead of 5.95,
+with `nlags = 1` LM 0.902 instead of 3.00 and a NaN F, and for a t(3) series of 120 times 1e9 a
+negative LM (-3.28 instead of 5.59, the fixture `stats_het_arch_units_t3`).
+
+The library fix: `het_arch` multiplies `resid` by the power of two that puts `max |resid|` in [1, 2)
+before squaring (`pow2_normalizer` in `src/stats/diagnostic.rs`). The multiplication is exact apart
+from values that become subnormal, so a well-scaled series gives the same statistic to rounding,
+and the parity fixtures `stats_het_arch_units_*` (scales 1e8, 1e9, 1e200, 1e-200 and the t(3)
+series times 1e9) expect statsmodels on the unscaled series. The scale is taken from the whole
+series, not from the rows that enter the lag columns (the only ones the pinv cut-off sees), so
+that no square can overflow; the two differ only where the last residual is more than about 1e7
+times all the others. The negative-statistic check of #141 stays as a safety net.
+
+The generator rule (`build_het_arch` in `models/stats.py`): where the raw auxiliary design has a
+rank below its column count or is gray, and the design of the series normalized the same way
+(`pow2_normalized`) has full rank and is not gray, `expected` is statsmodels on the normalized
+series, `meta.reference` is `pow2_normalized`, and statsmodels' raw result (`meta.sm_raw`,
+`meta.sm_raw_error`) and design (`meta.raw_rank`, `meta.raw_gray`, `meta.raw_cond`) are kept. A
+90-digit least-squares fit of the normal equations, without a cut-off, from the raw doubles
+(exactly rescaled by a power of two in mpmath), on 25 cases drawn at random from the 264 such cases
+of seeds 20270103, 20261227, 11 and 12, agrees with that reference to 2.6e-11 relative or better
+(the 2.6e-11 case has an R-squared of 1.3e-5, where (t) applies; all others 7.4e-14 or better),
+while statsmodels' raw LM is NaN, 0, negative or off in most of them. The two cases of (b)
+give LM 0.127932 and F 0.0105304 (seed 20270103 index 222) and LM 0.0369028 and F 0.0185285 (seed
+11 index 237), the 90-digit values. The divergence rule of #141 (a negative statistic outside the
+gray band) no longer fires on these seeds and stays for a negative statistic that survives the
+normalization.
+
+Reach: with the scales of `arch_series` alone (`10 ** U(-6, 6)` on 30% of the series) only those
+2 of the 4000 cases had a raw design that loses a column outside the gray band, so the nightly run
+almost never reached the regime. The generator now multiplies 10% of the non-constant series by
+`10 ** U(-150, 150)`, drawn after every other draw of the case so that the other cases keep their
+inputs. Over the four seeds (1000 het_arch cases each) 364 cases changed their input; of the
+others, 63 changed their verdict (62 gray cases are now compared, the (b) case 222 moved from
+the documented divergence to a comparison) and 31 of them their reference. 264 cases (199 with
+a rank-deficient raw design, 65 with a gray one) use the normalized reference. A local run of the
+four seeds has no mismatch and no unexpected `Err` (seed 20270103: 866 pass, 126 statsmodels
+errors, 370 statsmodels NaN, 14 documented, 134 gray). The regression line of seed 11 index 237
+is now one of the new wide-scale cases (Cauchy residuals near 1e147, statsmodels NaN); the
+generator draws it with the wide scale, so the raw negative statistic of #141 is kept by index
+222 alone.
+
+## (aa) `cov_params`: an off-diagonal entry that is 0 in exact arithmetic (issue #125)
 
 The whole-harness run of seed 409 on the branch of #120 failed one case: `wls` index 116, HAC
 (`maxlags` 3, `use_correction`), n = 4, two dummy columns (observations 0, 1 and 2, 3), weights
