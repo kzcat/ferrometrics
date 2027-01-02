@@ -131,8 +131,11 @@ the explicit check was added (`src/stats/outliers_influence.rs`). Test: `tests/e
   cases (both in `tests/differential/regressions/het_arch.jsonl`). Another 266 cases have a negative
   statsmodels statistic inside the gray band (118 of them constant squares, where R-squared is
   0/0); Rust returns `Err` on all of them, which the harness accepts for a gray case, and the rule
-  leaves them gray. Where the lost constant leaves the statistic positive, both libraries return
-  the same wrong value (residuals scaled by 1e8: LM 2.60 instead of 5.95): issue #143.
+  leaves them gray. Where the lost constant leaves the statistic positive, both libraries returned
+  the same wrong value (residuals scaled by 1e8: LM 2.60 instead of 5.95): issue #143. Since #143
+  ferrometrics normalizes the residuals by a power of two before squaring and returns the 90-digit
+  values for both cases, and the generator compares it with statsmodels on the normalized series:
+  see (z).
 
 ## (c) Tolerances that depend on the input (all in `tests/differential/common.rs`)
 
@@ -1544,6 +1547,55 @@ noise.
 Final local runs of the release build: seeds 1 to 9, 400 cases for each of the three models,
 0 failures (gray per seed and model 9 to 43, documented divergences 0 to 2).
 
+## (z) `het_arch`: the units of the residuals decide whether the auxiliary constant survives (issue #143)
+
+The auxiliary regression of `het_arch` has a constant and the lagged squares of `resid`, so its
+conditioning depends on the units of the data. From squares of about 1e16 (residuals of about 1e8)
+the singular value of the constant column falls below the pinv cut-off (1e-15 of the largest) and
+the fit drops it; from squares about 1e15 times smaller than 1 the lag columns go the same way;
+squares that overflow or underflow give NaN. In exact arithmetic LM and F do not depend on the
+scale. statsmodels 0.14.6 squares the raw series: for the 15 residuals of
+`tests/edge_stats.rs::het_arch_inputs` times 1e8 with `nlags = 2` it gives LM 2.60 instead of 5.95,
+with `nlags = 1` LM 0.902 instead of 3.00 and a NaN F, and for a t(3) series of 120 times 1e9 a
+negative LM (-3.28 instead of 5.59, the fixture `stats_het_arch_units_t3`).
+
+The library fix: `het_arch` multiplies `resid` by the power of two that puts `max |resid|` in [1, 2)
+before squaring (`pow2_normalizer` in `src/stats/diagnostic.rs`). The multiplication is exact apart
+from values that become subnormal, so a well-scaled series gives the same statistic to rounding,
+and the parity fixtures `stats_het_arch_units_*` (scales 1e8, 1e9, 1e200, 1e-200 and the t(3)
+series times 1e9) expect statsmodels on the unscaled series. The scale is taken from the whole
+series, not from the rows that enter the lag columns (the only ones the pinv cut-off sees), so
+that no square can overflow; the two differ only where the last residual is more than about 1e7
+times all the others. The negative-statistic check of #141 stays as a safety net.
+
+The generator rule (`build_het_arch` in `models/stats.py`): where the raw auxiliary design has a
+rank below its column count or is gray, and the design of the series normalized the same way
+(`pow2_normalized`) has full rank and is not gray, `expected` is statsmodels on the normalized
+series, `meta.reference` is `pow2_normalized`, and statsmodels' raw result (`meta.sm_raw`,
+`meta.sm_raw_error`) and design (`meta.raw_rank`, `meta.raw_gray`, `meta.raw_cond`) are kept. A
+90-digit least-squares fit of the normal equations, without a cut-off, from the raw doubles
+(exactly rescaled by a power of two in mpmath), on 25 cases drawn at random from the 264 such cases
+of seeds 20270103, 20261227, 11 and 12, agrees with that reference to 2.6e-11 relative or better
+(the 2.6e-11 case has an R-squared of 1.3e-5, where (t) applies; all others 7.4e-14 or better),
+while statsmodels' raw LM is NaN, 0, negative or off in most of them. The two cases of (b)
+give LM 0.127932 and F 0.0105304 (seed 20270103 index 222) and LM 0.0369028 and F 0.0185285 (seed
+11 index 237), the 90-digit values. The divergence rule of #141 (a negative statistic outside the
+gray band) no longer fires on these seeds and stays for a negative statistic that survives the
+normalization.
+
+Reach: with the scales of `arch_series` alone (`10 ** U(-6, 6)` on 30% of the series) only those
+2 of the 4000 cases had a raw design that loses a column outside the gray band, so the nightly run
+almost never reached the regime. The generator now multiplies 10% of the non-constant series by
+`10 ** U(-150, 150)`, drawn after every other draw of the case so that the other cases keep their
+inputs. Over the four seeds (1000 het_arch cases each) 364 cases changed their input; of the
+others, 63 changed their verdict (62 gray cases are now compared, the (b) case 222 moved from
+the documented divergence to a comparison) and 31 of them their reference. 264 cases (199 with
+a rank-deficient raw design, 65 with a gray one) use the normalized reference. A local run of the
+four seeds has no mismatch and no unexpected `Err` (seed 20270103: 866 pass, 126 statsmodels
+errors, 370 statsmodels NaN, 14 documented, 134 gray). The regression line of seed 11 index 237
+is now one of the new wide-scale cases (Cauchy residuals near 1e147, statsmodels NaN); the
+generator draws it with the wide scale, so the raw negative statistic of #141 is kept by index
+222 alone.
 
 ## Run log 0.1.1 (release, pinned environment, Linux)
 

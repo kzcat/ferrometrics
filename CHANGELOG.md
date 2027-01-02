@@ -57,9 +57,13 @@ All notable changes to this project are documented here. The format follows
   statsmodels 0.14.6 (#115). `het_arch` returns `HetTestResult`; `linear_reset` takes the
   response and the design of the OLS fit and returns `WaldTestResults`. Not implemented:
   `test_type="princomp"`, `store=True`, and `acorr_lm` itself. `linear_reset` rejects
-  `CovType::Hac`, which statsmodels 0.14.6 fails on with a `KeyError`. Like `het_breuschpagan`
-  and `het_white`, `het_arch` returns `Err` instead of statsmodels' negative LM or F statistic when
-  the constant of the auxiliary regression is lost to rounding (#141).
+  `CovType::Hac`, which statsmodels 0.14.6 fails on with a `KeyError`. `het_arch` multiplies the
+  residuals by the power of two that puts their largest absolute value in [1, 2) before squaring,
+  so its result does not depend on their units (#143). statsmodels squares the raw residuals: from
+  residuals of about 1e8 its auxiliary regression loses the constant to the pseudo-inverse cut-off
+  and gives a wrong LM and F statistic, negative or positive (#141), and residuals whose squares
+  overflow or underflow give NaN. A negative statistic that remains is still an `Err`, as in
+  `het_breuschpagan` and `het_white`.
 - `tsa::seasonal_decompose` (`statsmodels.tsa.seasonal.seasonal_decompose`, #113): seasonal
   decomposition by moving averages with the additive and multiplicative models, an explicit
   `period`, the default centered filter or a user filter, `two_sided` true and false, and
