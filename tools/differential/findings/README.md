@@ -1395,6 +1395,40 @@ Local runs of the lowess model (19 seeds, 19,000 cases, the 3 above included): 0
 count per seed was 14 to 28 (393 in all).
 
 
+## (w) HC2 and HC3: a leverage that is 1 within rounding (issue #127)
+
+`linear_reset` (PR #123) found a case where statsmodels raised and ferrometrics returned a chi-squared
+statistic of -1.9e14: HC2 divides the squared residual by `1 - h_ii`, and for an observation whose
+leverage is 1 in exact arithmetic `1 - h_ii` is rounding noise of either sign (seed 3, index 266,
+n = 7, condition 2.1e18, rank 2 of 4; index 204, `1 - h` within 3e-8 of 0 at condition 1.2e10).
+statsmodels gives `inf` only when its `1 - h` rounds to exactly 0.
+
+Measurement of the error of `1 - h_ii` as ferrometrics computes it (`x_i . pinv(X)[:, i]`, the pinv
+cut-off 1e-15): 1231 designs (n 5 to 120, k 2 to 12; condition 1 to 1e15 by construction, designs with
+one dominant row, powers of fitted values and dummy designs), against the leverage from the 50-digit
+SVD of mpmath with the same singular-value cut-off. The error of a row never exceeded
+`1.0 * eps * max(1, cond * h_ii)` (`cond` = largest over smallest singular value above the cut-off;
+the largest ratio was 0.2 to 0.8 per decade of `cond` above 10, 1.0 at `cond` near 1, where it is the rounding
+of `h_ii` itself, and the median row was 0.02). Without `cond` as the scale the ratio reaches 1e13, so
+the error is the conditioning, not `n` or `k`. Computing `h` from the rows of `U` instead of
+`pinv` has the same error (1.0 maximum), so the rule below does not depend on that choice.
+
+The rule (`LEVERAGE_ROUNDING` in `src/regression/linear_model.rs`): `1 - h_ii <= 2 * eps * max(1,
+cond)` counts as `1 - h_ii = 0`, so that `sq / 0` gives what statsmodels gives for an exact 1. The
+generator marks a case `gray` + `leverage1` when `1 - h_max` is below `max(1e-6, 4 * eps * cond)`
+(`leverage_one` in `common.py`: twice the library's cut-off, because the QR leverage of the
+generator and the pinv leverage of the library may fall on either side of it). That replaces the
+fixed `1 - 1e-6` in `models/regression.py` and `models/stats.py` (anova, `linear_reset`). A first
+version of the rule with the library change only left one non-gray case failing (seed 2,
+`linear_reset` index 1163, condition 5.6e9, `1 - h = 1.2e-6`: statsmodels' own `h` has an error of
+the same size there), and 57 more cases, mostly `linear_reset` with condition above 1e13, that
+the harness compares only as NaN/finite, became gray.
+
+The parity fixtures `diff_ols_hc2_high_leverage` and `diff_ols_hc3_high_leverage` (`1 - h` of about
+2e-4, condition about 1e2) show that a leverage far from the cut-off is not touched; the edge test
+`hc2_hc3_treat_a_leverage_of_1_within_rounding_as_1` fails without the rule (finite, arbitrary
+standard errors and F 9.4 and 10.7 instead of infinite).
+
 ## Run log 0.1.1 (release, pinned environment, Linux)
 
 Seeds 20261219 and 20261220, 400 cases for each of 24 models: no mismatch. Gray share: probit 221, logit 151,
