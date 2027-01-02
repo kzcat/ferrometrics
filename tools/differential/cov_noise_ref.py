@@ -5,7 +5,7 @@
 """Measure the rounding noise of the `cov_params` entries of statsmodels and ferrometrics
 against the 60-digit reference of `mpref.py` (triage and threshold measurement only; findings (x)).
 
-    uv run tools/differential/cov_noise_ref.py <dir> <probe-output-prefix> [model ...]
+    [COV_NOISE_MAX_N=40] uv run tools/differential/cov_noise_ref.py <dir> <probe-output-prefix> [model ...]
 
 `<dir>/<model>.jsonl` holds the generator's cases; `<prefix><model>.txt` is the output of the
 `cov_params_probe` test (`tests/differential/regression.rs`) run on the same directory. For every
@@ -20,6 +20,7 @@ in units of the geometric mean of the two diagonal entries of the reference, and
 in units of eps).
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -44,6 +45,8 @@ def main(d, prefix, models):
             if ex is None or c.get("sm_error") or m.get("gray") or m.get("rank") != m.get("p"):
                 continue
             inp = c["input"]
+            if m["n"] > int(os.environ.get("COV_NOISE_MAX_N", "100000")):
+                continue  # the 60-digit solve of a large GLS case takes minutes
             if inp["cov_type"] == "nonrobust" or c["index"] not in rust:
                 continue
             try:

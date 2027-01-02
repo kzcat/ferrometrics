@@ -8,9 +8,11 @@ use super::common::{
 };
 
 /// The largest `|rust - statsmodels| / sqrt(c_ii * c_jj)` of an off-diagonal `cov_params` entry,
-/// in units of `eps * resid_amp * cond` (`meta.resid_amp`: the largest relative rounding error of
-/// a residual, in units of eps; `tools/differential/models/regression.py`), was 8.0 over the
-/// full-rank robust cases of condition below 1e3 of 6 seeds (findings (x)); the factor is twice that.
+/// in units of `eps * resid_amp * cond * leverage_amp` (`meta.resid_amp`: the largest relative
+/// rounding error of a residual, in units of eps, `tools/differential/models/regression.py`;
+/// `leverage_amp` of the HC2/HC3 handler), was at most 7.4 over 32,249 entries of 1,330 full-rank
+/// robust cases of condition below 1e3 (ols, wls and gls, 6 seeds; HAC 7.4, HC2 and HC3 0.15;
+/// findings (x)); the factor is twice that.
 const COV_NOISE_FACTOR: f64 = 16.0;
 
 pub const HANDLERS: &[(&str, Handler)] = &[("ols", ols), ("wls", wls), ("gls", gls)];
@@ -256,13 +258,15 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
     let noise_frac = c
         .meta_f64("resid_amp")
         .filter(|_| robust)
-        .map(|amp| clamp_tol(COV_NOISE_FACTOR * f64::EPSILON * amp * cond));
+        .map(|amp| clamp_tol(COV_NOISE_FACTOR * f64::EPSILON * amp * cond * leverage_amp));
     let cov_abs: Vec<f64> = (0..kc * kc)
         .map(|idx| {
             let (i, j) = (idx / kc, idx % kc);
             match noise_frac {
                 Some(f) if i != j && !normwise => {
-                    let geo = (res.cov_params[(i, i)] * res.cov_params[(j, j)]).abs().sqrt();
+                    let geo = (res.cov_params[(i, i)] * res.cov_params[(j, j)])
+                        .abs()
+                        .sqrt();
                     let floor = if f.is_infinite() { f } else { f * geo };
                     base.max(floor)
                 }
