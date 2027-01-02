@@ -246,8 +246,8 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
         .map(|((l, h), se)| (h - l) / (2.0 * se))
         .filter(|q| q.is_finite())
         .fold(0.0_f64, f64::max);
-    let ci_inherited = ABS_FLOOR
-        * (max_abs(res.params.as_slice()) + q_ci * max_abs(res.bse.as_slice()));
+    let ci_inherited =
+        ABS_FLOOR * (max_abs(res.params.as_slice()) + q_ci * max_abs(res.bse.as_slice()));
     let ci_abs: Vec<f64> = res
         .params
         .iter()
