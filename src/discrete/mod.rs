@@ -14,6 +14,9 @@
 //! form of statsmodels. Like statsmodels they use the normal and chi-squared
 //! distributions by default.
 //!
+//! [`BinaryResults::get_margeff`] gives the marginal effects with their delta-method
+//! standard errors ([`margins`]), like statsmodels' `get_margeff`.
+//!
 //! ```
 //! use ferrometrics::discrete::{Logit, Probit};
 //! use ferrometrics::tools::add_constant;
@@ -36,5 +39,7 @@
 //! ```
 
 pub mod binary;
+pub mod margins;
 
 pub use binary::{BinaryResults, Logit, Probit};
+pub use margins::{AtExog, DiscreteMargins, MargeffAt, MargeffMethod, MargeffOptions, MargeffRow};
