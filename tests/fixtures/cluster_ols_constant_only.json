@@ -1,0 +1,1102 @@
+{
+ "statsmodels_version": "0.14.6",
+ "environment": {
+  "python": "3.11.18",
+  "statsmodels": "0.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "pandas": "3.1.2",
+  "patsy": "1.0.3"
+ },
+ "model": "ols",
+ "y": [
+  0.9804853075642965,
+  0.43430577150521277,
+  0.3499411161057485,
+  1.9591379615765527,
+  1.0305361739657453,
+  1.4819437179692105,
+  1.4999997263598683,
+  -0.5881009077633406,
+  3.027066423441548,
+  1.8877516604857048,
+  4.642569869264181,
+  1.8266696287330535,
+  2.3355228929677145,
+  0.7561718593695116,
+  0.9033358821012922,
+  1.276314808712094,
+  2.540774089826885,
+  1.7166182506920804,
+  1.423000488619995,
+  -0.18682814820853344,
+  -0.3186943511508411,
+  2.1241951432746706,
+  2.0232010564299907,
+  1.1047541973731527
+ ],
+ "x": [
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ],
+  [
+   1.0
+  ]
+ ],
+ "groups": [
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  1,
+  2,
+  2,
+  2,
+  2,
+  3,
+  3,
+  3,
+  3,
+  4,
+  4,
+  4,
+  4,
+  5,
+  5,
+  5,
+  5
+ ],
+ "variants": {
+  "grc_uc1_dc1": {
+   "use_t": true,
+   "df_resid": 23.0,
+   "df_resid_inference": 5.0,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.29652798177086737
+   ],
+   "tvalues": [
+    4.809927269874886
+   ],
+   "pvalues": [
+    0.00484113599088982
+   ],
+   "cov_params": [
+    [
+     0.08792884397310384
+    ]
+   ],
+   "conf_int_lower": [
+    0.6640285821025701
+   ],
+   "conf_int_upper": [
+    2.1885274694987458
+   ],
+   "conf_int10_lower": [
+    0.8287597984855473
+   ],
+   "conf_int10_upper": [
+    2.0237962531157687
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "f_test_last": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "wald_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0,
+    "distribution": "F"
+   },
+   "wald_terms": {
+    "statistic": [
+     23.135400341486076
+    ],
+    "pvalue": [
+     0.00484113599088982
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": [
+     5.0
+    ]
+   },
+   "t_test_all": {
+    "sd": [
+     0.29652798177086737
+    ],
+    "tvalue": [
+     4.809927269874886
+    ],
+    "pvalue": [
+     0.00484113599088982
+    ],
+    "df_denom": 5.0
+   }
+  },
+  "fit_uc1_dc1": {
+   "use_t": false,
+   "df_resid": 23.0,
+   "df_resid_inference": 5.0,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.29652798177086737
+   ],
+   "tvalues": [
+    4.809927269874886
+   ],
+   "pvalues": [
+    1.509852233607506e-06
+   ],
+   "cov_params": [
+    [
+     0.08792884397310384
+    ]
+   ],
+   "conf_int_lower": [
+    0.8450938611214083
+   ],
+   "conf_int_upper": [
+    2.0074621904799077
+   ],
+   "conf_int10_lower": [
+    0.9385328994922468
+   ],
+   "conf_int10_upper": [
+    1.9140231521090691
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "f_test_last": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "wald_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 1.5098522336075098e-06,
+    "df_num": 1.0,
+    "df_denom": null,
+    "distribution": "chi2"
+   },
+   "wald_terms": {
+    "statistic": [
+     23.135400341486076
+    ],
+    "pvalue": [
+     1.5098522336075098e-06
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": null
+   },
+   "t_test_all": {
+    "sd": [
+     0.29652798177086737
+    ],
+    "tvalue": [
+     4.809927269874886
+    ],
+    "pvalue": [
+     1.509852233607506e-06
+    ],
+    "df_denom": null
+   }
+  },
+  "grc_uc1_dc0": {
+   "use_t": true,
+   "df_resid": 23.0,
+   "df_resid_inference": null,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.29652798177086737
+   ],
+   "tvalues": [
+    4.809927269874886
+   ],
+   "pvalues": [
+    7.478110613504195e-05
+   ],
+   "cov_params": [
+    [
+     0.08792884397310384
+    ]
+   ],
+   "conf_int_lower": [
+    0.8128631596081523
+   ],
+   "conf_int_upper": [
+    2.039692891993164
+   ],
+   "conf_int10_lower": [
+    0.9180671606632728
+   ],
+   "conf_int10_upper": [
+    1.9344888909380433
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 7.478110613504195e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "f_test_last": {
+    "statistic": 23.135400341486076,
+    "pvalue": 7.478110613504195e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "wald_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 7.478110613504195e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0,
+    "distribution": "F"
+   },
+   "wald_terms": {
+    "statistic": [
+     23.135400341486076
+    ],
+    "pvalue": [
+     7.478110613504195e-05
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": [
+     23.0
+    ]
+   },
+   "t_test_all": {
+    "sd": [
+     0.29652798177086737
+    ],
+    "tvalue": [
+     4.809927269874886
+    ],
+    "pvalue": [
+     7.478110613504195e-05
+    ],
+    "df_denom": 23.0
+   }
+  },
+  "fit_uc1_dc0": {
+   "use_t": false,
+   "df_resid": 23.0,
+   "df_resid_inference": null,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.29652798177086737
+   ],
+   "tvalues": [
+    4.809927269874886
+   ],
+   "pvalues": [
+    1.509852233607506e-06
+   ],
+   "cov_params": [
+    [
+     0.08792884397310384
+    ]
+   ],
+   "conf_int_lower": [
+    0.8450938611214083
+   ],
+   "conf_int_upper": [
+    2.0074621904799077
+   ],
+   "conf_int10_lower": [
+    0.9385328994922468
+   ],
+   "conf_int10_upper": [
+    1.9140231521090691
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 7.478110613504195e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "f_test_last": {
+    "statistic": 23.135400341486076,
+    "pvalue": 7.478110613504195e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "wald_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 1.5098522336075098e-06,
+    "df_num": 1.0,
+    "df_denom": null,
+    "distribution": "chi2"
+   },
+   "wald_terms": {
+    "statistic": [
+     23.135400341486076
+    ],
+    "pvalue": [
+     1.5098522336075098e-06
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": null
+   },
+   "t_test_all": {
+    "sd": [
+     0.29652798177086737
+    ],
+    "tvalue": [
+     4.809927269874886
+    ],
+    "pvalue": [
+     1.509852233607506e-06
+    ],
+    "df_denom": null
+   }
+  },
+  "grc_uc0_dc1": {
+   "use_t": true,
+   "df_resid": 23.0,
+   "df_resid_inference": 5.0,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.2706917742456412
+   ],
+   "tvalues": [
+    5.269011331339428
+   ],
+   "pvalues": [
+    0.0032744458507332837
+   ],
+   "cov_params": [
+    [
+     0.07327403664425321
+    ]
+   ],
+   "conf_int_lower": [
+    0.7304426678686468
+   ],
+   "conf_int_upper": [
+    2.1221133837326693
+   ],
+   "conf_int10_lower": [
+    0.8808210064323486
+   ],
+   "conf_int10_upper": [
+    1.9717350451689675
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 0.0032744458507332846,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "f_test_last": {
+    "statistic": 27.762480409783286,
+    "pvalue": 0.0032744458507332846,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "wald_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 0.0032744458507332846,
+    "df_num": 1.0,
+    "df_denom": 5.0,
+    "distribution": "F"
+   },
+   "wald_terms": {
+    "statistic": [
+     27.762480409783286
+    ],
+    "pvalue": [
+     0.0032744458507332846
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": [
+     5.0
+    ]
+   },
+   "t_test_all": {
+    "sd": [
+     0.2706917742456412
+    ],
+    "tvalue": [
+     5.269011331339428
+    ],
+    "pvalue": [
+     0.0032744458507332837
+    ],
+    "df_denom": 5.0
+   }
+  },
+  "fit_uc0_dc1": {
+   "use_t": false,
+   "df_resid": 23.0,
+   "df_resid_inference": 5.0,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.2706917742456412
+   ],
+   "tvalues": [
+    5.269011331339428
+   ],
+   "pvalues": [
+    1.371604984683457e-07
+   ],
+   "cov_params": [
+    [
+     0.07327403664425321
+    ]
+   ],
+   "conf_int_lower": [
+    0.8957318973679542
+   ],
+   "conf_int_upper": [
+    1.9568241542333618
+   ],
+   "conf_int10_lower": [
+    0.9810296791467858
+   ],
+   "conf_int10_upper": [
+    1.8715263724545301
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 0.0032744458507332846,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "f_test_last": {
+    "statistic": 27.762480409783286,
+    "pvalue": 0.0032744458507332846,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "wald_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 1.371604984683462e-07,
+    "df_num": 1.0,
+    "df_denom": null,
+    "distribution": "chi2"
+   },
+   "wald_terms": {
+    "statistic": [
+     27.762480409783286
+    ],
+    "pvalue": [
+     1.371604984683462e-07
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": null
+   },
+   "t_test_all": {
+    "sd": [
+     0.2706917742456412
+    ],
+    "tvalue": [
+     5.269011331339428
+    ],
+    "pvalue": [
+     1.371604984683457e-07
+    ],
+    "df_denom": null
+   }
+  },
+  "grc_uc0_dc0": {
+   "use_t": true,
+   "df_resid": 23.0,
+   "df_resid_inference": null,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.2706917742456412
+   ],
+   "tvalues": [
+    5.269011331339428
+   ],
+   "pvalues": [
+    2.3993523290569407e-05
+   ],
+   "cov_params": [
+    [
+     0.07327403664425321
+    ]
+   ],
+   "conf_int_lower": [
+    0.8663094269295772
+   ],
+   "conf_int_upper": [
+    1.9862466246717387
+   ],
+   "conf_int10_lower": [
+    0.9623471011257219
+   ],
+   "conf_int10_upper": [
+    1.8902089504755941
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 2.399352329056944e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "f_test_last": {
+    "statistic": 27.762480409783286,
+    "pvalue": 2.399352329056944e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "wald_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 2.399352329056944e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0,
+    "distribution": "F"
+   },
+   "wald_terms": {
+    "statistic": [
+     27.762480409783286
+    ],
+    "pvalue": [
+     2.399352329056944e-05
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": [
+     23.0
+    ]
+   },
+   "t_test_all": {
+    "sd": [
+     0.2706917742456412
+    ],
+    "tvalue": [
+     5.269011331339428
+    ],
+    "pvalue": [
+     2.3993523290569407e-05
+    ],
+    "df_denom": 23.0
+   }
+  },
+  "fit_uc0_dc0": {
+   "use_t": false,
+   "df_resid": 23.0,
+   "df_resid_inference": null,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.2706917742456412
+   ],
+   "tvalues": [
+    5.269011331339428
+   ],
+   "pvalues": [
+    1.371604984683457e-07
+   ],
+   "cov_params": [
+    [
+     0.07327403664425321
+    ]
+   ],
+   "conf_int_lower": [
+    0.8957318973679542
+   ],
+   "conf_int_upper": [
+    1.9568241542333618
+   ],
+   "conf_int10_lower": [
+    0.9810296791467858
+   ],
+   "conf_int10_upper": [
+    1.8715263724545301
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 2.399352329056944e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "f_test_last": {
+    "statistic": 27.762480409783286,
+    "pvalue": 2.399352329056944e-05,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "wald_all": {
+    "statistic": 27.762480409783286,
+    "pvalue": 1.371604984683462e-07,
+    "df_num": 1.0,
+    "df_denom": null,
+    "distribution": "chi2"
+   },
+   "wald_terms": {
+    "statistic": [
+     27.762480409783286
+    ],
+    "pvalue": [
+     1.371604984683462e-07
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": null
+   },
+   "t_test_all": {
+    "sd": [
+     0.2706917742456412
+    ],
+    "tvalue": [
+     5.269011331339428
+    ],
+    "pvalue": [
+     1.371604984683457e-07
+    ],
+    "df_denom": null
+   }
+  },
+  "grc_use_t_false": {
+   "use_t": false,
+   "df_resid": 23.0,
+   "df_resid_inference": 5.0,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.29652798177086737
+   ],
+   "tvalues": [
+    4.809927269874886
+   ],
+   "pvalues": [
+    1.509852233607506e-06
+   ],
+   "cov_params": [
+    [
+     0.08792884397310384
+    ]
+   ],
+   "conf_int_lower": [
+    0.8450938611214083
+   ],
+   "conf_int_upper": [
+    2.0074621904799077
+   ],
+   "conf_int10_lower": [
+    0.9385328994922468
+   ],
+   "conf_int10_upper": [
+    1.9140231521090691
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "f_test_last": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "wald_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 1.5098522336075098e-06,
+    "df_num": 1.0,
+    "df_denom": null,
+    "distribution": "chi2"
+   },
+   "wald_terms": {
+    "statistic": [
+     23.135400341486076
+    ],
+    "pvalue": [
+     1.5098522336075098e-06
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": null
+   },
+   "t_test_all": {
+    "sd": [
+     0.29652798177086737
+    ],
+    "tvalue": [
+     4.809927269874886
+    ],
+    "pvalue": [
+     1.509852233607506e-06
+    ],
+    "df_denom": null
+   }
+  },
+  "fit_use_t_true": {
+   "use_t": true,
+   "df_resid": 23.0,
+   "df_resid_inference": 5.0,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.29652798177086737
+   ],
+   "tvalues": [
+    4.809927269874886
+   ],
+   "pvalues": [
+    0.00484113599088982
+   ],
+   "cov_params": [
+    [
+     0.08792884397310384
+    ]
+   ],
+   "conf_int_lower": [
+    0.6640285821025701
+   ],
+   "conf_int_upper": [
+    2.1885274694987458
+   ],
+   "conf_int10_lower": [
+    0.8287597984855473
+   ],
+   "conf_int10_upper": [
+    2.0237962531157687
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "f_test_last": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0
+   },
+   "wald_all": {
+    "statistic": 23.135400341486076,
+    "pvalue": 0.00484113599088982,
+    "df_num": 1.0,
+    "df_denom": 5.0,
+    "distribution": "F"
+   },
+   "wald_terms": {
+    "statistic": [
+     23.135400341486076
+    ],
+    "pvalue": [
+     0.00484113599088982
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": [
+     5.0
+    ]
+   },
+   "t_test_all": {
+    "sd": [
+     0.29652798177086737
+    ],
+    "tvalue": [
+     4.809927269874886
+    ],
+    "pvalue": [
+     0.00484113599088982
+    ],
+    "df_denom": 5.0
+   }
+  },
+  "chain_hc1_from_grc": {
+   "use_t": true,
+   "df_resid": 23.0,
+   "df_resid_inference": null,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.2316463423226618
+   ],
+   "tvalues": [
+    6.157135966403413
+   ],
+   "pvalues": [
+    2.7876583087751224e-06
+   ],
+   "cov_params": [
+    [
+     0.05366002791146781
+    ]
+   ],
+   "conf_int_lower": [
+    0.9470810568291474
+   ],
+   "conf_int_upper": [
+    1.9054749947721685
+   ],
+   "conf_int10_lower": [
+    1.029265955187102
+   ],
+   "conf_int10_upper": [
+    1.823290096414214
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 37.91032330877849,
+    "pvalue": 2.7876583087751224e-06,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "f_test_last": {
+    "statistic": 37.91032330877849,
+    "pvalue": 2.7876583087751224e-06,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "wald_all": {
+    "statistic": 37.91032330877849,
+    "pvalue": 2.7876583087751224e-06,
+    "df_num": 1.0,
+    "df_denom": 23.0,
+    "distribution": "F"
+   },
+   "wald_terms": {
+    "statistic": [
+     37.91032330877849
+    ],
+    "pvalue": [
+     2.7876583087751224e-06
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": [
+     23.0
+    ]
+   },
+   "t_test_all": {
+    "sd": [
+     0.2316463423226618
+    ],
+    "tvalue": [
+     6.1571359664034135
+    ],
+    "pvalue": [
+     2.7876583087751173e-06
+    ],
+    "df_denom": 23.0
+   }
+  },
+  "chain_hc1_from_fit": {
+   "use_t": true,
+   "df_resid": 23.0,
+   "df_resid_inference": null,
+   "params": [
+    1.426278025800658
+   ],
+   "bse": [
+    0.2316463423226618
+   ],
+   "tvalues": [
+    6.157135966403413
+   ],
+   "pvalues": [
+    2.7876583087751224e-06
+   ],
+   "cov_params": [
+    [
+     0.05366002791146781
+    ]
+   ],
+   "conf_int_lower": [
+    0.9470810568291474
+   ],
+   "conf_int_upper": [
+    1.9054749947721685
+   ],
+   "conf_int10_lower": [
+    1.029265955187102
+   ],
+   "conf_int10_upper": [
+    1.823290096414214
+   ],
+   "fvalue": null,
+   "f_pvalue": null,
+   "f_test_all": {
+    "statistic": 37.91032330877849,
+    "pvalue": 2.7876583087751224e-06,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "f_test_last": {
+    "statistic": 37.91032330877849,
+    "pvalue": 2.7876583087751224e-06,
+    "df_num": 1.0,
+    "df_denom": 23.0
+   },
+   "wald_all": {
+    "statistic": 37.91032330877849,
+    "pvalue": 2.7876583087751224e-06,
+    "df_num": 1.0,
+    "df_denom": 23.0,
+    "distribution": "F"
+   },
+   "wald_terms": {
+    "statistic": [
+     37.91032330877849
+    ],
+    "pvalue": [
+     2.7876583087751224e-06
+    ],
+    "df_constraint": [
+     1
+    ],
+    "df_denom": [
+     23.0
+    ]
+   },
+   "t_test_all": {
+    "sd": [
+     0.2316463423226618
+    ],
+    "tvalue": [
+     6.1571359664034135
+    ],
+    "pvalue": [
+     2.7876583087751173e-06
+    ],
+    "df_denom": 23.0
+   }
+  }
+ }
+}

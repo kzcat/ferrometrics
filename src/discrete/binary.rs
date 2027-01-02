@@ -3,6 +3,7 @@
 use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ChiSquared, Continuous, ContinuousCDF, Normal};
 
+use super::margins::{self, DiscreteMargins, MargeffOptions, MarginsInput};
 use crate::error::{Error, Result};
 use crate::stats::contrast::{
     self, Constraint, Inference, LinearConstraint, MultiCompResult, TTestPairwiseOptions,
@@ -22,7 +23,7 @@ const RIDGE: f64 = 1e-10;
 const FLOAT_EPS: f64 = f64::EPSILON;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Logit,
     Probit,
 }
@@ -202,6 +203,10 @@ pub struct BinaryResults {
     /// `wald_test_terms` and `t_test_pairwise` use, and builds the design of new observations
     /// ([`DesignInfo::build`](crate::formula::DesignInfo::build)).
     pub design_info: Option<crate::formula::DesignInfo>,
+    /// Logit or Probit, for the marginal effects.
+    kind: Kind,
+    /// The design matrix of the model (`model.exog`), for the marginal effects.
+    exog: DMatrix<f64>,
 }
 
 macro_rules! binary_model {
@@ -547,6 +552,8 @@ impl BinaryModel {
             endog_name: self.names.endog.clone(),
             exog_names: self.names.exog.clone(),
             design_info: self.names.design_info.clone(),
+            kind: self.kind,
+            exog: self.x.clone(),
         })
     }
 }
@@ -952,6 +959,122 @@ impl BinaryResults {
             constraint.into(),
             use_f,
         )
+    }
+
+    fn margins_input(&self) -> MarginsInput<'_> {
+        MarginsInput {
+            kind: self.kind,
+            exog: &self.exog,
+            params: &self.params,
+            cov_params: &self.cov_params,
+            exog_names: &self.exog_names,
+        }
+    }
+
+    /// Marginal effects, like statsmodels' `res.get_margeff(at, method, atexog, dummy,
+    /// count)` ([`MargeffOptions`]): one effect per non-constant column of the design, with
+    /// standard errors by the delta method, z statistics, p-values and confidence intervals
+    /// ([`DiscreteMargins`]).
+    ///
+    /// [`MargeffAt::Overall`](crate::discrete::MargeffAt::Overall) averages the effect over the observations; `Mean`, `Median` and
+    /// `Zero` evaluate it at one point. The standard errors use `cov_params` and the
+    /// derivative of the effects with respect to the parameters, which statsmodels takes with
+    /// complex steps (exact to rounding) and which is analytic here. With `dummy` or `count`
+    /// the effect of a binary or count column is a discrete change of the prediction
+    /// ([`MargeffOptions::dummy`](crate::discrete::MargeffOptions::dummy), [`MargeffOptions::count`](crate::discrete::MargeffOptions::count)).
+    ///
+    /// `Err` for [`MargeffAt::All`](crate::discrete::MargeffAt::All) (statsmodels has no inference for it; use
+    /// [`get_margeff_all`](Self::get_margeff_all)), for `dummy` or `count` with `Eyex`,
+    /// `Dyex`, `Median` or `Zero` (statsmodels: "not allowed for discrete variables"), for an
+    /// `atexog` that does not fit the design, and when an effect or standard error is not
+    /// finite (statsmodels returns NaN or inf there, for example when a Probit prediction
+    /// underflows to 0 under an `ey` method), or when a nonzero effect has a zero standard
+    /// error (an edited, degenerate `cov_params`; statsmodels gives an infinite z).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::{AtExog, Logit, MargeffAt, MargeffMethod, MargeffOptions};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let d = [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0];
+    /// let x = DMatrix::from_fn(12, 2, |i, j| if j == 0 { (i + 1) as f64 } else { d[i] });
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Logit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: m = res.get_margeff(); m.margeff, m.margeff_se, m.pvalues
+    /// let m = res.get_margeff(&MargeffOptions::new())?;
+    /// assert_eq!(m.names, ["x1", "x2"]); // the constant has no effect
+    /// assert!((m.margeff[0] - 0.087_569_49).abs() < 1e-8);
+    /// assert!((m.margeff_se[0] - 0.014_590_71).abs() < 1e-8);
+    /// assert!((m.pvalues[1] - 0.407_264_513).abs() < 1e-8);
+    ///
+    /// // Python: res.get_margeff(at='mean', method='eydx', dummy=True)
+    /// let opts = MargeffOptions::new()
+    ///     .at(MargeffAt::Mean)
+    ///     .method(MargeffMethod::Eydx)
+    ///     .dummy(true);
+    /// let m = res.get_margeff(&opts)?;
+    /// assert_eq!(m.dummy_idx, Some(vec![2]));
+    /// assert!((m.margeff[1] - -0.717_880_52).abs() < 1e-7);
+    /// assert!((m.margeff_se[1] - 0.952_553_07).abs() < 1e-7);
+    ///
+    /// // Python: res.get_margeff(atexog={1: 6.0})
+    /// let at6 = MargeffOptions::new().atexog(AtExog::Columns(vec![(1, DVector::from_element(1, 6.0))]));
+    /// assert!((res.get_margeff(&at6)?.margeff[0] - 0.151_950_93).abs() < 1e-8);
+    ///
+    /// // Python: res.get_margeff().summary_frame()
+    /// let frame = res.get_margeff(&MargeffOptions::new())?.summary_frame(0.05)?;
+    /// assert!((frame[0].conf_int_low - 0.058_972).abs() < 1e-6);
+    ///
+    /// // Python: "zero not allowed for discrete variables"
+    /// assert!(res.get_margeff(&MargeffOptions::new().at(MargeffAt::Zero).dummy(true)).is_err());
+    /// // Python: at='all' has no standard errors
+    /// assert!(res.get_margeff(&MargeffOptions::new().at(MargeffAt::All)).is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn get_margeff(&self, opts: &MargeffOptions) -> Result<DiscreteMargins> {
+        margins::get_margeff(&self.margins_input(), opts)
+    }
+
+    /// The marginal effects at each observation, statsmodels'
+    /// `res.get_margeff(at='all', ...).margeff`: one row per observation (or per row of an
+    /// [`AtExog::Array`](crate::discrete::AtExog::Array)) and one column per non-constant
+    /// column of the design. statsmodels computes no standard errors for them.
+    ///
+    /// `opts.at` must be [`MargeffAt::All`](crate::discrete::MargeffAt::All); the other options are those of
+    /// [`get_margeff`](Self::get_margeff), with the same errors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrometrics::discrete::{MargeffAt, MargeffOptions, Probit};
+    /// use ferrometrics::tools::add_constant;
+    /// use nalgebra::{DMatrix, DVector};
+    ///
+    /// # fn main() -> ferrometrics::Result<()> {
+    /// let d = [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0];
+    /// let x = DMatrix::from_fn(12, 2, |i, j| if j == 0 { (i + 1) as f64 } else { d[i] });
+    /// let y = DVector::from_vec(vec![
+    ///     0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    /// ]);
+    /// let res = Probit::new(y, add_constant(&x))?.fit()?;
+    ///
+    /// // Python: res.get_margeff(at='all').margeff
+    /// let all = res.get_margeff_all(&MargeffOptions::new().at(MargeffAt::All))?;
+    /// assert_eq!(all.shape(), (12, 2));
+    /// assert!((all[(0, 0)] - 0.029_441_029_77).abs() < 1e-8);
+    /// assert!((all[(1, 1)] - -0.022_228_058_62).abs() < 1e-8);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn get_margeff_all(&self, opts: &MargeffOptions) -> Result<DMatrix<f64>> {
+        margins::get_margeff_all(&self.margins_input(), opts)
     }
 
     /// Confidence intervals for the parameters, like `conf_int(alpha)`

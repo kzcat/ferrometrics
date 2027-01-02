@@ -8,6 +8,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `BinaryResults::get_margeff`, statsmodels' `get_margeff(at, method, atexog, dummy, count)` of
+  Logit and Probit results (`statsmodels.discrete.discrete_margins`) (#137): the marginal effects
+  of the non-constant columns at `MargeffAt` overall, mean, median or zero, as `MargeffMethod`
+  dydx, eyex, dyex or eydx, at user values (`AtExog`, a dictionary of columns or an array), with
+  binary (`dummy`) and count (`count`) columns as discrete changes; standard errors by the delta
+  method, z statistics, p-values, `conf_int` and `summary_frame` in `DiscreteMargins`.
+  `BinaryResults::get_margeff_all` returns the effects at each observation (`at='all'`, which has
+  no inference in statsmodels). statsmodels differentiates the effects with complex steps; the
+  derivative is analytic here and agrees with it to rounding.
+- Cluster-robust covariance, statsmodels' `cov_type="cluster"` of OLS, WLS and GLS (#138):
+  `CovType::Cluster` (a variant without data, so `CovType` stays `Copy`), `ClusterOptions`
+  (`use_correction`, `df_correction`, `use_t`), `RegressionResults::get_robustcov_results_cluster`
+  and `get_robustcov_results_cluster_2groups`, and `fit_cluster` and `fit_cluster_2groups` on
+  `Ols`, `Wls` and `Gls`, with the group labels passed as a slice of any `Eq + Hash` type. One-way
+  clustering is `cov_cluster` and two-way clustering `cov_cluster_2groups`
+  (`cov0 + cov1 - cov01`, whose variance can be negative, giving NaN standard errors as in
+  statsmodels). With `df_correction` (the default) the new field
+  `RegressionResults::df_resid_inference` is the number of clusters minus one (the smaller one of the
+  two for two-way), and it is the degrees of freedom of the p-values, `conf_int`, `t_test`,
+  `f_test`, `wald_test` and the robust `f_pvalue`, as in statsmodels. Fewer than two clusters,
+  groups of the wrong length and `use_correction` with `nobs <= k` are errors. New differential
+  models `ols_cluster`, `wls_cluster` and `gls_cluster`.
 - `tsa::grangercausalitytests`, statsmodels' `grangercausalitytests`
   (`statsmodels.tsa.stattools`, #139): the four Granger non-causality tests (`ssr_ftest`,
   `ssr_chi2test`, `lrtest`, `params_ftest`) of a two-column series for `maxlag` as an integer

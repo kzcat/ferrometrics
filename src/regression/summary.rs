@@ -170,6 +170,9 @@ impl RegressionResults {
                  using {maxlags} lags and {} small sample correction",
                 if use_correction { "with" } else { "without" }
             ),
+            CovType::Cluster => {
+                "Standard Errors are robust to cluster correlation (cluster)".into()
+            }
             other => format!(
                 "Standard Errors are heteroscedasticity robust ({})",
                 other.name()
