@@ -262,7 +262,7 @@ def build_het_arch(rng, index):
         # Units far from 1 (issue #143): with the scales of `arch_series` alone, 2 of 4000 cases of
         # seeds 20270103, 20261227, 11 and 12 reach squares where the raw auxiliary design loses its
         # constant. 10 ** U(-150, 150) reaches it in most of these cases and overflows the squares
-        # beyond about 1e154 (findings (x)). Drawn last, so the other cases keep their inputs.
+        # beyond about 1e154 (findings (y)). Drawn last, so the other cases keep their inputs.
         e = e * 10.0 ** rng.uniform(-150, 150)
     inp = {"resid": e, "nlags": nlags, "ddof": ddof}
 
@@ -294,7 +294,7 @@ def build_het_arch(rng, index):
                 # 1e15 times smaller), or has its rank decided by rounding (the gray band), while
                 # the series normalized to max |resid| in [1, 2) has a full-rank design. ferrometrics
                 # fits the normalized series (issue #143); the reference is statsmodels on that same
-                # series, and statsmodels' raw result is kept in `meta.sm_raw`. Findings (x).
+                # series, and statsmodels' raw result is kept in `meta.sm_raw`. Findings (y).
                 raw = {k: repr(float(v)) for k, v in expected.items()} if expected is not None else None
                 meta.update({"sm_raw": raw, "sm_raw_error": err, "raw_rank": info["rank"],
                              "raw_gray": info["gray"], "raw_cond": info["cond"],
