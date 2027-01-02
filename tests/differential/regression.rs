@@ -52,6 +52,73 @@ fn cov_noise_floor_never_exceeds_the_cap() {
     assert!((f - 2.7e-8).abs() < 0.1e-8, "{f}");
 }
 
+/// The floor of a confidence limit `b -+ q * se` of a regression: the floor of the `params`
+/// field plus `q` times the floor of the `bse` field, as the handler gives those fields theirs.
+/// For an ill-conditioned design (`normwise`) they are `tol_params * max|params|` and
+/// `tol_cov * max|bse|`. Otherwise they are the default of a field without its own floor,
+/// `ABS_FLOOR` times its largest entry; the per-entry floor of the limits (`abs_each`) would
+/// replace that default. A limit of an entry of `b` far below the norm of `b` is only as accurate
+/// as that entry and its standard error (findings (ab): a rank-deficient GLS design whose
+/// `params[1]` is 5.7e-13 of a norm of 1, where statsmodels is 6e-5 and 1.5e-4 off an 80-digit
+/// reference on two machines). `q` is the quantile of the limits read off them, the largest
+/// `(hi - lo) / (2 se)` over the entries with a finite positive `se`, and 0 without one.
+fn ci_inherited_floor(
+    params: &[f64],
+    bse: &[f64],
+    lo: &[f64],
+    hi: &[f64],
+    normwise: bool,
+    tol_params: f64,
+    tol_cov: f64,
+) -> f64 {
+    let q = lo
+        .iter()
+        .zip(hi)
+        .zip(bse)
+        .filter(|(_, se)| se.is_finite() && **se > 0.0)
+        .map(|((l, h), se)| (h - l) / (2.0 * se))
+        .filter(|q| q.is_finite())
+        .fold(0.0_f64, f64::max);
+    let (params_floor, bse_floor) = if normwise {
+        (tol_params, tol_cov)
+    } else {
+        (ABS_FLOOR, ABS_FLOOR)
+    };
+    // 0 times an infinite tolerance (a field that is not compared) is 0, not NaN
+    let times = |a: f64, b: f64| if a == 0.0 || b == 0.0 { 0.0 } else { a * b };
+    times(params_floor, max_abs(params)) + times(q, times(bse_floor, max_abs(bse)))
+}
+
+#[test]
+fn ci_inherited_floor_adds_the_floors_of_params_and_bse() {
+    // issue #151 (gls_cluster seed 20270105 index 42, condition 1.9): ABS_FLOOR * (max|b| + q
+    // max|se|) with q = 2.92, the t quantile of the limits
+    let b = [
+        0.5604426501869801,
+        5.703976336731891e-13,
+        -0.8307529857799929,
+    ];
+    let se = [0.7660818458905204, 5.5137289693194e-13, 0.8030444962659481];
+    let q = 2.919985580353726;
+    let lo: Vec<f64> = b.iter().zip(&se).map(|(b, s)| b - q * s).collect();
+    let hi: Vec<f64> = b.iter().zip(&se).map(|(b, s)| b + q * s).collect();
+    let f = ci_inherited_floor(&b, &se, &lo, &hi, false, 1e-7, 1e-7);
+    assert!((f / (ABS_FLOOR * (0.8307529857799929 + q * 0.8030444962659481)) - 1.0).abs() < 1e-12);
+    // an ill-conditioned design: the norm-wise floors of the fields, so a small standard error
+    // next to a large one keeps the `q * tol_cov * max|bse|` that its `bse` entry has
+    let b = [1.0, 1e-9];
+    let se = [1.0, 1e-10];
+    let (lo, hi) = ([1.0 - 2.0, 1e-9 - 2e-10], [1.0 + 2.0, 1e-9 + 2e-10]);
+    let f = ci_inherited_floor(&b, &se, &lo, &hi, true, 1e-6, 1e-5);
+    assert!((f - (1e-6 + 2.0 * 1e-5)).abs() < 1e-15, "{f}");
+    // no finite positive standard error: q is 0 and only the params floor is left
+    let f = ci_inherited_floor(&b, &[0.0, f64::NAN], &lo, &hi, false, 1e-7, 1e-7);
+    assert_eq!(f, ABS_FLOOR * 1.0);
+    // an infinite tolerance (a field that is not compared) and parameters that are all 0
+    let f = ci_inherited_floor(&[0.0, 0.0], &se, &lo, &hi, true, f64::INFINITY, 1e-5);
+    assert!(f.is_finite(), "{f}");
+}
+
 pub const HANDLERS: &[(&str, Handler)] = &[
     ("ols", ols),
     ("wls", wls),
@@ -232,22 +299,17 @@ fn run(c: &Case, which: &str) -> Result<Out, Error> {
         tol_f
     };
     // Confidence limits are `b -+ q * se`: floor each entry at the size of its own terms, and never
-    // below the floors of the `params` and `bse` fields they are made of (`ABS_FLOOR` of the
-    // largest entry of each, the default of a field without `abs_each`, which `abs_each` would
-    // otherwise replace). A limit of an entry of `b` far below the norm of `b` is only as accurate
-    // as that entry: findings (ab), a rank-deficient GLS design whose `params[1]` is 5.7e-13 of a
-    // norm of 1, where statsmodels is 6e-5 and 1.5e-4 off an 80-digit reference on two machines.
-    // `q` is the quantile of the limits, read off them (`(hi - lo) / (2 se)`).
-    let q_ci = lo
-        .iter()
-        .zip(hi.iter())
-        .zip(res.bse.iter())
-        .filter(|(_, se)| se.is_finite() && **se > 0.0)
-        .map(|((l, h), se)| (h - l) / (2.0 * se))
-        .filter(|q| q.is_finite())
-        .fold(0.0_f64, f64::max);
-    let ci_inherited =
-        ABS_FLOOR * (max_abs(res.params.as_slice()) + q_ci * max_abs(res.bse.as_slice()));
+    // below the floors of the `params` and `bse` fields they are made of (`ci_inherited_floor`,
+    // findings (ab)).
+    let ci_inherited = ci_inherited_floor(
+        res.params.as_slice(),
+        res.bse.as_slice(),
+        lo.as_slice(),
+        hi.as_slice(),
+        normwise,
+        tol_params,
+        tol_cov,
+    );
     let ci_abs: Vec<f64> = res
         .params
         .iter()
