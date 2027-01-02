@@ -374,3 +374,60 @@ fn margeff_non_finite_is_an_error() {
         assert!(res.get_margeff(&o).is_err());
     }
 }
+
+/// The public fields of `DiscreteMargins` edited to lengths that do not match: `Err`, no panic.
+#[test]
+fn margeff_edited_fields_are_errors() {
+    use ferrometrics::discrete::MargeffOptions;
+    let d = [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0];
+    let x = DMatrix::from_fn(12, 2, |i, j| if j == 0 { (i + 1) as f64 } else { d[i] });
+    let y = DVector::from_vec(vec![
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    ]);
+    for res in fit_both(y, add_constant(&x)) {
+        let m = res.unwrap().get_margeff(&MargeffOptions::new()).unwrap();
+        assert_eq!(m.margeff.len(), 2);
+        let mut e = m.clone();
+        e.margeff_se = DVector::from_element(1, 0.1);
+        assert!(e.conf_int(0.05).is_err());
+        assert!(e.summary_frame(0.05).is_err());
+        let mut e = m.clone();
+        e.names = vec!["only".into()];
+        assert!(e.summary_frame(0.05).is_err());
+        let mut e = m.clone();
+        e.pvalues = DVector::zeros(0);
+        assert!(e.summary_frame(0.05).is_err());
+        let mut e = m.clone();
+        e.tvalues = DVector::zeros(3);
+        assert!(e.summary_frame(0.05).is_err());
+        let mut e = m.clone();
+        e.margeff = DVector::zeros(3);
+        assert!(e.conf_int(0.05).is_err());
+    }
+}
+
+/// A degenerate `cov_params` (edited to zeros or non-finite) would give infinite z: `Err`.
+#[test]
+fn margeff_degenerate_cov_params_is_an_error() {
+    use ferrometrics::discrete::{MargeffAt, MargeffMethod, MargeffOptions};
+    for res in fitted_both() {
+        let k = res.params.len();
+        let mut zero = res.clone();
+        zero.cov_params = DMatrix::zeros(k, k);
+        assert!(zero.get_margeff(&MargeffOptions::new()).is_err());
+        // A negative variance: the standard error would be NaN.
+        let mut negative = res.clone();
+        negative.cov_params = -res.cov_params.clone();
+        assert!(negative.get_margeff(&MargeffOptions::new()).is_err());
+        // The documented 0/0: eyex at zero has zero effects and zero standard errors.
+        let m = res
+            .get_margeff(
+                &MargeffOptions::new()
+                    .at(MargeffAt::Zero)
+                    .method(MargeffMethod::Eyex),
+            )
+            .unwrap();
+        assert!(m.margeff.iter().all(|v| *v == 0.0));
+        assert!(m.tvalues.iter().all(|v| v.is_nan()));
+    }
+}

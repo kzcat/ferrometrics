@@ -988,7 +988,8 @@ impl BinaryResults {
     /// `Dyex`, `Median` or `Zero` (statsmodels: "not allowed for discrete variables"), for an
     /// `atexog` that does not fit the design, and when an effect or standard error is not
     /// finite (statsmodels returns NaN or inf there, for example when a Probit prediction
-    /// underflows to 0 under an `ey` method).
+    /// underflows to 0 under an `ey` method), or when a nonzero effect has a zero standard
+    /// error (an edited, degenerate `cov_params`; statsmodels gives an infinite z).
     ///
     /// # Examples
     ///

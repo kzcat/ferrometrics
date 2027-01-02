@@ -230,8 +230,11 @@ impl MargeffOptions {
 /// `get_margeff`. One entry per non-constant column of the design, in the order of the
 /// columns.
 ///
-/// `tvalues` and `pvalues` are NaN where `margeff_se` is 0, as in statsmodels: for example
-/// every `Eyex` and `Dyex` effect at [`MargeffAt::Zero`] is 0 with a zero standard error.
+/// `tvalues` and `pvalues` are NaN only where both the effect and `margeff_se` are 0 (z is
+/// 0/0), as in statsmodels: for example every `Eyex` and `Dyex` effect at
+/// [`MargeffAt::Zero`]. A nonzero effect with a zero standard error (statsmodels: an
+/// infinite z) comes only from a degenerate `cov_params` and is `Err`, so no other field
+/// is NaN or infinite.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct DiscreteMargins {
@@ -284,9 +287,11 @@ pub struct MargeffRow {
 impl DiscreteMargins {
     /// Confidence intervals of the effects, like `conf_int(alpha)`: `margeff -+ q margeff_se`
     /// with `q` the `1 - alpha / 2` quantile of the standard normal. Returns
-    /// `(lower, upper)`. `alpha` must be strictly between 0 and 1.
+    /// `(lower, upper)`. `alpha` must be strictly between 0 and 1; `margeff_se` edited to
+    /// another length than `margeff` is `Err`.
     pub fn conf_int(&self, alpha: f64) -> Result<(DVector<f64>, DVector<f64>)> {
         crate::validate::check_alpha(alpha)?;
+        check_len(self.margeff.len(), self.margeff_se.len())?;
         let q = std_normal().inverse_cdf(1.0 - alpha / 2.0);
         let half = &self.margeff_se * q;
         Ok((&self.margeff - &half, &self.margeff + &half))
@@ -297,8 +302,14 @@ impl DiscreteMargins {
     /// [`MargeffMethod::label`] of [`method`](Self::method).
     ///
     /// A constant-only model gives an empty table (statsmodels fails to build the frame).
+    /// `names`, `margeff_se`, `tvalues` or `pvalues` edited to another length than
+    /// `margeff` is `Err`.
     pub fn summary_frame(&self, alpha: f64) -> Result<Vec<MargeffRow>> {
         let (lo, hi) = self.conf_int(alpha)?;
+        let k = self.margeff.len();
+        check_len(k, self.names.len())?;
+        check_len(k, self.tvalues.len())?;
+        check_len(k, self.pvalues.len())?;
         Ok((0..self.margeff.len())
             .map(|i| MargeffRow {
                 name: self.names[i].clone(),
@@ -310,6 +321,18 @@ impl DiscreteMargins {
                 conf_int_hi: hi[i],
             })
             .collect())
+    }
+}
+
+/// The result fields are public: a vector edited to another length than `margeff` is `Err`.
+fn check_len(expected: usize, got: usize) -> Result<()> {
+    if expected == got {
+        Ok(())
+    } else {
+        Err(Error::DimensionMismatch {
+            y: expected,
+            x: got,
+        })
     }
 }
 
@@ -642,9 +665,24 @@ pub(crate) fn get_margeff(m: &MarginsInput<'_>, opts: &MargeffOptions) -> Result
     if margeff
         .iter()
         .chain(margeff_se.iter())
+        .chain(margeff_cov.iter())
         .any(|v| !v.is_finite())
     {
         return Err(non_finite());
+    }
+    // A zero standard error of a nonzero effect would give an infinite z. A fitted model
+    // cannot reach it (a positive definite cov_params gives a nonzero Jacobian row for every
+    // nonzero effect); it means an edited, degenerate cov_params.
+    if margeff
+        .iter()
+        .zip(margeff_se.iter())
+        .any(|(e, se)| *se == 0.0 && *e != 0.0)
+    {
+        return Err(Error::LinAlg(
+            "a marginal effect is nonzero with a zero standard error \
+             (cov_params is degenerate)"
+                .into(),
+        ));
     }
     let tvalues = margeff.component_div(&margeff_se);
     let normal = std_normal();
