@@ -135,7 +135,7 @@ pub struct GrangerResult {
 /// let lag1 = &res[0];
 /// assert_eq!(lag1.lag, 1);
 /// assert!(lag1.ssr_ftest.pvalue < 1e-10); // column 1 Granger-causes column 0
-/// assert_eq!((lag1.ssr_ftest.df_num, lag1.ssr_ftest.df_denom), (1.0, 197.0));
+/// assert_eq!((lag1.ssr_ftest.df_num, lag1.ssr_ftest.df_denom), (1.0, 196.0));
 /// assert_eq!(lag1.unrestricted.params.len(), 3);
 ///
 /// // Column 0 does not drive column 1: swap the columns.
