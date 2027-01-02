@@ -1311,7 +1311,7 @@ impl RegressionResults {
         let mut res = self.clone();
         res.cov_type = CovType::Cluster;
         res.use_t = options.use_t.unwrap_or(self.use_t);
-        res.df_resid_inference = options.df_correction.then(|| n_groups as f64 - 1.0);
+        res.df_resid_inference = options.df_correction.then_some(n_groups as f64 - 1.0);
         res.cov_params = cov;
         (res.fvalue, res.f_pvalue) = res.robust_f_test()?;
         res.update_inference()?;
