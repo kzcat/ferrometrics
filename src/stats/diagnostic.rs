@@ -238,10 +238,15 @@ pub fn het_white(resid: &DVector<f64>, exog: &DMatrix<f64>) -> Result<HetTestRes
 /// Where statsmodels returns NaN or a nonsensical statistic, this function
 /// returns an error: `nlags` of 0 (also the default for fewer than 5 residuals),
 /// `nlags >= resid.len()`, an auxiliary regression with no residual degrees of
-/// freedom, squared residuals that are constant in the rows used, and a `ddof`
+/// freedom, squared residuals that are constant in the rows used, a `ddof`
 /// larger than the number of rows used (statsmodels gives a negative LM
-/// statistic and a p-value of 1). `nlags` and `ddof` are unsigned here, so the
-/// negative values statsmodels fails on or accepts cannot be passed.
+/// statistic and a p-value of 1), and an auxiliary regression whose constant is
+/// lost to rounding because the squared residuals reach about 1e15 (statsmodels
+/// gives a negative LM and F statistic). The statistics do not depend on the
+/// scale of `resid`, so pass it in units where its squares stay well below
+/// 1e15: at larger squares a positive statistic can be wrong as well, in
+/// statsmodels too. `nlags` and `ddof` are unsigned here, so the negative
+/// values statsmodels fails on or accepts cannot be passed.
 ///
 /// # Examples
 ///
